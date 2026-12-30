@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DATA_DIR } from './store.js';
+import { validateSheetSchema } from '../../shared/characterSheet.js';
 
 const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 jours
@@ -21,7 +22,10 @@ function load() {
     const saved = JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8'));
     state.users = Array.isArray(saved.users) ? saved.users : [];
     state.sessions = Array.isArray(saved.sessions) ? saved.sessions : [];
-    state.campaigns = Array.isArray(saved.campaigns) ? saved.campaigns : [];
+    state.campaigns = Array.isArray(saved.campaigns) ? saved.campaigns.map((campaign) => ({
+      ...campaign,
+      templateIds: Array.isArray(campaign.templateIds) ? campaign.templateIds : [],
+    })) : [];
     state.templates = Array.isArray(saved.templates) ? saved.templates : [];
   } catch (error) {
     if (error.code !== 'ENOENT') console.error('Lecture de auth.json:', error.message);
@@ -238,7 +242,7 @@ export function setUserDiceColor(userId, color) {
 // ---------------------------------------------------------------------------
 
 export function listCampaigns() {
-  return state.campaigns.map((campaign) => ({ ...campaign }));
+  return state.campaigns.map((campaign) => ({ ...campaign, templateIds: [...(campaign.templateIds || [])] }));
 }
 
 export function getCampaign(campaignId) {
@@ -249,10 +253,11 @@ export function registerCampaign({ id, name }) {
   const existing = getCampaign(id);
   if (existing) {
     existing.name = name || existing.name;
+    existing.templateIds = Array.isArray(existing.templateIds) ? existing.templateIds : [];
     scheduleSave();
     return { ...existing };
   }
-  const campaign = { id, name: name || id, createdAt: new Date().toISOString() };
+  const campaign = { id, name: name || id, templateIds: [], createdAt: new Date().toISOString() };
   state.campaigns.push(campaign);
   scheduleSave();
   return { ...campaign };
@@ -306,6 +311,39 @@ export function setCampaignMembers(campaignId, userIds) {
   return listUsers().filter((u) => (u.campaignIds || []).includes(campaignId));
 }
 
+export function listCampaignMembers(campaignId) {
+  if (!getCampaign(campaignId)) { const error = new Error('Campagne introuvable'); error.status = 404; throw error; }
+  return listUsers().filter((user) => user.role !== 'admin' && (user.campaignIds || []).includes(campaignId));
+}
+
+export function getCampaignMember(campaignId, userId) {
+  return listCampaignMembers(campaignId).find((user) => user.id === userId) || null;
+}
+
+export function setCampaignTemplates(campaignId, templateIds) {
+  const campaign = getCampaign(campaignId);
+  if (!campaign) { const error = new Error('Campagne introuvable'); error.status = 404; throw error; }
+  if (!Array.isArray(templateIds) || templateIds.length > 100) {
+    const error = new Error('templateIds doit être un tableau de 100 identifiants maximum');
+    error.status = 400;
+    throw error;
+  }
+  const ids = [...new Set(templateIds.map((id) => String(id)))];
+  // Valide tout avant de modifier la campagne : une association refusée est atomique.
+  for (const id of ids) {
+    const template = state.templates.find((entry) => entry.id === id);
+    if (!template) { const error = new Error(`Template inconnu : ${id}`); error.status = 400; throw error; }
+    try { validateSheetSchema(template.schema); } catch (cause) {
+      const error = new Error(`Le template « ${template.name} » est invalide : ${cause.message}`);
+      error.status = 400;
+      throw error;
+    }
+  }
+  campaign.templateIds = ids;
+  scheduleSave();
+  return { ...campaign, templateIds: [...ids] };
+}
+
 export function campaignsForUser(user) {
   if (!user) return [];
   if (user.role === 'admin') return listCampaigns();
@@ -323,31 +361,63 @@ export function userCanAccessCampaign(user, campaignId) {
 // Templates de feuilles de personnage (import JSON)
 // ---------------------------------------------------------------------------
 
-export function listTemplates() {
-  return state.templates.map((t) => ({ ...t, schema: undefined }));
+export function listTemplates({ includeSchema = false, validOnly = false } = {}) {
+  return state.templates.flatMap((template) => {
+    let schema = template.schema;
+    let valid = true;
+    try { schema = validateSheetSchema(schema); } catch { valid = false; }
+    if (validOnly && !valid) return [];
+    return [{
+      ...template,
+      schemaId: typeof template.schema?.id === 'string' ? template.schema.id : undefined,
+      description: typeof template.schema?.description === 'string' ? template.schema.description : undefined,
+      valid,
+      schema: includeSchema && valid ? JSON.parse(JSON.stringify(schema)) : undefined,
+    }];
+  });
+}
+
+export function getTemplate(templateId) {
+  const template = state.templates.find((entry) => entry.id === templateId);
+  if (!template) {
+    const error = new Error('Template introuvable');
+    error.status = 404;
+    throw error;
+  }
+  return { ...template, schema: validateSheetSchema(template.schema) };
+}
+
+export function getCampaignTemplate(campaignId, templateId) {
+  const campaign = getCampaign(campaignId);
+  if (!campaign) { const error = new Error('Campagne introuvable'); error.status = 404; throw error; }
+  if (!(campaign.templateIds || []).includes(templateId)) {
+    const error = new Error('Template non associé à cette campagne');
+    error.status = 404;
+    throw error;
+  }
+  return getTemplate(templateId);
 }
 
 export function createTemplate({ name, schema }) {
-  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
-    const error = new Error('Le template doit être un objet JSON décrivant la feuille de personnage');
-    error.status = 400;
-    throw error;
-  }
+  const normalized = validateSheetSchema(schema);
   const template = {
     id: crypto.randomUUID(),
-    name: String(name || 'Template sans nom').trim().slice(0, 80),
-    schema,
+    name: String(name || normalized.name || 'Template sans nom').trim().slice(0, 80),
+    schema: normalized,
     createdAt: new Date().toISOString(),
   };
   state.templates.push(template);
   scheduleSave();
-  return { ...template };
+  return { ...template, schema: JSON.parse(JSON.stringify(normalized)) };
 }
 
 export function deleteTemplate(templateId) {
   const exists = state.templates.some((t) => t.id === templateId);
   if (!exists) { const error = new Error('Template introuvable'); error.status = 404; throw error; }
   state.templates = state.templates.filter((t) => t.id !== templateId);
+  for (const campaign of state.campaigns) {
+    campaign.templateIds = (campaign.templateIds || []).filter((id) => id !== templateId);
+  }
   scheduleSave();
   return { id: templateId };
 }

@@ -1,5 +1,6 @@
 /* --- Dés 3D qui roulent au-dessus de la scène ------------------------------ */
-.dice-overlay{position:absolute;inset:0;z-index:35;overflow:hidden;pointer-events:none}
+.dice-overlay{position:fixed;inset:0;z-index:35;overflow:hidden;pointer-events:none}
+.dice-overlay-above-modal{z-index:120}
 .dice-overlay canvas{display:block;width:100%!important;height:100%!important}
 .dice-overflow-badge{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);padding:4px 11px;color:#e7e3d8;background:#171a22d9;border:1px solid #3a3d49;border-radius:20px;font-size:10px;backdrop-filter:blur(6px);white-space:nowrap}
 

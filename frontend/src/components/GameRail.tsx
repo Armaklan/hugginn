@@ -5,6 +5,7 @@ import type { Character, DiceRoll, Presence, RoomState, User } from '../types';
 import type { NotePayload } from '../api';
 import { contrastTextColor, DICE_COLORS, GM_DICE_COLOR } from '../diceColors';
 import { clampPanelRect, loadPanelLayouts, movePanelRect, resizePanelRect, savePanelLayouts, type PanelId, type PanelLayoutMap, type PanelRect } from '../panelLayout';
+import { deduplicatePresence, presenceAccountKey } from '../presence';
 import ScenePanel from './ScenePanel';
 import JournalPanel from './JournalPanel';
 
@@ -35,6 +36,7 @@ interface GameRailProps {
   onDiceColor: (targetUserId: string | null, color: string) => void;
   onSendMessage: (text: string) => void;
   onOpenCharacter: (id: string) => void;
+  onCreateCharacter: () => void;
   onInvite: () => void;
   onSaveNote: (note: NotePayload) => void;
   onDeleteNote: (id: string) => void;
@@ -73,10 +75,10 @@ const tabs: { id: RailPanel; label: string; icon: LucideIcon }[] = [
 ];
 
 function CharacterRow({ character, onOpen }: { character: Character; onOpen: () => void }) {
-  const hpPercent = Math.max(0, Math.min(100, (character.hp / character.maxHp) * 100));
+  const hpPercent = character.maxHp > 0 ? Math.max(0, Math.min(100, (character.hp / character.maxHp) * 100)) : 0;
   return <button className="character-row" onClick={onOpen}>
-    <div className="character-avatar-wrap"><img src={character.avatar} alt="" className="character-avatar" /><span className="character-level">{character.level}</span></div>
-    <div className="character-row-main"><div className="character-row-title"><strong>{character.name}</strong><ChevronRight size={13} /></div><span className="character-class">{character.class} <i>·</i> {character.player}</span><div className="hp-line"><div className="hp-track"><span style={{ width: `${hpPercent}%`, background: character.color }} /></div><span>{character.hp}<small> / {character.maxHp} PV</small></span></div></div>
+    <div className="character-avatar-wrap"><img src={character.avatar} alt="" className="character-avatar" />{character.level > 0 && <span className="character-level">{character.level}</span>}</div>
+    <div className="character-row-main"><div className="character-row-title"><strong>{character.name}</strong><ChevronRight size={13} /></div><span className="character-class">{character.class} <i>·</i> {character.player}</span><div className="hp-line"><div className="hp-track"><span style={{ width: `${hpPercent}%`, background: character.color }} /></div><span>{character.maxHp > 0 ? <>{character.hp}<small> / {character.maxHp} PV</small></> : 'Fiche dynamique'}</span></div></div>
   </button>;
 }
 
@@ -113,11 +115,10 @@ function DicePanel({ room, onRoll }: { room: RoomState; onRoll: (formula: string
   </div>;
 }
 
-function CharactersPanel({ room, connected, presence, onOpenCharacter }: { room: RoomState; connected: boolean; presence: Presence[]; onOpenCharacter: (id: string) => void }) {
+function CharactersPanel({ room, onOpenCharacter, onCreateCharacter }: { room: RoomState; onOpenCharacter: (id: string) => void; onCreateCharacter: () => void }) {
   return <div className="right-panel-scroll">
     <section className="panel-section adventurers-section">
-      <div className="panel-heading"><span>LES AVENTURIERS <b>{room.characters.length}</b></span></div>
-      <div className="presence-summary"><div className="avatar-stack small">{room.characters.slice(0, 4).map((character) => <img key={character.id} src={character.avatar} alt={character.name} />)}</div><span><i className={`status-dot ${connected ? 'online' : ''}`} />{connected ? `${Math.max(1, presence.length)} connecté${presence.length > 1 ? 's' : ''}` : 'Connexion…'}</span><span className="presence-label">à la table</span></div>
+      <div className="panel-heading"><span>LES AVENTURIERS <b>{room.characters.length}</b></span><button className="icon-button tiny" title="Nouveau personnage" aria-label="Nouveau personnage" onClick={onCreateCharacter}><UserPlus size={14} /></button></div>
       <div className="character-list">{room.characters.map((character) => <CharacterRow key={character.id} character={character} onOpen={() => onOpenCharacter(character.id)} />)}</div>
       {room.characters.length === 0 && <p className="empty-copy">Aucun personnage dans cette campagne.</p>}
     </section>
@@ -132,14 +133,14 @@ function PlayersPanel({ room, presence, self, connected, user, onInvite, onDiceC
       <div className="presence-summary"><span><i className={`status-dot ${connected ? 'online' : ''}`} />{connected ? 'En direct' : 'Hors ligne'}</span></div>
       <div className="players-list">
         {presence.map((player) => {
-          const isSelf = Boolean(self && player.id === self.id);
+          const isSelf = Boolean(self && (player.id === self.id || Boolean(player.userId && player.userId === self.userId)));
           // Chacun modifie sa couleur ; le MJ peut modifier celle de n'importe quel joueur de compte.
           const canEdit = isSelf || (user.role === 'admin' && Boolean(player.userId));
           const diceColor = player.diceColor || GM_DICE_COLOR;
           const pickerOpen = pickerId === player.id && canEdit;
           const target = isSelf ? null : player.userId ?? null;
           const pick = (color: string, close = true) => { onDiceColor(target, color); if (close) setPickerId(null); };
-          return <div className="player-entry" key={player.id}>
+          return <div className="player-entry" key={presenceAccountKey(player)}>
             <div className="player-row">
               <img src={player.avatar} alt="" style={{ borderColor: player.color }} />
               <div><strong>{player.name}{isSelf ? ' (vous)' : ''}</strong><span>{player.role}</span></div>
@@ -170,8 +171,9 @@ function PlayersPanel({ room, presence, self, connected, user, onInvite, onDiceC
   </div>;
 }
 
-export default function GameRail({ room, user, presence, self, connected, unreadRolls, unreadMessages, activePanel, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onInvite, onSaveNote, onDeleteNote, onJoinScene, onCreateScene, onEditScene, onActivateScene, onSceneSettings, onSearch, onExit, onAdmin }: GameRailProps) {
+export default function GameRail({ room, user, presence, self, connected, unreadRolls, unreadMessages, activePanel, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, onInvite, onSaveNote, onDeleteNote, onJoinScene, onCreateScene, onEditScene, onActivateScene, onSceneSettings, onSearch, onExit, onAdmin }: GameRailProps) {
   const activeTab = tabs.find((tab) => tab.id === activePanel) || null;
+  const visiblePresence = deduplicatePresence(presence, self);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
   const sessionRef = useRef<DragSession | null>(null);
@@ -281,10 +283,10 @@ export default function GameRail({ room, user, presence, self, connected, unread
       <div className="game-panel-body">
         {activeTab.id === 'chat' && <ChatPanel room={room} onSendMessage={onSendMessage} />}
         {activeTab.id === 'dice' && <DicePanel room={room} onRoll={onRoll} />}
-        {activeTab.id === 'characters' && <CharactersPanel room={room} connected={connected} presence={presence} onOpenCharacter={onOpenCharacter} />}
+        {activeTab.id === 'characters' && <CharactersPanel room={room} onOpenCharacter={onOpenCharacter} onCreateCharacter={onCreateCharacter} />}
         {activeTab.id === 'journal' && <JournalPanel notes={room.notes ?? []} onSave={onSaveNote} onDelete={onDeleteNote} />}
-        {activeTab.id === 'scenes' && <ScenePanel room={room} user={user} presence={presence} onJoinScene={onJoinScene} onCreateScene={onCreateScene} onEditScene={onEditScene} onActivateScene={onActivateScene} onSceneSettings={onSceneSettings} />}
-        {activeTab.id === 'players' && <PlayersPanel room={room} presence={presence} self={self} connected={connected} user={user} onInvite={onInvite} onDiceColor={onDiceColor} />}
+        {activeTab.id === 'scenes' && <ScenePanel room={room} user={user} presence={visiblePresence} onJoinScene={onJoinScene} onCreateScene={onCreateScene} onEditScene={onEditScene} onActivateScene={onActivateScene} onSceneSettings={onSceneSettings} />}
+        {activeTab.id === 'players' && <PlayersPanel room={room} presence={visiblePresence} self={self} connected={connected} user={user} onInvite={onInvite} onDiceColor={onDiceColor} />}
       </div>
       <div
         className="game-panel-resize"

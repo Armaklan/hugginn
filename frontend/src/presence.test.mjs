@@ -1,0 +1,107 @@
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+import { JSDOM } from 'jsdom';
+
+const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
+const { window } = dom;
+for (const key of ['window', 'document', 'navigator', 'localStorage', 'HTMLElement', 'Element', 'Node', 'Event', 'MouseEvent']) {
+  Object.defineProperty(globalThis, key, { value: window[key], configurable: true, writable: true });
+}
+
+const cacheDirectory = fileURLToPath(new URL('../node_modules/.cache/hugginn-presence-tests/', import.meta.url));
+fs.mkdirSync(cacheDirectory, { recursive: true });
+async function load(name, entry) {
+  const outfile = path.join(cacheDirectory, `${name}.mjs`);
+  await build({
+    entryPoints: [fileURLToPath(new URL(entry, import.meta.url))],
+    outfile,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    jsx: 'automatic',
+    external: ['react', 'react-dom', 'react/jsx-runtime', 'lucide-react'],
+  });
+  return import(pathToFileURL(outfile).href);
+}
+const [presenceModel, { default: GameRail }, React, { renderToStaticMarkup }] = await Promise.all([
+  load('presence', './presence.ts'),
+  load('game-rail', './components/GameRail.tsx'),
+  import('react'),
+  import('react-dom/server'),
+]);
+after(() => { fs.rmSync(cacheDirectory, { recursive: true, force: true }); window.close(); });
+
+const player = (id, userId, name) => ({
+  id, userId, name, role: 'Joueur', avatar: '/avatars/lyra.svg', color: '#7f9fb2',
+  diceColor: '#7f9fb2', cursor: null, sceneId: 'main',
+});
+const firstTab = player('tab-1', 'user-1', 'Léa');
+const secondTab = player('tab-2', 'user-1', 'Léa');
+const bob = player('tab-3', 'user-2', 'Bob');
+const presence = [firstTab, secondTab, bob];
+
+const character = {
+  id: 'lyra', name: 'Lyra', class: 'Rôdeur', level: 5, player: 'Léa', ownerId: 'user-1', canEdit: true,
+  avatar: '/avatars/lyra.svg', color: '#d7b46a', hp: 20, maxHp: 30, status: 'Prêt', stats: {},
+};
+const room = {
+  id: 'aldor', name: 'Aldor', sceneId: 'main', scene: 'Crypte', chapter: '', sceneVisibility: 'public', activeSceneId: 'main', scenes: [],
+  revision: 1, createdAt: '', updatedAt: '', board: {}, elements: [], characters: [character], messages: [], rolls: [], notes: [],
+};
+const user = { id: 'user-1', login: 'lea', displayName: 'Léa', role: 'user', campaignIds: ['aldor'], createdAt: '' };
+const noop = () => undefined;
+function rail(activePanel) {
+  return React.createElement(GameRail, {
+    room, user, presence, self: secondTab, connected: true, unreadRolls: 0, unreadMessages: 0,
+    activePanel, onPanel: noop, onRoll: noop, onDiceColor: noop, onSendMessage: noop,
+    onOpenCharacter: noop, onCreateCharacter: noop, onInvite: noop, onSaveNote: noop, onDeleteNote: noop,
+    onJoinScene: noop, onCreateScene: noop, onEditScene: noop, onActivateScene: noop,
+    onSceneSettings: noop, onSearch: noop, onExit: noop,
+  });
+}
+const fragment = (element) => new JSDOM(renderToStaticMarkup(element)).window.document;
+
+test('la présence du panel Joueurs est dédoublonnée par compte et privilégie soi', () => {
+  const visible = presenceModel.deduplicatePresence(presence, secondTab);
+  assert.deepEqual(visible.map((entry) => entry.id), ['tab-2', 'tab-3']);
+  assert.equal(visible.length, 2);
+  assert.equal(presenceModel.presenceAccountKey(firstTab), presenceModel.presenceAccountKey(secondTab));
+  assert.notEqual(presenceModel.presenceAccountKey(firstTab), presenceModel.presenceAccountKey(bob));
+  // Les outils sans compte ne sont pas fusionnés arbitrairement par leur nom.
+  const anonymousA = player('api-1', null, 'Outil');
+  const anonymousB = player('api-2', null, 'Outil');
+  assert.equal(presenceModel.deduplicatePresence([anonymousA, anonymousB], null).length, 2);
+});
+
+test('le panel Joueurs affiche une seule ligne par joueur même avec deux onglets', () => {
+  const documentFragment = fragment(rail('players'));
+  const entries = [...documentFragment.querySelectorAll('.player-entry')];
+  assert.equal(entries.length, 2);
+  assert.equal(documentFragment.querySelector('.panel-heading b').textContent, '2');
+  assert.equal(entries.filter((entry) => entry.textContent.includes('Léa')).length, 1);
+  assert.equal(entries.filter((entry) => entry.textContent.includes('Bob')).length, 1);
+  const selfEntry = entries.find((entry) => entry.textContent.includes('Léa'));
+  assert.ok(selfEntry.textContent.includes('(vous)'));
+  assert.equal(selfEntry.querySelector('.dice-color-swatch').disabled, false);
+  const otherEntry = entries.find((entry) => entry.textContent.includes('Bob'));
+  assert.equal(otherEntry.querySelector('.dice-color-swatch').disabled, true);
+});
+
+test('le compteur de présence du rail de scènes compte aussi les comptes uniques', () => {
+  const documentFragment = fragment(rail('scenes'));
+  assert.equal(documentFragment.querySelector('.scene-presence-count').textContent, '2 ici');
+});
+
+test('le panel Personnages ne montre plus les joueurs connectés', () => {
+  const documentFragment = fragment(rail('characters'));
+  assert.equal(documentFragment.querySelectorAll('.character-row').length, 1);
+  const text = documentFragment.documentElement.textContent;
+  assert.ok(text.includes('Lyra'));
+  assert.equal(documentFragment.querySelector('.presence-summary'), null);
+  assert.equal(text.includes('connecté'), false);
+  assert.equal(text.includes('à la table'), false);
+});

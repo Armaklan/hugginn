@@ -7,6 +7,10 @@ import {
   clone, createEmptyBoard, getScene, httpError, normalizeRoom, normalizeScene,
   projectRoom, sceneSummary,
 } from './roomModel.js';
+import {
+  createInitialValues, getHiddenElementIds, getSheetSummary,
+  validateSheetSchema, validateSheetValues,
+} from '../../shared/characterSheet.js';
 
 const DEFAULT_DATA_DIR = fileURLToPath(new URL('../../data/', import.meta.url));
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || DEFAULT_DATA_DIR);
@@ -243,13 +247,97 @@ export function addRoll(roomId, roll) {
   });
 }
 
-export function updateCharacter(roomId, characterId, patch) {
+function syncDynamicSummary(character) {
+  const summary = getSheetSummary(character.sheet, character.values);
+  return {
+    ...character,
+    name: character.sheet.summary?.name ? summary.name : character.name,
+    class: character.sheet.summary?.subtitle ? summary.subtitle : (character.class || character.sheet.name),
+    level: summary.level,
+    hp: summary.hp,
+    maxHp: summary.maxHp,
+  };
+}
+
+export function createCharacter(roomId, template, payload = {}) {
+  const schema = validateSheetSchema(template.schema);
+  const initial = createInitialValues(schema);
+  const requestedName = String(payload.name || '').trim().slice(0, 80);
+  if (requestedName && schema.summary?.name) initial[schema.summary.name] = requestedName;
+  const values = validateSheetValues(schema, initial, { enforceRequired: false });
+  const character = {
+    id: crypto.randomUUID(),
+    name: requestedName || schema.name,
+    class: schema.name,
+    level: 0,
+    player: String(payload.player || 'Aventurier').trim().slice(0, 60) || 'Aventurier',
+    ownerId: payload.ownerId ? String(payload.ownerId) : null,
+    avatar: '/avatars/lyra.svg',
+    color: '#d7b46a',
+    hp: 0,
+    maxHp: 0,
+    status: 'Prêt',
+    stats: {},
+    templateId: String(template.id),
+    templateName: String(template.name || schema.name).slice(0, 80),
+    sheet: schema,
+    values,
+  };
+  return mutateRoom(roomId, (state) => {
+    const created = syncDynamicSummary(character);
+    state.characters.push(created);
+    return clone(created);
+  });
+}
+
+export function updateCharacter(roomId, characterId, patch, { user = null } = {}) {
   return mutateRoom(roomId, (state) => {
     const index = state.characters.findIndex((entry) => entry.id === characterId);
     if (index === -1) throw httpError(404, 'Personnage introuvable');
     const previous = state.characters[index];
-    state.characters[index] = { ...previous, ...patch, id: previous.id, stats: { ...previous.stats, ...(patch.stats || {}) } };
+    const isAdmin = user?.role === 'admin';
+    const isOwner = Boolean(user && previous.ownerId && previous.ownerId === user.id);
+    if (!isAdmin && !isOwner) {
+      throw httpError(403, 'Vous ne pouvez modifier que les personnages qui vous sont associés');
+    }
+    if (previous.sheet) {
+      const schema = validateSheetSchema(previous.sheet);
+      const isGm = isAdmin;
+      if (!isGm && patch.values && typeof patch.values === 'object') {
+        const hidden = getHiddenElementIds(schema);
+        if (Object.keys(patch.values).some((id) => hidden.has(id))) {
+          throw httpError(403, 'Certaines valeurs sont réservées au Maître du jeu');
+        }
+      }
+      const values = validateSheetValues(schema, patch.values === undefined ? {} : patch.values, { base: previous.values });
+      const updated = {
+        ...previous,
+        values,
+        status: patch.status === undefined ? previous.status : String(patch.status).trim().slice(0, 80),
+      };
+      // La structure, l'identité du template et les résumés sont recalculés par
+      // le serveur : un client ne peut pas les remplacer dans le patch.
+      state.characters[index] = syncDynamicSummary(updated);
+    } else {
+      // Compatibilité avec les fiches historiques à stats numériques. Les champs
+      // réservés aux snapshots dynamiques ne peuvent pas y être injectés.
+      const { sheet, values, templateId, templateName, ownerId, canEdit, ...legacyPatch } = patch;
+      state.characters[index] = { ...previous, ...legacyPatch, id: previous.id, stats: { ...previous.stats, ...(patch.stats || {}) } };
+    }
     return clone(state.characters[index]);
+  });
+}
+
+export function assignCharacterOwner(roomId, characterId, ownerId, playerName, { user = null } = {}) {
+  if (user?.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+  const normalizedOwnerId = ownerId === null ? null : String(ownerId || '').trim();
+  if (ownerId !== null && !normalizedOwnerId) throw httpError(400, 'Joueur associé invalide');
+  return mutateRoom(roomId, (state) => {
+    const character = state.characters.find((entry) => entry.id === characterId);
+    if (!character) throw httpError(404, 'Personnage introuvable');
+    character.ownerId = normalizedOwnerId;
+    character.player = normalizedOwnerId ? String(playerName || 'Joueur').trim().slice(0, 60) : 'Non associé';
+    return clone(character);
   });
 }
 

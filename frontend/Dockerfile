@@ -5,6 +5,7 @@ COPY backend/package.json backend/package.json
 COPY frontend/package.json frontend/package.json
 RUN npm ci
 COPY frontend ./frontend
+COPY shared ./shared
 RUN npm run build --workspace=frontend
 
 FROM nginx:1.27-alpine

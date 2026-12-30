@@ -8,7 +8,7 @@ import type { ThrowHandle } from '../dice3d/throwDice';
  * le bundle initial. Le composant ne capture aucun événement (pointer-events: none)
  * et se démonte de lui-même via onDone à la fin de l'animation.
  */
-export default function DiceOverlay({ roll, onDone }: { roll: DiceRoll; onDone: () => void }) {
+export default function DiceOverlay({ roll, onDone, aboveModal = false }: { roll: DiceRoll; onDone: () => void; aboveModal?: boolean }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
@@ -37,5 +37,5 @@ export default function DiceOverlay({ roll, onDone }: { roll: DiceRoll; onDone: 
     };
   }, [roll]);
 
-  return <div className="dice-overlay" ref={containerRef} aria-hidden="true" />;
+  return <div className={`dice-overlay${aboveModal ? ' dice-overlay-above-modal' : ''}`} ref={containerRef} aria-hidden="true" />;
 }

@@ -4,7 +4,7 @@ import {
   authenticate, createSession, destroySession, getSessionUser,
   listUsers, createUser, updateUser, deleteUser,
   listCampaigns, createCampaign, updateCampaign, deleteCampaign,
-  setCampaignMembers, campaignsForUser, userCanAccessCampaign,
+  setCampaignMembers, setCampaignTemplates, campaignsForUser, userCanAccessCampaign,
   listTemplates, createTemplate, deleteTemplate,
   setUserDiceColor,
 } from './auth.js';
@@ -129,6 +129,10 @@ adminRouter.delete('/campaigns/:campaignId', (req, res, next) => {
 
 adminRouter.put('/campaigns/:campaignId/members', (req, res, next) => {
   try { res.json(setCampaignMembers(req.params.campaignId, req.body?.userIds)); } catch (error) { next(error); }
+});
+
+adminRouter.put('/campaigns/:campaignId/templates', (req, res, next) => {
+  try { res.json(setCampaignTemplates(req.params.campaignId, req.body?.templateIds)); } catch (error) { next(error); }
 });
 
 // --- Templates de feuilles de personnage (import JSON) ---

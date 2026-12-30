@@ -30,7 +30,7 @@ test('les messages, jets et personnages partagent la même salle', () => {
   const roomId = 'persistence-test';
   const message = store.addMessage(roomId, { author: 'Test', text: 'Bonjour' });
   const roll = store.addRoll(roomId, { author: 'Test', formula: '1d20', results: [12], modifier: 0, total: 12 });
-  const character = store.updateCharacter(roomId, 'lyra', { hp: 17 });
+  const character = store.updateCharacter(roomId, 'lyra', { hp: 17 }, { user: { id: 'admin', role: 'admin' } });
   store.flush();
   const room = store.getRoom(roomId);
   assert.ok(room.messages.some((item) => item.id === message.id));

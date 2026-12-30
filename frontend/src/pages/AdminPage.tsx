@@ -5,9 +5,9 @@ import { navigate } from '../router';
 import {
   adminCreateCampaign, adminCreateTemplate, adminCreateUser, adminDeleteCampaign,
   adminDeleteTemplate, adminDeleteUser, adminOverview, adminSetCampaignMembers,
-  adminUpdateCampaign, adminUpdateUser,
+  adminSetCampaignTemplates, adminUpdateCampaign, adminUpdateUser,
 } from '../api';
-import type { AdminOverview, Campaign, User } from '../types';
+import type { AdminOverview, Campaign, CharacterTemplate, User } from '../types';
 
 type Tab = 'campaigns' | 'users' | 'templates';
 
@@ -91,6 +91,7 @@ function CampaignsTab({ overview, run }: { overview: AdminOverview; run: (action
   const [id, setId] = useState('');
   const [name, setName] = useState('');
   const [membersOf, setMembersOf] = useState<Campaign | null>(null);
+  const [templatesOf, setTemplatesOf] = useState<Campaign | null>(null);
   const [editingName, setEditingName] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState('');
 
@@ -109,7 +110,7 @@ function CampaignsTab({ overview, run }: { overview: AdminOverview; run: (action
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nom de la campagne" required />
           <button type="submit" className="primary-button compact"><Plus size={15} />Créer</button>
         </div>
-        <p className="admin-form-hint">L'identifiant sert dans le lien fixe : <code>/campaign/identifiant</code>. La salle est initialisée vide.</p>
+        <p className="admin-form-hint">L'identifiant sert dans le lien fixe : <code>/campaign/identifiant</code>. La salle est initialisée vide ; associez ensuite ses templates avec le bouton <strong>Templates</strong>.</p>
       </form>
 
       <div className="admin-list">
@@ -126,10 +127,12 @@ function CampaignsTab({ overview, run }: { overview: AdminOverview; run: (action
                 <strong>{campaign.name}</strong>
                 <code>/{campaign.id}</code>
                 <span className="admin-item-sub">{overview.users.filter((u) => u.campaignIds.includes(campaign.id)).length} joueur(s)</span>
+                <span className="admin-item-sub">{(campaign.templateIds || []).length} template(s) associé(s)</span>
               </>}
             </div>
             <div className="admin-item-actions">
               <button className="secondary-button compact" onClick={() => setMembersOf(campaign)}><Users size={14} />Joueurs</button>
+              <button className="secondary-button compact" onClick={() => setTemplatesOf(campaign)}><FileJson size={14} />Templates</button>
               <button className="icon-button" title="Renommer" onClick={() => { setEditingName(campaign.id); setNameDraft(campaign.name); }}><Pencil size={15} /></button>
               <button className="icon-button danger" title="Supprimer" onClick={() => { if (window.confirm(`Supprimer la campagne « ${campaign.name} » ? Les accès seront retirés.`)) run(() => adminDeleteCampaign(campaign.id), 'Campagne supprimée.'); }}><Trash2 size={15} /></button>
             </div>
@@ -139,6 +142,7 @@ function CampaignsTab({ overview, run }: { overview: AdminOverview; run: (action
       </div>
 
       {membersOf && <MembersModal campaign={membersOf} users={overview.users} onClose={() => setMembersOf(null)} run={run} />}
+      {templatesOf && <CampaignTemplatesModal campaign={templatesOf} templates={overview.templates} onClose={() => setTemplatesOf(null)} run={run} />}
     </section>
   );
 }
@@ -178,6 +182,44 @@ function MembersModal({ campaign, users, onClose, run }: { campaign: Campaign; u
       </div>
     </div>
   );
+}
+
+function CampaignTemplatesModal({ campaign, templates, onClose, run }: {
+  campaign: Campaign;
+  templates: CharacterTemplate[];
+  onClose: () => void;
+  run: (action: () => Promise<unknown>, success: string) => Promise<void>;
+}) {
+  const available = templates.filter((template) => template.valid !== false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(campaign.templateIds || []));
+  const toggle = (templateId: string) => setSelected((current) => {
+    const next = new Set(current);
+    if (next.has(templateId)) next.delete(templateId); else next.add(templateId);
+    return next;
+  });
+  const save = () => run(
+    () => adminSetCampaignTemplates(campaign.id, [...selected]),
+    `Templates de « ${campaign.name} » mis à jour.`,
+  ).then(onClose);
+
+  return <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal admin-members-modal" role="dialog" aria-modal="true" aria-label={`Templates de ${campaign.name}`} onClick={(event) => event.stopPropagation()}>
+      <h3>Templates de « {campaign.name} »</h3>
+      <p className="admin-form-hint">Seuls les templates cochés seront proposés dans « Nouveau personnage » pour cette campagne. Les fiches déjà créées ne sont pas modifiées.</p>
+      <div className="admin-members-list admin-template-list">
+        {available.map((template) => <label key={template.id} className="admin-member-row admin-template-row">
+          <input type="checkbox" checked={selected.has(template.id)} onChange={() => toggle(template.id)} />
+          <span><strong>{template.name}</strong>{template.schemaId && <code>{template.schemaId}</code>}{template.description && <small>{template.description}</small>}</span>
+        </label>)}
+        {available.length === 0 && <p className="admin-empty">Aucun template valide. Importez-en un dans l'onglet Templates de personnages.</p>}
+      </div>
+      <div className="modal-actions">
+        <span className="admin-form-hint">{selected.size} sélectionné(s)</span>
+        <button className="secondary-button" onClick={onClose}>Annuler</button>
+        <button className="primary-button" onClick={save}><Check size={15} />Enregistrer les templates</button>
+      </div>
+    </div>
+  </div>;
 }
 
 // ---------------------------------------------------------------------------
@@ -275,7 +317,7 @@ function TemplatesTab({ overview, run }: { overview: AdminOverview; run: (action
   const [jsonError, setJsonError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const submit = (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
     let schema: Record<string, unknown>;
     try {
@@ -286,13 +328,25 @@ function TemplatesTab({ overview, run }: { overview: AdminOverview; run: (action
       return;
     }
     setJsonError('');
-    run(() => adminCreateTemplate({ name: name.trim() || 'Template sans nom', schema }), 'Template importé.').then(() => { setName(''); setJsonText(''); });
+    try {
+      const schemaName = typeof schema.name === 'string' ? schema.name : 'Template sans nom';
+      await adminCreateTemplate({ name: name.trim() || schemaName, schema });
+      await run(() => Promise.resolve(), 'Template importé. Associez-le à une campagne via Campagnes → Templates.');
+      setName(''); setJsonText('');
+    } catch (err) {
+      setJsonError(err instanceof Error ? err.message : 'Import impossible.');
+    }
   };
 
   const importFile = async (file: File) => {
     const text = await file.text();
     setJsonText(text);
-    if (!name) setName(file.name.replace(/\.[^.]+$/, ''));
+    if (!name) {
+      try {
+        const parsed = JSON.parse(text);
+        setName(typeof parsed.name === 'string' ? parsed.name : file.name.replace(/\.[^.]+$/, ''));
+      } catch { setName(file.name.replace(/\.[^.]+$/, '')); }
+    }
   };
 
   return (
@@ -304,7 +358,8 @@ function TemplatesTab({ overview, run }: { overview: AdminOverview; run: (action
           <button type="button" className="secondary-button compact" onClick={() => fileRef.current?.click()}><Plus size={15} />Fichier JSON…</button>
           <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const file = e.target.files?.[0]; if (file) importFile(file); e.target.value = ''; }} />
         </div>
-        <textarea value={jsonText} onChange={(e) => setJsonText(e.target.value)} placeholder={'Collez ici le JSON du template, par exemple :\n{ "stats": ["FOR", "DEX", "CON", "INT", "SAG", "CHA"], "hp": true, "fields": ["nom", "classe", "niveau"] }'} rows={6} />
+        <textarea value={jsonText} onChange={(e) => setJsonText(e.target.value)} placeholder={'Collez un template « hugginn.character-sheet » version 1…\nExemple complet : examples/fabula-ultima.json'} rows={6} />
+        <p className="admin-form-hint">Sections, éléments typés, listes de valeurs, formules et jets sont validés à l'import. Documentation : <code>docs/character-sheets.md</code>.</p>
         {jsonError && <p className="auth-error"><AlertCircle size={15} />{jsonError}</p>}
         <button type="submit" className="primary-button compact" disabled={!jsonText.trim()}><FileJson size={15} />Importer le template</button>
       </form>
@@ -321,7 +376,7 @@ function TemplatesTab({ overview, run }: { overview: AdminOverview; run: (action
             </div>
           </div>
         ))}
-        {overview.templates.length === 0 && <p className="admin-empty">Aucun template. L'import JSON ci-dessus permettra de définir les feuilles de personnage (utilisation dans les campagnes : seconde étape).</p>}
+        {overview.templates.length === 0 && <p className="admin-empty">Aucun template. Importez un JSON v1 pour pouvoir créer des fiches dynamiques dans les campagnes.</p>}
       </div>
     </section>
   );

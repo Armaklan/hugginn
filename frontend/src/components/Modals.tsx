@@ -1,7 +1,14 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Check, Copy, Dices, ExternalLink, Image, Link, Plus, Upload, UserPlus, X } from 'lucide-react';
-import type { BoardElement, Character, RoomState } from '../types';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Check, Copy, Dices, ExternalLink, Image, Link, Pencil, Plus, Upload, UserPlus, X } from 'lucide-react';
+import type { BoardElement, Character, RoomState, User } from '../types';
 import { getMinimumElementSize } from '../elementInteractions';
+import { ModalShell } from './ModalShell';
+import DynamicCharacterModal from './DynamicCharacterModal';
+import CharacterOwnerSelect from './CharacterOwnerSelect';
+import CharacterPopoutLink from './CharacterPopoutLink';
+import type { CharacterSheetMode, CharacterSheetSharedProps } from './characterSheetShared';
+
+export { ModalShell } from './ModalShell';
 
 export interface LibraryAsset { id: string; name: string; src: string; kind: 'image' | 'token'; label?: string; color?: string }
 
@@ -15,10 +22,7 @@ export const libraryAssets: LibraryAsset[] = [
   { id: 'map', name: 'Carte d’Aldor', src: '/map-crypt.svg', kind: 'image', label: 'Carte d’Aldor' },
 ];
 
-export function ModalShell({ title, eyebrow, children, onClose, wide = false }: { title: string; eyebrow?: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
-  useEffect(() => { const handler = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); }; window.addEventListener('keydown', handler); return () => window.removeEventListener('keydown', handler); }, [onClose]);
-  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className={`modal ${wide ? 'modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}><header className="modal-header"><div>{eyebrow && <span className="eyebrow">{eyebrow}</span>}<h2>{title}</h2></div><button className="icon-button" onClick={onClose} aria-label="Fermer"><X size={19} /></button></header>{children}</section></div>;
-}
+// ModalShell est partagé dans ./ModalShell pour éviter les imports circulaires.
 
 export function InviteModal({ room, onClose, onNotify }: { room: RoomState; onClose: () => void; onNotify: (text: string) => void }) {
   const [copied, setCopied] = useState(false);
@@ -38,11 +42,120 @@ export function LibraryModal({ onClose, onAddAsset, onUploadFiles, onNotify }: {
   return <ModalShell title="La bibliothèque" eyebrow="DONNER VIE À VOTRE MONDE" onClose={onClose} wide><div className="library-toolbar"><div className="library-filters">{['Tous', 'Image', 'Token'].map((item) => <button key={item} className={filter === item ? 'active' : ''} onClick={() => setFilter(item)}>{item === 'Tous' ? 'Tous les éléments' : item === 'Image' ? 'Images' : 'Jetons'}</button>)}</div><label className="upload-button"><Upload size={15} />Importer une image<input type="file" accept="image/*" multiple hidden onChange={(event) => { const files = Array.from(event.target.files || []); if (files.length) onUploadFiles(files); event.target.value = ''; }} /></label></div><div className="library-grid">{visible.map((asset) => <button key={asset.id} className="library-card" draggable onDragStart={(event) => { event.dataTransfer.setData('application/x-hugginn-asset', JSON.stringify(asset)); event.dataTransfer.effectAllowed = 'copy'; }} onClick={() => onAddAsset(asset)}><div className={`library-card-image ${asset.kind}`}><img src={asset.src} alt={asset.name} /></div><div><strong>{asset.name}</strong><span>{asset.kind === 'token' ? 'Jeton de personnage' : 'Image de table'}</span></div><span className="library-add"><Plus size={15} /></span></button>)}</div><form className="library-url-form" onSubmit={submitUrl}><Image size={17} /><input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="Ou collez l’URL d’une image (https://…)" type="url" /><button type="submit" className="secondary-button">Ajouter par URL</button></form><p className="library-tip">Astuce : vous pouvez aussi glisser-déposer une image depuis votre ordinateur directement sur le board.</p></ModalShell>;
 }
 
-export function CharacterModal({ character, onClose, onSave, onRoll }: { character: Character; onClose: () => void; onSave: (patch: Partial<Character>) => void; onRoll: (formula: string) => void }) {
+interface CharacterModalProps {
+  character: Character;
+  onClose: () => void;
+  onSave: (patch: Partial<Character>) => void | Promise<void>;
+  onRoll: (formula: string) => void;
+  canEdit?: boolean;
+  canAssign?: boolean;
+  assignableUsers?: User[];
+  assignableUsersLoading?: boolean;
+  onAssignOwner?: (ownerId: string | null) => Promise<void>;
+  roomId?: string;
+  onPopoutError?: () => void;
+}
+
+export function CharacterModal(props: CharacterModalProps) {
+  const { character } = props;
+  const [mode, setMode] = useState<CharacterSheetMode>('read');
+  const canEdit = props.canEdit === true;
+  useEffect(() => setMode('read'), [character.id]);
+  useEffect(() => { if (!canEdit) setMode('read'); }, [canEdit]);
+  const shared: CharacterSheetSharedProps = {
+    ...props,
+    canEdit,
+    mode,
+    onStartEdit: () => setMode('edit'),
+    onExitEdit: () => setMode('read'),
+  };
+  if (character.sheet && character.values) {
+    return <DynamicCharacterModal {...shared} sheet={character.sheet} initialValues={character.values} />;
+  }
+  return <LegacyCharacterModal {...shared} />;
+}
+
+function LegacyCharacterModal({
+  character, onClose, onSave, onRoll, canEdit, mode, onStartEdit, onExitEdit,
+  canAssign, assignableUsers = [], assignableUsersLoading = false, onAssignOwner,
+  roomId, onPopoutError,
+}: CharacterSheetSharedProps) {
   const [draft, setDraft] = useState(character);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
   useEffect(() => setDraft(character), [character]);
-  const save = () => { onSave({ hp: Number(draft.hp), maxHp: Number(draft.maxHp), status: draft.status, stats: draft.stats }); onClose(); };
-  return <ModalShell title={draft.name} eyebrow={`NIVEAU ${draft.level} · ${draft.class.toUpperCase()}`} onClose={onClose} wide><div className="character-sheet"><div className="sheet-hero"><img src={draft.avatar} alt={draft.name} /><div><span className="eyebrow">FEUILLE DE PERSONNAGE</span><h3>{draft.name}</h3><p>{draft.class} · Joué par {draft.player}</p><div className="sheet-tags"><span>Niveau {draft.level}</span><span>{draft.status}</span></div></div><button className="secondary-button" onClick={() => onRoll('1d20 + 5')}><Dices size={15} />Jet de sauvegarde</button></div><div className="sheet-content"><div className="sheet-vitals"><div><label className="field-label">POINTS DE VIE</label><div className="hp-edit"><input type="number" min="0" value={draft.hp} onChange={(event) => setDraft({ ...draft, hp: Number(event.target.value) })} /><span>/</span><input type="number" min="1" value={draft.maxHp} onChange={(event) => setDraft({ ...draft, maxHp: Number(event.target.value) })} /></div><div className="sheet-hp-track"><span style={{ width: `${Math.max(0, Math.min(100, draft.hp / Math.max(1, draft.maxHp) * 100))}%`, background: draft.color }} /></div></div><label className="sheet-status-field"><span className="field-label">ÉTAT</span><input value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value })} /></label></div><div className="stats-grid">{Object.entries(draft.stats).map(([stat, value]) => <label key={stat}><span>{stat}</span><input type="number" value={value} onChange={(event) => setDraft({ ...draft, stats: { ...draft.stats, [stat]: Number(event.target.value) } })} /><small>{Math.floor((value - 10) / 2) >= 0 ? '+' : ''}{Math.floor((value - 10) / 2)}</small></label>)}</div><div className="sheet-note"><span>NOTE DE JEU</span><p>Les modifications de cette feuille sont enregistrées dans la salle et partagées avec les autres joueurs.</p></div></div></div><footer className="modal-footer"><button className="text-button" onClick={onClose}>Annuler</button><button className="primary-button" onClick={save}><Check size={15} />Enregistrer les modifications</button></footer></ModalShell>;
+  const readOnly = mode === 'read';
+
+  const stepHp = async (delta: number) => {
+    if (mode !== 'read' || !canEdit || saving) return;
+    const next = Math.min(draft.maxHp, Math.max(0, draft.hp + delta));
+    if (next === draft.hp) return;
+    const previous = draft.hp;
+    setSaving(true);
+    setError('');
+    setDraft((current) => ({ ...current, hp: next }));
+    try { await onSave({ hp: next }); }
+    catch (cause) {
+      setDraft((current) => ({ ...current, hp: previous }));
+      setError(cause instanceof Error ? cause.message : 'Modification impossible.');
+    } finally { setSaving(false); }
+  };
+
+  const save = async () => {
+    if (saving || mode !== 'edit' || !canEdit) return;
+    setSaving(true);
+    setError('');
+    try {
+      await onSave({ hp: Number(draft.hp), maxHp: Number(draft.maxHp), status: draft.status, stats: draft.stats });
+      onExitEdit();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Enregistrement impossible.');
+    } finally { setSaving(false); }
+  };
+
+  const cancelEdit = () => {
+    setDraft(character);
+    setError('');
+    onExitEdit();
+  };
+
+  return <ModalShell title={draft.name} eyebrow={`NIVEAU ${draft.level} · ${draft.class.toUpperCase()}`} onClose={saving ? () => undefined : onClose} wide
+    headerActions={roomId && mode === 'read' && !saving ? <CharacterPopoutLink roomId={roomId} characterId={character.id} onOpenError={onPopoutError} /> : undefined}>
+    <div className="character-sheet">
+      <div className="sheet-hero">
+        <img src={draft.avatar} alt={draft.name} />
+        <div><span className="eyebrow">FEUILLE DE PERSONNAGE</span><h3>{draft.name}</h3><p>{draft.class} · Joué par {draft.player}</p><div className="sheet-tags"><span>Niveau {draft.level}</span><span>{draft.status}</span><span className="character-mode-badge">{mode === 'edit' ? 'Édition' : canEdit ? 'Lecture' : 'Lecture seule'}</span></div></div>
+        <button className="secondary-button" onClick={() => onRoll('1d20 + 5')}><Dices size={15} />Jet de sauvegarde</button>
+      </div>
+      {canAssign && onAssignOwner && <CharacterOwnerSelect character={character} users={assignableUsers} loading={assignableUsersLoading} onAssign={onAssignOwner} />}
+      <div className="sheet-content">
+        <div className="sheet-vitals">
+          <div><label className="field-label">POINTS DE VIE</label>
+            {readOnly ? <div className="hp-edit">
+              {canEdit && <button type="button" className="resource-step-button" aria-label="Points de vie moins 1" disabled={saving || draft.hp <= 0} onClick={() => void stepHp(-1)}>−</button>}
+              <output className="dynamic-resource-value" aria-label="Points de vie actuels">{draft.hp} <span>/ {draft.maxHp}</span></output>
+              {canEdit && <button type="button" className="resource-step-button" aria-label="Points de vie plus 1" disabled={saving || draft.hp >= draft.maxHp} onClick={() => void stepHp(1)}>+</button>}
+            </div> : <div className="hp-edit"><input type="number" min="0" disabled={saving} value={draft.hp} onChange={(event) => setDraft({ ...draft, hp: Number(event.target.value) })} /><span>/</span><input type="number" min="1" disabled={saving} value={draft.maxHp} onChange={(event) => setDraft({ ...draft, maxHp: Number(event.target.value) })} /></div>}
+            <div className="sheet-hp-track"><span style={{ width: `${Math.max(0, Math.min(100, draft.hp / Math.max(1, draft.maxHp) * 100))}%`, background: draft.color }} /></div>
+          </div>
+          <label className="sheet-status-field"><span className="field-label">ÉTAT</span><input disabled={readOnly || saving} value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value })} /></label>
+        </div>
+        <div className="stats-grid">{Object.entries(draft.stats).map(([stat, value]) => <label key={stat}><span>{stat}</span><input type="number" disabled={readOnly || saving} value={value} onChange={(event) => setDraft({ ...draft, stats: { ...draft.stats, [stat]: Number(event.target.value) } })} /><small>{Math.floor((value - 10) / 2) >= 0 ? '+' : ''}{Math.floor((value - 10) / 2)}</small></label>)}</div>
+        {error && <p className="dynamic-sheet-error" role="alert">{error}</p>}
+        <div className="sheet-note"><span>{mode === 'edit' ? 'MODE ÉDITION' : 'MODE LECTURE'}</span><p>{mode === 'edit' ? 'Enregistrez pour confirmer les modifications, ou annulez pour restaurer les valeurs affichées.' : canEdit ? 'Les PV peuvent être modifiés avec les boutons − / +. Les autres champs se modifient en mode édition.' : 'Vous n’êtes pas associé à ce personnage : aucune modification n’est autorisée.'}</p></div>
+      </div>
+    </div>
+    <footer className="modal-footer">
+      {mode === 'edit' ? <>
+        <button type="button" className="text-button" disabled={saving} onClick={cancelEdit}>Annuler</button>
+        <button type="button" className="primary-button" disabled={saving} onClick={save}><Check size={15} />{saving ? 'Enregistrement…' : 'Enregistrer les modifications'}</button>
+      </> : <>
+        <span className="character-mode-hint">{canEdit ? 'PV : − / +' : 'Lecture seule'}</span>
+        <button type="button" className="text-button" onClick={onClose}>Fermer</button>
+        {canEdit && <button type="button" className="primary-button" disabled={saving} onClick={onStartEdit}><Pencil size={14} />Modifier la fiche</button>}
+      </>}
+    </footer>
+  </ModalShell>;
 }
 
 export function ElementModal({ element, onClose, onSave }: { element: BoardElement; onClose: () => void; onSave: (patch: Partial<BoardElement>) => void | Promise<void> }) {

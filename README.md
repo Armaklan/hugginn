@@ -5,7 +5,7 @@ Table de jeu de rôle collaborative en temps réel. Le projet contient un **fron
 ## Fonctionnalités de cette version
 
 - **Authentification par comptes** : le login administrateur est défini par la variable d’environnement `ADMIN_LOGIN` et son mot de passe est généré (ou défini via `ADMIN_PASSWORD`) au premier démarrage. Les autres comptes sont créés par l’administrateur depuis l’interface d’administration, avec un **login généré automatiquement puis modifiable**.
-- **Interface d’administration** réservée à l’administrateur (`/admin`) : création de campagnes, création et gestion des utilisateurs, import de templates de feuilles de personnage en JSON, et association des utilisateurs aux campagnes.
+- **Interface d’administration** réservée à l’administrateur (`/admin`) : création de campagnes, création et gestion des utilisateurs, import validé de templates de feuilles de personnage en JSON, et association des utilisateurs aux campagnes.
 - **Choix de campagne à la connexion** : chaque utilisateur ne voit que les campagnes qui lui ont été associées. Une fois dans une campagne (lien fixe `/campaign/<id>`), aucune information sur les autres campagnes n’est accessible, côté interface comme côté API et WebSocket.
 - **Scènes multiples par campagne** : chaque scène possède son propre tableau blanc éditable. Les scènes publiques apparaissent dans la navigation des joueurs ; les scènes privées ne sont visibles que par leur administrateur créateur. L’admin peut activer une scène publique pour y déplacer tous les joueurs connectés, puis la réactiver pour les ramener.
 - Board de campagne **extensible sans limite fixe** avec carte, grille, zoom, déplacement de la vue et curseurs distants. Les bornes suivent les éléments dans les quatre directions, y compris en coordonnées négatives, sans rétrécir lorsqu’un élément revient dans la zone initiale.
@@ -13,8 +13,8 @@ Table de jeu de rôle collaborative en temps réel. Le projet contient un **fron
 - Déplacement et **redimensionnement à huit poignées** des éléments, ou saisie précise de leur position et de leurs dimensions dans la fenêtre d’édition. Ajout d’images par **glisser-déposer** depuis l’ordinateur.
 - Post-it éditables par **double-clic**, par leur bouton crayon ou par toute la carte « Sélection ». Texte, couleur et dimensions (`120 × 90` minimum) sont enregistrés après confirmation de l’API ; une erreur laisse la fenêtre ouverte pour réessayer.
 - Bibliothèque d’images et import par URL ou par fichier.
-- Présence des joueurs, chat, lanceur de dés (`1d20`, `2d6+3`, etc.) et historique des jets.
-- Feuilles de personnage avec PV et caractéristiques modifiables.
+- Présence des joueurs **dédoublonnée par compte** dans le panel Joueurs : plusieurs onglets ou popouts ne créent qu’une seule ligne. Le panel Personnages ne montre pas les connectés ; chat, lanceur de dés (`1d20`, `2d6+3`, etc.) et historique des jets restent disponibles.
+- Feuilles de personnage dynamiques définies par sections et éléments typés (texte, nombres, listes de valeurs, booléens, ressources calculées, tables), avec jets 3D liés aux attributs. **Mode lecture** avec ressources − / +, **mode édition** complet, et association `ownerId` : un joueur ne modifie que ses personnages, l'admin les gère tous. Les anciennes fiches numériques restent compatibles. Le bouton **Détacher** ouvre une fiche synchronisée dans une fenêtre déplaçable ou, avec Ctrl/Cmd+clic, dans un second onglet. Voir [`docs/character-sheets.md`](docs/character-sheets.md) et [`examples/fabula-ultima.json`](examples/fabula-ultima.json).
 - Sauvegarde automatique de chaque salle sur le serveur ; l’état survit à un redémarrage.
 - API REST documentée pour lire et modifier une salle depuis l’extérieur.
 
@@ -50,7 +50,8 @@ Puis :
 2. Ouvrez **/admin** (bouton « Administration ») pour :
    - **créer des campagnes** (identifiant + nom ; la salle est initialisée vide) ;
    - **créer des utilisateurs** : le login (dérivé du nom, modifiable ensuite) et le mot de passe sont générés, à transmettre au joueur ;
-   - **importer des templates de feuilles de personnage** en JSON (leur exploitation dans les campagnes viendra dans un second temps) ;
+   - **importer des templates de feuilles de personnage** en JSON v1 ;
+   - **associer des templates à une campagne** via le bouton « Templates » : seuls ceux cochés seront proposés dans **Personnages → Nouveau personnage** ;
    - **associer des utilisateurs à une campagne** via le bouton « Joueurs » de chaque campagne.
 3. Les joueurs se connectent avec leurs identifiants, **choisissent leur campagne**, puis arrivent sur la scène en cours. Le lien fixe **`/campaign/<identifiant>`** mène directement au cœur de la campagne une fois authentifié (et autorisé).
 
@@ -176,7 +177,18 @@ curl -X POST http://localhost:3001/api/rooms/aldor/rolls \
   -d '{ "formula": "2d6+3", "author": "Robot MJ" }'
 ```
 
-Autres routes : `POST /api/rooms/:roomId/messages`, `PATCH /api/rooms/:roomId/characters/:characterId`, `PUT /api/rooms/:roomId/elements` (remplacement complet), `GET /api/rooms/:roomId/rolls`.
+Autres routes : `POST /api/rooms/:roomId/messages`, `PUT /api/rooms/:roomId/elements` (remplacement complet), `GET /api/rooms/:roomId/rolls`.
+
+### Feuilles de personnage dynamiques
+
+- `PUT /api/admin/campaigns/:campaignId/templates` associe des templates à une campagne avec `{ "templateIds": ["..."] }` (administrateur).
+- `GET /api/rooms/:roomId/character-templates` liste uniquement les templates associés à la campagne, avec les champs MJ filtrés pour les joueurs.
+- `POST /api/rooms/:roomId/characters` crée une fiche depuis un template associé et `{ "templateId": "...", "name": "..." }` ; le joueur créateur devient propriétaire.
+- `GET /api/rooms/:roomId/members` liste les joueurs associables (administrateur).
+- `PATCH /api/rooms/:roomId/characters/:characterId/owner` associe ou dissocie un personnage avec `{ "ownerId": "..." }` ou `null` (administrateur).
+- `PATCH /api/rooms/:roomId/characters/:characterId` modifie une fiche par son propriétaire ou l'admin, par exemple `{ "values": { "dex": 12 } }`.
+
+Le format `hugginn.character-sheet` v1, les types d’éléments, les listes `select` (dont les dés `d6` à `d12`), les formules et les droits MJ sont documentés dans [`docs/character-sheets.md`](docs/character-sheets.md). Chaque personnage conserve un snapshot de son template : sa fiche reste utilisable après suppression du template du catalogue.
 
 ### Appels externes et clé API
 
@@ -210,7 +222,7 @@ Le client se connecte à (jeton de session obligatoire ; une clé API valide en 
 
 Le paramètre `scene` initial est facultatif. Messages client pris en charge : `scene:join` (navigation individuelle), `scene:activate` (admin), `element:add`, `element:update`, `element:delete`, `elements:replace`, `board:update`, `message:add`, `roll`, `character:update`, `cursor`, `ping`.
 
-Le serveur envoie à chaque client une projection `state` filtrée pour sa scène courante et ses permissions, jamais la collection complète des tableaux blancs. `scene:activated` force la bascule collective, y compris lors d’une réactivation du même identifiant. Les présences et curseurs sont isolés par scène. Cette approche simple privilégie la cohérence de la démonstration ; une évolution vers des opérations CRDT pourra être ajoutée pour des boards très volumineux.
+Le serveur envoie à chaque client une projection `state` filtrée pour sa scène courante et ses permissions, jamais la collection complète des tableaux blancs. `scene:activated` force la bascule collective, y compris lors d’une réactivation du même identifiant. Les présences et curseurs sont isolés par scène. Le serveur conserve une présence technique par connexion pour les curseurs, tandis que les compteurs et la liste du rail frontend sont agrégés par `userId` : les onglets multiples d’un même compte ne sont donc pas comptés plusieurs fois. Cette approche simple privilégie la cohérence de la démonstration ; une évolution vers des opérations CRDT pourra être ajoutée pour des boards très volumineux.
 
 ## Persistance
 
@@ -238,10 +250,13 @@ Les images importées sont stockées en data URL dans l’élément, ce qui les 
 │   ├── src/pages/         # connexion, choix de campagne, administration
 │   ├── src/components/    # board, panneaux, modales et vues
 │   ├── src/auth.tsx       # contexte de session (jeton en localStorage)
-│   ├── src/router.ts      # routage /, /admin, /campaign/:id
+│   ├── src/router.ts      # routage /, /admin, campagnes et fiches détachées
 │   ├── src/HugginnApp.tsx # état et synchronisation client
 │   ├── src/styles/        # design responsive
 │   └── public/            # carte et illustrations locales
+├── shared/                # validation, valeurs typées et formules partagées API/frontend
+├── docs/                  # format des feuilles de personnage
+├── examples/              # template Fabula Ultima importable
 ├── data/                  # persistance locale (ignorée par Git)
 ├── docker-compose.yml
 └── package.json           # workspaces et commandes communes

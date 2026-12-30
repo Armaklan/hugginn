@@ -5,6 +5,7 @@ import LoginPage from './pages/LoginPage';
 import CampaignSelectPage from './pages/CampaignSelectPage';
 import AdminPage from './pages/AdminPage';
 import HugginnApp from './HugginnApp';
+import CharacterPopoutPage from './pages/CharacterPopoutPage';
 
 function LoadingScreen() {
   return <div className="app-loading"><div className="loading-brand"><span>◆</span><h1>HUGGINN</h1></div><p>Ouverture de votre table…</p><div className="loading-line"><span /></div></div>;
@@ -21,8 +22,8 @@ function Root() {
     return user.role === 'admin' ? <AdminPage /> : <CampaignSelectPage />;
   }
 
-  if (route.name === 'campaign') {
-    // Lien fixe /campaign/:id : accessible une fois authentifié ET autorisé.
+  if (route.name === 'campaign' || route.name === 'character') {
+    // Liens fixes : accessibles une fois authentifié ET autorisé.
     const allowed = user.role === 'admin' || campaigns.some((c) => c.id === route.campaignId);
     if (!allowed) {
       return (
@@ -32,6 +33,9 @@ function Root() {
           <button className="primary-button" onClick={() => navigate('/')}><AlertCircle size={15} />Retour à mes campagnes</button>
         </div></div>
       );
+    }
+    if (route.name === 'character') {
+      return <CharacterPopoutPage key={`${route.campaignId}:${route.characterId}`} roomId={route.campaignId} characterId={route.characterId} user={user} />;
     }
     return <HugginnApp key={route.campaignId} roomId={route.campaignId} user={user} onExit={() => navigate('/')} onAdmin={user.role === 'admin' ? () => navigate('/admin') : undefined} />;
   }

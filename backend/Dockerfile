@@ -8,6 +8,7 @@ COPY backend/package.json backend/package.json
 COPY frontend/package.json frontend/package.json
 RUN npm ci --omit=dev && npm cache clean --force
 COPY backend ./backend
+COPY shared ./shared
 RUN mkdir -p /data && chown -R node:node /data
 USER node
 EXPOSE 3001

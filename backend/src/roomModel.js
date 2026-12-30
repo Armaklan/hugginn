@@ -1,4 +1,5 @@
 import { expandBoardForElements, normalizeBoard } from './geometry.js';
+import { projectSheetData } from '../../shared/characterSheet.js';
 
 export const DEFAULT_SCENE_ID = 'main';
 
@@ -140,6 +141,22 @@ export function sceneSummary(scene) {
   };
 }
 
+/** Applique les champs gmOnly aux fiches et aux templates projetés. */
+export function projectCharacter(character, user) {
+  const copy = clone(character);
+  const canEdit = user?.role === 'admin' || Boolean(user && copy.ownerId && copy.ownerId === user.id);
+  const projectedCharacter = { ...copy, ownerId: copy.ownerId || null, canEdit };
+  if (!copy.sheet) return projectedCharacter;
+  const projected = projectSheetData(copy.sheet, copy.values, user?.role === 'admin');
+  return { ...projectedCharacter, sheet: projected.schema, values: projected.values };
+}
+
+export function projectTemplate(template, user) {
+  const copy = clone(template);
+  const projected = projectSheetData(copy.schema, null, user?.role === 'admin');
+  return { ...copy, schema: projected.schema };
+}
+
 /**
  * Projette une salle pour un utilisateur donné. Seules les scènes accessibles
  * sont listées et seul le tableau blanc de la scène courante est exposé.
@@ -176,7 +193,7 @@ export function projectRoom(state, user, { sceneId = null, fullAccess = false, a
     updatedAt: state.updatedAt,
     activeSceneId,
     scenes: accessibleScenes.map(sceneSummary),
-    characters: clone(state.characters),
+    characters: state.characters.map((character) => projectCharacter(character, user)),
     messages: clone(state.messages),
     rolls: clone(state.rolls),
     notes: clone(state.notes),

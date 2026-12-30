@@ -4,13 +4,13 @@ import cors from 'cors';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
   getRoom, getRoomForUser, addElement, updateElement, deleteElement, updateBoard,
-  replaceElements, addMessage, addRoll, updateCharacter, upsertNote, deleteNote,
+  replaceElements, addMessage, addRoll, createCharacter, updateCharacter, assignCharacterOwner, upsertNote, deleteNote,
   createScene, updateScene, activateScene, flush, DATA_DIR,
 } from './store.js';
-import { canAccessScene, canManageScene, getScene, httpError } from './roomModel.js';
+import { canAccessScene, canManageScene, getScene, httpError, projectCharacter, projectTemplate } from './roomModel.js';
 import { rollDice } from './dice.js';
 import { DEFAULT_ROOM_ID, createSeedRoom } from './seed.js';
-import { bootstrapAdmin, registerCampaign, listCampaigns, flushAuth, userCanAccessCampaign, isValidDiceColor, setUserDiceColor } from './auth.js';
+import { bootstrapAdmin, registerCampaign, listCampaigns, flushAuth, userCanAccessCampaign, isValidDiceColor, setUserDiceColor, getCampaign, getCampaignTemplate, getCampaignMember, listCampaignMembers, listTemplates } from './auth.js';
 import { authRouter, adminRouter, requireCampaignAccess, userFromToken } from './authRoutes.js';
 
 const app = express();
@@ -308,10 +308,54 @@ app.post('/api/rooms/:roomId/rolls', (req, res, next) => {
 app.get('/api/rooms/:roomId/rolls', (req, res, next) => {
   try { res.json(getRoom(roomId(req)).rolls); } catch (error) { next(error); }
 });
+app.get('/api/rooms/:roomId/members', (req, res, next) => {
+  try {
+    if (req.user?.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+    res.json(listCampaignMembers(roomId(req)));
+  } catch (error) { next(error); }
+});
+app.get('/api/rooms/:roomId/character-templates', (req, res, next) => {
+  try {
+    const campaign = getCampaign(roomId(req));
+    if (!campaign) throw httpError(404, 'Campagne introuvable');
+    const available = listTemplates({ includeSchema: true, validOnly: true });
+    const templates = (campaign.templateIds || [])
+      .map((id) => available.find((template) => template.id === id))
+      .filter(Boolean)
+      .map((template) => projectTemplate(template, req.user));
+    res.json(templates);
+  } catch (error) { next(error); }
+});
+app.post('/api/rooms/:roomId/characters', (req, res, next) => {
+  try {
+    if (!req.user) throw httpError(403, 'Un compte est requis pour créer un personnage');
+    const template = getCampaignTemplate(roomId(req), req.body?.templateId);
+    const character = createCharacter(roomId(req), template, {
+      name: cleanText(req.body?.name, 80),
+      player: req.user.role === 'admin' ? 'Non associé' : req.user.displayName,
+      ownerId: req.user.role === 'admin' ? null : req.user.id,
+    });
+    broadcastCampaignState(roomId(req));
+    res.status(201).json(projectCharacter(character, req.user));
+  } catch (error) { next(error); }
+});
 app.patch('/api/rooms/:roomId/characters/:characterId', (req, res, next) => {
   try {
-    const character = updateCharacter(roomId(req), req.params.characterId, req.body || {});
-    broadcastCampaignState(roomId(req)); res.json(character);
+    const character = updateCharacter(roomId(req), req.params.characterId, req.body || {}, { user: req.user });
+    broadcastCampaignState(roomId(req));
+    res.json(projectCharacter(character, req.user));
+  } catch (error) { next(error); }
+});
+app.patch('/api/rooms/:roomId/characters/:characterId/owner', (req, res, next) => {
+  try {
+    if (req.user?.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+    if (!req.body || !Object.prototype.hasOwnProperty.call(req.body, 'ownerId')) throw httpError(400, 'ownerId est requis (ou null pour dissocier)');
+    const ownerId = req.body.ownerId === null ? null : String(req.body.ownerId || '').trim();
+    const owner = ownerId ? getCampaignMember(roomId(req), ownerId) : null;
+    if (ownerId && !owner) throw httpError(400, 'Ce joueur n’est pas membre de la campagne');
+    const character = assignCharacterOwner(roomId(req), req.params.characterId, ownerId, owner?.displayName, { user: req.user });
+    broadcastCampaignState(roomId(req));
+    res.json(projectCharacter(character, req.user));
   } catch (error) { next(error); }
 });
 app.post('/api/rooms/:roomId/notes', (req, res, next) => {
@@ -352,7 +396,12 @@ app.get('/api/openapi.json', (req, res) => res.json({
     '/api/rooms/{roomId}/board': { put: { summary: 'Modifier le board de la scène', responses: { 200: { description: 'Scène mise à jour' } } } },
     '/api/rooms/{roomId}/rolls': { get: { summary: 'Historique des jets', responses: { 200: { description: 'Liste des jets' } } }, post: { summary: 'Lancer les dés', responses: { 201: { description: 'Résultat du jet' } } } },
     '/api/rooms/{roomId}/messages': { post: { summary: 'Publier un message de chat', responses: { 201: { description: 'Message créé' } } } },
-    '/api/rooms/{roomId}/characters/{characterId}': { patch: { summary: 'Modifier une feuille de personnage', responses: { 200: { description: 'Personnage modifié' } } } },
+    '/api/admin/campaigns/{campaignId}/templates': { put: { summary: 'Associer des templates à une campagne (administrateur)', responses: { 200: { description: 'Campagne et templateIds mis à jour' } } } },
+    '/api/rooms/{roomId}/members': { get: { summary: 'Lister les joueurs de la campagne (administrateur)', responses: { 200: { description: 'Membres associables aux personnages' } } } },
+    '/api/rooms/{roomId}/character-templates': { get: { summary: 'Lister les templates associés à la campagne', responses: { 200: { description: 'Templates associés avec leur schéma projeté selon les droits' } } } },
+    '/api/rooms/{roomId}/characters': { post: { summary: 'Créer un personnage depuis un template associé', responses: { 201: { description: 'Personnage créé et associé à son créateur joueur' } } } },
+    '/api/rooms/{roomId}/characters/{characterId}': { patch: { summary: 'Modifier une fiche par son propriétaire ou un administrateur', responses: { 200: { description: 'Personnage modifié' } } } },
+    '/api/rooms/{roomId}/characters/{characterId}/owner': { patch: { summary: 'Associer ou dissocier un personnage (administrateur)', responses: { 200: { description: 'Association ownerId mise à jour' } } } },
     '/api/rooms/{roomId}/notes': { post: { summary: 'Créer un bloc-note collaboratif du journal', responses: { 201: { description: 'Note créée' } } } },
     '/api/rooms/{roomId}/notes/{noteId}': { patch: { summary: 'Modifier un bloc-note du journal', responses: { 200: { description: 'Note modifiée' } } }, delete: { summary: 'Supprimer un bloc-note du journal', responses: { 200: { description: 'Note supprimée' } } } },
   },
@@ -495,11 +544,18 @@ wss.on('connection', (ws, request) => {
             }
           } else {
             targetUserId = ws.user?.id || null;
-            const own = clients.get(ws);
-            if (own) own.diceColor = color.toLowerCase();
+            if (targetUserId) {
+              // Un compte reste une seule personne dans l'interface, même avec
+              // plusieurs onglets ou fiches détachées : sa couleur est commune.
+              for (const other of clients.values()) {
+                if (other.userId === targetUserId) other.diceColor = color.toLowerCase();
+              }
+            } else {
+              const own = clients.get(ws);
+              if (own) own.diceColor = color.toLowerCase();
+            }
           }
-          // Persistance : en mode cible, le MJ change ainsi la couleur d'un
-          // joueur même s'il a plusieurs connexions.
+          // Persistance du compte, que le changement vienne du joueur ou du MJ.
           if (targetUserId) setUserDiceColor(targetUserId, color);
           broadcastPresence(room);
           break;
@@ -510,7 +566,7 @@ wss.on('connection', (ws, request) => {
           addRoll(room, { ...result, author: author.name, avatar: author.avatar, color: author.color, diceColor: author.diceColor || author.color });
           broadcastCampaignState(room); break;
         }
-        case 'character:update': updateCharacter(room, message.id, message.patch || {}); broadcastCampaignState(room); break;
+        case 'character:update': updateCharacter(room, message.id, message.patch || {}, { user: ws.user }); broadcastCampaignState(room); break;
         case 'note:upsert': {
           const author = roomClients.get(room).get(ws);
           upsertNote(room, message.note || {}, author?.name);

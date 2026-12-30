@@ -155,8 +155,9 @@ test('couleur de dés : présence enrichie, changement temps réel, droits MJ et
   const child = spawn(process.execPath, ['src/index.js'], { cwd: backendRoot, env: { ...process.env, PORT: String(port), DATA_DIR: directory, ADMIN_LOGIN: 'admin', ADMIN_PASSWORD: 'mot-de-passe-test' }, stdio: 'ignore' });
   let admin;
   let player;
+  let playerTab;
   t.after(async () => {
-    admin?.ws.close(); player?.ws.close();
+    admin?.ws.close(); player?.ws.close(); playerTab?.ws.close();
     if (child.exitCode === null) { child.kill('SIGTERM'); await once(child, 'exit').catch(() => undefined); }
     fs.rmSync(directory, { recursive: true, force: true });
   });
@@ -186,9 +187,18 @@ test('couleur de dés : présence enrichie, changement temps réel, droits MJ et
   // La couleur assignée à la connexion est persistée pour les reconnexions.
   assert.equal((await api(port, '/api/auth/me', { token: playerToken })).body.user.diceColor, '#7f9fb2');
 
+  // Deux connexions du même compte restent techniques, mais partagent sa couleur.
+  playerTab = await connect(port, 'Bob second onglet', playerToken);
+  assert.equal(playerTab.initial.presence.filter((p) => p.userId === playerId).length, 2);
+
   // (b) le joueur change sa couleur : broadcast 'presence' pour tout le monde.
-  const seenByAdmin = nextMessage(admin.ws, (m) => m.type === 'presence' && m.presence.some((p) => p.userId === playerId && p.diceColor === '#123456'), 'Présence du joueur non reçue par le MJ');
-  const seenByPlayer = nextMessage(player.ws, (m) => m.type === 'presence' && m.presence.some((p) => p.userId === playerId && p.diceColor === '#123456'), 'Présence du joueur non reçue par lui-même');
+  const allTabsHaveColor = (message, color) => {
+    if (message.type !== 'presence') return false;
+    const tabs = message.presence.filter((p) => p.userId === playerId);
+    return tabs.length === 2 && tabs.every((p) => p.diceColor === color);
+  };
+  const seenByAdmin = nextMessage(admin.ws, (m) => allTabsHaveColor(m, '#123456'), 'Présence du joueur non reçue par le MJ');
+  const seenByPlayer = nextMessage(player.ws, (m) => allTabsHaveColor(m, '#123456'), 'Présence du joueur non reçue par lui-même');
   player.ws.send(JSON.stringify({ type: 'presence:diceColor', color: '#123456' }));
   await seenByAdmin;
   const presenceMessage = await seenByPlayer;
@@ -207,8 +217,7 @@ test('couleur de dés : présence enrichie, changement temps réel, droits MJ et
   assert.equal((await forbidden).error, 'Réservé au Maître du jeu');
 
   // Le MJ peut, lui, changer la couleur d'un joueur (persistance comprise).
-  const adminChange = nextMessage(player.ws, (m) => m.type === 'presence'
-    && m.presence.some((p) => p.userId === playerId && p.diceColor === '#abcdef')
+  const adminChange = nextMessage(player.ws, (m) => allTabsHaveColor(m, '#abcdef')
     && m.presence.some((p) => p.userId === adminId && p.diceColor === '#d7b46a'), 'Changement de couleur par le MJ non reçu');
   admin.ws.send(JSON.stringify({ type: 'presence:diceColor', color: '#ABCDEF', userId: playerId }));
   await adminChange;

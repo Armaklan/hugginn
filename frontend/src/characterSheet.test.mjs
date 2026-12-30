@@ -1,0 +1,344 @@
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+import { JSDOM } from 'jsdom';
+
+const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
+const { window } = dom;
+for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'Element', 'Node', 'MouseEvent', 'Event', 'KeyboardEvent', 'getComputedStyle']) {
+  Object.defineProperty(globalThis, key, { value: key === 'getComputedStyle' ? window.getComputedStyle.bind(window) : window[key], configurable: true, writable: true });
+}
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const cacheDirectory = fileURLToPath(new URL('../node_modules/.cache/hugginn-character-sheet-tests/', import.meta.url));
+fs.mkdirSync(cacheDirectory, { recursive: true });
+const outfile = path.join(cacheDirectory, 'Modals.mjs');
+const createOutfile = path.join(cacheDirectory, 'CharacterCreateModal.mjs');
+await Promise.all([
+  build({
+    entryPoints: [fileURLToPath(new URL('./components/Modals.tsx', import.meta.url))],
+    outfile,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    jsx: 'automatic',
+    external: ['react', 'react-dom', 'react/jsx-runtime', 'lucide-react'],
+  }),
+  build({
+    entryPoints: [fileURLToPath(new URL('./components/CharacterCreateModal.tsx', import.meta.url))],
+    outfile: createOutfile,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    jsx: 'automatic',
+    external: ['react', 'react-dom', 'react/jsx-runtime', 'lucide-react'],
+  }),
+]);
+const [{ CharacterModal }, { default: CharacterCreateModal }, React, { createRoot }, { renderToStaticMarkup }, sheetModel] = await Promise.all([
+  import(pathToFileURL(outfile).href),
+  import(pathToFileURL(createOutfile).href),
+  import('react'),
+  import('react-dom/client'),
+  import('react-dom/server'),
+  import('../../shared/characterSheet.js'),
+]);
+const { act } = React;
+const example = JSON.parse(fs.readFileSync(new URL('../../examples/fabula-ultima.json', import.meta.url), 'utf8'));
+const schema = sheetModel.validateSheetSchema(example);
+
+after(() => { fs.rmSync(cacheDirectory, { recursive: true, force: true }); window.close(); });
+
+function makeCharacter(playerProjection = false) {
+  const initial = sheetModel.createInitialValues(schema);
+  const values = { ...initial, name: 'Lyra', gm_notes: 'Secret du MJ' };
+  const projected = sheetModel.projectSheetData(schema, values, !playerProjection);
+  return {
+    id: 'lyra-dynamic', name: 'Lyra', class: 'Fabula Ultima', level: 5, player: 'Armand',
+    avatar: '/avatars/lyra.svg', color: '#d7b46a', hp: 45, maxHp: 45, status: 'Prêt', stats: {},
+    templateId: 'template-1', templateName: 'Fabula Ultima', sheet: projected.schema, values: projected.values,
+  };
+}
+
+function modal(character, overrides = {}) {
+  return React.createElement(CharacterModal, {
+    character, canEdit: true, onClose: () => undefined, onSave: () => undefined, onRoll: () => undefined, ...overrides,
+  });
+}
+
+async function render(element) {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => { root.render(element); });
+  return { container, root, unmount: async () => { await act(async () => root.unmount()); container.remove(); } };
+}
+
+async function startEdit(view) {
+  const button = [...view.container.querySelectorAll('button')].find((entry) => entry.textContent.includes('Modifier la fiche'));
+  assert.ok(button, 'le bouton Modifier la fiche doit être visible');
+  await act(async () => { button.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+}
+
+test('la création explique les templates absents, le chargement et les erreurs', () => {
+  const empty = renderToStaticMarkup(React.createElement(CharacterCreateModal, { templates: [], onClose: () => undefined, onCreate: async () => undefined }));
+  assert.ok(empty.includes('Aucun template n’est associé à cette campagne'));
+  assert.ok(empty.includes('Administration → Campagnes → Templates'));
+  const loading = renderToStaticMarkup(React.createElement(CharacterCreateModal, { templates: [], loading: true, onClose: () => undefined, onCreate: async () => undefined }));
+  assert.ok(loading.includes('Chargement des templates'));
+  const failed = renderToStaticMarkup(React.createElement(CharacterCreateModal, { templates: [], loadError: 'Réseau indisponible', onClose: () => undefined, onCreate: async () => undefined }));
+  assert.ok(failed.includes('Réseau indisponible'));
+  assert.ok(failed.includes('Réessayer'));
+});
+
+test('le choix d’un template précis est transmis à la création', async () => {
+  const otherSchema = sheetModel.validateSheetSchema({
+    format: 'hugginn.character-sheet', version: 1, id: 'autre-systeme', name: 'Autre système',
+    sections: [{ id: 'main', title: 'Principal', elements: [{ id: 'name', label: 'Nom', type: 'text', default: 'Aventurier' }] }],
+  });
+  const templates = [
+    { id: 'fabula-id', name: 'Fabula Ultima', schemaId: 'fabula-ultima', createdAt: '', schema },
+    { id: 'autre-id', name: 'Autre système', schemaId: 'autre-systeme', createdAt: '', schema: otherSchema },
+  ];
+  const creations = [];
+  const view = await render(React.createElement(CharacterCreateModal, {
+    templates,
+    onClose: () => undefined,
+    onCreate: async (payload) => { creations.push(payload); },
+  }));
+  const select = view.container.querySelector('.character-create-field select');
+  assert.deepEqual([...select.options].map((option) => option.value), ['fabula-id', 'autre-id']);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(select, 'autre-id');
+    select.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  assert.equal(view.container.querySelector('.character-create-preview strong').textContent, 'Autre système');
+  const input = view.container.querySelector('.character-create-field input');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, 'Personnage précision');
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  const submit = [...view.container.querySelectorAll('button')].find((button) => button.textContent.includes('Créer le personnage'));
+  await act(async () => {
+    submit.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve(); await Promise.resolve();
+  });
+  assert.deepEqual(creations, [{ templateId: 'autre-id', name: 'Personnage précision' }]);
+  await view.unmount();
+});
+
+test('le mode lecture sauvegarde uniquement la ressource modifiée avec − / +', async () => {
+  const saves = [];
+  const view = await render(modal(makeCharacter(false), { onSave: async (patch) => { saves.push(patch); } }));
+  const pvPlus = view.container.querySelector('button[aria-label="Points de Vie (PV) plus 1"]');
+  assert.equal(pvPlus.disabled, true, 'les PV sont déjà au maximum');
+  const plus = view.container.querySelector('button[aria-label="Points Fabula plus 1"]');
+  await act(async () => {
+    plus.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve(); await Promise.resolve();
+  });
+  assert.equal(saves.length, 1);
+  assert.deepEqual(Object.keys(saves[0].values), ['fabula']);
+  assert.equal(saves[0].values.fabula.current, 1);
+  assert.equal(view.container.querySelector('output[aria-label="Points Fabula actuels"]').textContent.replace(/\s+/g, ' ').trim(), '1 / 99');
+  const minus = view.container.querySelector('button[aria-label="Points Fabula moins 1"]');
+  await act(async () => {
+    minus.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve(); await Promise.resolve();
+  });
+  assert.equal(saves.length, 2);
+  assert.equal(saves[1].values.fabula.current, 0);
+  assert.equal(view.container.querySelector('select[aria-label="DEX (Dextérité)"]').disabled, true);
+  await view.unmount();
+});
+
+test('un joueur non associé est en lecture seule sans contrôles de modification', async () => {
+  const view = await render(modal(makeCharacter(true), { canEdit: false }));
+  assert.equal(view.container.querySelector('select[aria-label="DEX (Dextérité)"]').disabled, true);
+  assert.equal(view.container.querySelector('button[aria-label="Points Fabula plus 1"]'), null);
+  assert.equal([...view.container.querySelectorAll('button')].some((button) => button.textContent.includes('Modifier la fiche')), false);
+  assert.ok(view.container.textContent.includes('Lecture seule'));
+  await view.unmount();
+});
+
+test('annuler le mode édition restaure les valeurs et revient en lecture', async () => {
+  const saves = [];
+  const view = await render(modal(makeCharacter(false), { onSave: async (patch) => { saves.push(patch); } }));
+  await startEdit(view);
+  const dex = view.container.querySelector('select[aria-label="DEX (Dextérité)"]');
+  assert.equal(dex.disabled, false);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(dex, '3');
+    dex.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  assert.equal(dex.value, '3');
+  const cancel = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent === 'Annuler');
+  await act(async () => { cancel.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+  assert.equal(dex.value, '1');
+  assert.equal(dex.disabled, true);
+  assert.equal(saves.length, 0);
+  await view.unmount();
+});
+
+test('l’administrateur peut choisir le joueur associé dans la fiche', async () => {
+  const assignments = [];
+  const character = { ...makeCharacter(false), ownerId: null, player: 'Non associé' };
+  const users = [{ id: 'user-2', login: 'bob', displayName: 'Bob', role: 'user', campaignIds: ['aldor'], createdAt: '' }];
+  const view = await render(modal(character, {
+    canAssign: true,
+    assignableUsers: users,
+    onAssignOwner: async (ownerId) => { assignments.push(ownerId); },
+  }));
+  const select = view.container.querySelector('.character-owner-select');
+  assert.deepEqual([...select.options].map((option) => option.value), ['', 'user-2']);
+  assert.ok(view.container.textContent.includes('Tous les membres de la campagne, connectés ou non.'));
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(select, 'user-2');
+    select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await Promise.resolve(); await Promise.resolve();
+  });
+  assert.deepEqual(assignments, ['user-2']);
+  await view.unmount();
+});
+
+test('le renderer affiche les dés, les calculs et respecte la projection joueur', () => {
+  const markup = renderToStaticMarkup(modal(makeCharacter(false)));
+  const documentFragment = new JSDOM(markup).window.document;
+  const dex = documentFragment.querySelector('select[aria-label="DEX (Dextérité)"]');
+  assert.ok(dex);
+  assert.deepEqual([...dex.options].map((option) => option.textContent), ['d6', 'd8', 'd10', 'd12']);
+  assert.equal(dex.value, '1', 'd8 est sélectionnée par défaut');
+  assert.equal(dex.disabled, true, 'les attributs sont figés en mode lecture');
+  assert.equal(documentFragment.querySelector('output[aria-label="Points de Vie (PV) actuels"]').textContent.replace(/\s+/g, ' ').trim(), '45 / 45');
+  assert.equal(documentFragment.querySelector('output[aria-label="Seuil de Crise (PV max / 2)"]').textContent, '22');
+  assert.ok(markup.includes('Test DEX + INT'));
+  assert.ok(markup.includes('Secret du MJ'));
+
+  const playerMarkup = renderToStaticMarkup(modal(makeCharacter(true)));
+  assert.equal(playerMarkup.includes('Secret du MJ'), false);
+  assert.equal(playerMarkup.includes('Notes du MJ'), false);
+  assert.ok(playerMarkup.includes('d12'));
+});
+
+test('la sélection d12 alimente le jet et la sauvegarde typée', async () => {
+  const rolls = [];
+  const saves = [];
+  let closeCalls = 0;
+  const view = await render(modal(makeCharacter(false), {
+    onRoll: (formula) => rolls.push(formula),
+    onSave: async (patch) => { saves.push(patch); },
+    onClose: () => { closeCalls += 1; },
+  }));
+  await startEdit(view);
+  const dex = view.container.querySelector('select[aria-label="DEX (Dextérité)"]');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(dex, '3');
+    dex.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  assert.equal(dex.value, '3');
+  const action = [...view.container.querySelectorAll('button')].find((button) => button.textContent.includes('Test DEX + INT'));
+  await act(async () => { action.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+  assert.deepEqual(rolls, ['1d12 + 1d8']);
+  const save = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent.includes('Enregistrer'));
+  await act(async () => {
+    save.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve(); await Promise.resolve();
+  });
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0].values.dex, 12);
+  assert.equal(typeof saves[0].values.dex, 'number');
+  assert.equal(closeCalls, 0, 'la fiche reste ouverte et revient en lecture');
+  assert.ok([...view.container.querySelectorAll('button')].some((button) => button.textContent.includes('Modifier la fiche')));
+  await view.unmount();
+});
+
+test('une erreur de sauvegarde dynamique reste visible sans fermer la fiche', async () => {
+  let closeCalls = 0;
+  const view = await render(modal(makeCharacter(false), {
+    onSave: async () => { throw new Error('API indisponible'); },
+    onClose: () => { closeCalls += 1; },
+  }));
+  await startEdit(view);
+  const save = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent.includes('Enregistrer'));
+  await act(async () => {
+    save.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve(); await Promise.resolve();
+  });
+  assert.equal(closeCalls, 0);
+  assert.equal(view.container.querySelector('[role="alert"]').textContent, 'API indisponible');
+  assert.equal(save.disabled, false);
+  await view.unmount();
+});
+
+test('les PV historiques sont modifiables avec − / + en lecture', async () => {
+  const saves = [];
+  const legacy = {
+    id: 'legacy-resource', name: 'Ancien', class: 'Rôdeur', level: 7, player: 'Armand', avatar: '/avatars/lyra.svg',
+    color: '#d7b46a', hp: 20, maxHp: 30, status: 'Prêt', stats: { FOR: 14 },
+  };
+  const view = await render(modal(legacy, { onSave: async (patch) => { saves.push(patch); } }));
+  const minus = view.container.querySelector('button[aria-label="Points de vie moins 1"]');
+  await act(async () => {
+    minus.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve(); await Promise.resolve();
+  });
+  assert.deepEqual(saves, [{ hp: 19 }]);
+  assert.equal(view.container.querySelector('output[aria-label="Points de vie actuels"]').textContent.replace(/\s+/g, ' ').trim(), '19 / 30');
+  assert.equal(view.container.querySelector('.stats-grid input').disabled, true);
+  await view.unmount();
+});
+
+test('la fiche historique attend la sauvegarde async avant de quitter l’édition', async () => {
+  const legacy = {
+    id: 'legacy-async', name: 'Ancien', class: 'Rôdeur', level: 7, player: 'Armand', avatar: '/avatars/lyra.svg',
+    color: '#d7b46a', hp: 20, maxHp: 30, status: 'Prêt', stats: { FOR: 14 },
+  };
+  let resolveSave;
+  let closeCalls = 0;
+  const confirmation = new Promise((resolve) => { resolveSave = resolve; });
+  const view = await render(modal(legacy, { onSave: () => confirmation, onClose: () => { closeCalls += 1; } }));
+  await startEdit(view);
+  const save = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent.includes('Enregistrer'));
+  await act(async () => {
+    save.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+  });
+  assert.equal(closeCalls, 0);
+  await act(async () => { resolveSave(); await confirmation; await Promise.resolve(); });
+  assert.equal(closeCalls, 0);
+  assert.ok([...view.container.querySelectorAll('button')].some((button) => button.textContent.includes('Modifier la fiche')));
+  await view.unmount();
+});
+
+test('le détachement est visible en lecture et masqué pendant une édition', async () => {
+  const view = await render(modal(makeCharacter(false), { roomId: 'aldor' }));
+  const link = view.container.querySelector('.character-popout-link');
+  assert.ok(link);
+  assert.equal(link.getAttribute('href'), '/campaign/aldor/characters/lyra-dynamic');
+  await startEdit(view);
+  assert.equal(view.container.querySelector('.character-popout-link'), null);
+  await view.unmount();
+
+  const legacy = {
+    id: 'legacy-popout', name: 'Ancien', class: 'Rôdeur', level: 7, player: 'Armand', avatar: '/avatars/lyra.svg',
+    color: '#d7b46a', hp: 20, maxHp: 30, status: 'Prêt', stats: { FOR: 14 },
+  };
+  const markup = renderToStaticMarkup(modal(legacy, { roomId: 'aldor' }));
+  assert.ok(markup.includes('href="/campaign/aldor/characters/legacy-popout"'));
+  assert.ok(markup.includes('Détacher'));
+});
+
+test('les personnages historiques conservent leur ancienne fiche', () => {
+  const legacy = {
+    id: 'legacy', name: 'Ancien', class: 'Rôdeur', level: 7, player: 'Armand', avatar: '/avatars/lyra.svg',
+    color: '#d7b46a', hp: 20, maxHp: 30, status: 'Prêt', stats: { FOR: 14, DEX: 18 },
+  };
+  const markup = renderToStaticMarkup(modal(legacy));
+  assert.ok(markup.includes('stats-grid'));
+  assert.ok(markup.includes('Jet de sauvegarde'));
+  assert.ok(markup.includes('FOR'));
+  assert.equal(markup.includes('FEUILLE DE PERSONNAGE DYNAMIQUE'), false);
+});

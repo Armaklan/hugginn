@@ -1,4 +1,4 @@
-import type { AdminOverview, BoardElement, Campaign, CharacterTemplate, JournalNote, RoomState, SceneSummary, SceneVisibility, User } from './types';
+import type { AdminOverview, BoardElement, Campaign, Character, CharacterTemplate, JournalNote, RoomState, SceneSummary, SceneVisibility, User } from './types';
 
 const API_ROOT = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 const TOKEN_KEY = 'hugginn.session';
@@ -47,6 +47,19 @@ export const deleteElementRequest = (roomId: string, id: string, sceneId?: strin
 export const replaceElementsRequest = (roomId: string, elements: BoardElement[], sceneId?: string | null) => apiRequest<RoomState>(withScene(`/api/rooms/${roomId}/elements`, sceneId), { method: 'PUT', body: JSON.stringify({ elements }) });
 export const updateBoardRequest = (roomId: string, patch: Partial<RoomState['board']>, sceneId?: string | null) => apiRequest<RoomState>(withScene(`/api/rooms/${roomId}/board`, sceneId), { method: 'PUT', body: JSON.stringify(patch) });
 export const rollRequest = (roomId: string, formula: string, author: string, diceColor?: string) => apiRequest(`/api/rooms/${roomId}/rolls`, { method: 'POST', body: JSON.stringify({ formula, author, ...(diceColor ? { diceColor } : {}) }) });
+
+// --- Feuilles de personnage dynamiques ---
+
+export const getCharacterTemplates = (roomId: string) =>
+  apiRequest<CharacterTemplate[]>(`/api/rooms/${encodeURIComponent(roomId)}/character-templates`);
+export const createCharacterRequest = (roomId: string, payload: { templateId: string; name: string }) =>
+  apiRequest<Character>(`/api/rooms/${encodeURIComponent(roomId)}/characters`, { method: 'POST', body: JSON.stringify(payload) });
+export const updateCharacterRequest = (roomId: string, id: string, patch: Partial<Character>) =>
+  apiRequest<Character>(`/api/rooms/${encodeURIComponent(roomId)}/characters/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
+export const getCampaignMembers = (roomId: string) =>
+  apiRequest<User[]>(`/api/rooms/${encodeURIComponent(roomId)}/members`);
+export const assignCharacterOwnerRequest = (roomId: string, id: string, ownerId: string | null) =>
+  apiRequest<Character>(`/api/rooms/${encodeURIComponent(roomId)}/characters/${encodeURIComponent(id)}/owner`, { method: 'PATCH', body: JSON.stringify({ ownerId }) });
 
 /** Repli HTTP quand le WebSocket est coupé : persiste la couleur de dés du compte. */
 export const updateDiceColorRequest = (color: string) =>
@@ -106,6 +119,8 @@ export const adminUpdateCampaign = (campaignId: string, patch: { name?: string }
 export const adminDeleteCampaign = (campaignId: string) => apiRequest<{ id: string }>(`/api/admin/campaigns/${campaignId}`, { method: 'DELETE' });
 export const adminSetCampaignMembers = (campaignId: string, userIds: string[]) =>
   apiRequest<User[]>(`/api/admin/campaigns/${campaignId}/members`, { method: 'PUT', body: JSON.stringify({ userIds }) });
+export const adminSetCampaignTemplates = (campaignId: string, templateIds: string[]) =>
+  apiRequest<Campaign>(`/api/admin/campaigns/${campaignId}/templates`, { method: 'PUT', body: JSON.stringify({ templateIds }) });
 export const adminCreateTemplate = (payload: { name: string; schema: Record<string, unknown> }) =>
   apiRequest<CharacterTemplate>('/api/admin/templates', { method: 'POST', body: JSON.stringify(payload) });
 export const adminDeleteTemplate = (templateId: string) => apiRequest<{ id: string }>(`/api/admin/templates/${templateId}`, { method: 'DELETE' });

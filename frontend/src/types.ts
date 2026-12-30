@@ -1,3 +1,10 @@
+import type { CharacterSheet, SheetValues } from '../../shared/characterSheet.js';
+
+export type {
+  CharacterSheet, SheetValues, SheetElement, SheetSection, SheetAction,
+  SheetSelectOption, SheetColumnElement, SheetScalar, SheetRow,
+} from '../../shared/characterSheet.js';
+
 export type ElementType = 'token' | 'image' | 'note' | 'shape' | 'text' | 'draw';
 export type Tool = 'select' | 'pan' | 'draw' | 'note' | 'text' | 'shape' | 'image';
 
@@ -56,12 +63,21 @@ export interface Character {
   class: string;
   level: number;
   player: string;
+  /** Compte joueur associé ; null pour une fiche non attribuée ou historique. */
+  ownerId?: string | null;
+  /** Droit calculé par le serveur pour l'utilisateur courant. */
+  canEdit?: boolean;
   avatar: string;
   color: string;
   hp: number;
   maxHp: number;
   status: string;
   stats: Record<string, number>;
+  /** Fiche dynamique : snapshot du template et valeurs typées. Absent sur les fiches historiques. */
+  templateId?: string;
+  templateName?: string;
+  sheet?: CharacterSheet;
+  values?: SheetValues;
 }
 
 export interface ChatMessage {
@@ -181,6 +197,7 @@ export interface User {
 export interface Campaign {
   id: string;
   name: string;
+  templateIds: string[];
   createdAt: string;
 }
 
@@ -188,7 +205,10 @@ export interface CharacterTemplate {
   id: string;
   name: string;
   createdAt: string;
-  schema?: Record<string, unknown>;
+  schemaId?: string;
+  description?: string;
+  valid?: boolean;
+  schema?: CharacterSheet;
 }
 
 export interface AdminOverview {

@@ -2,21 +2,22 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { AlertCircle, Check, Dices, Grid3X3, Hand, Image, Maximize2, Minus, MousePointer2, Pencil, Plus, Redo2, Square, StickyNote, Trash2, Type, Undo2, X } from 'lucide-react';
 import Board from './components/Board';
-import DiceOverlay from './components/DiceOverlay';
+import DiceThrowLayer from './components/DiceThrowLayer';
 import GameRail, { type RailPanel } from './components/GameRail';
 import SearchPalette, { type SearchResult } from './components/SearchPalette';
 import { CharacterModal, ElementModal, InviteModal, LibraryModal, type LibraryAsset } from './components/Modals';
+import CharacterCreateModal from './components/CharacterCreateModal';
 import SceneModal from './components/SceneModal';
-import { activateSceneRequest, apiRequest, createElement, createSceneRequest, deleteElementRequest, deleteNoteRequest, getRoom, replaceElementsRequest, rollRequest, saveNoteRequest, socketUrl, updateBoardRequest, updateDiceColorRequest, updateElementRequest, updateSceneRequest, type NotePayload } from './api';
+import { activateSceneRequest, apiRequest, assignCharacterOwnerRequest, createCharacterRequest, createElement, createSceneRequest, deleteElementRequest, deleteNoteRequest, getCampaignMembers, getCharacterTemplates, getRoom, replaceElementsRequest, rollRequest, saveNoteRequest, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateSceneRequest, type NotePayload } from './api';
 import type { ScenePayload } from './api';
 import { isValidDiceColor } from './diceColors';
 import { createDemoRoom } from './demo';
 import { resolveInit } from './sceneSync';
 import { expandBoardForElement, expandBoardForElements } from './boardGeometry';
-import type { BoardElement, Camera, Character, ChatMessage, DiceRoll, JournalNote, Presence, RoomState, Tool, ToastMessage, User } from './types';
+import type { BoardElement, Camera, Character, CharacterTemplate, ChatMessage, DiceRoll, JournalNote, Presence, RoomState, Tool, ToastMessage, User } from './types';
 import './styles.css';
 
-type ModalType = 'invite' | 'library' | 'character' | 'element' | null;
+type ModalType = 'invite' | 'library' | 'character' | 'character-create' | 'element' | null;
 type Point = { x: number; y: number };
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const makeId = () => typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'local-' + Date.now() + '-' + Math.random().toString(16).slice(2);
@@ -44,6 +45,13 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const [modal, setModal] = useState<ModalType>(null);
   const [sceneModal, setSceneModal] = useState<{ mode: 'create' } | { mode: 'edit'; sceneId: string } | null>(null);
   const [activeCharacterId, setActiveCharacterId] = useState<string | null>(null);
+  const [characterTemplates, setCharacterTemplates] = useState<CharacterTemplate[]>([]);
+  const [characterTemplatesLoading, setCharacterTemplatesLoading] = useState(true);
+  const [characterTemplatesError, setCharacterTemplatesError] = useState('');
+  const characterTemplatesRequestRef = useRef(0);
+  const [campaignMembers, setCampaignMembers] = useState<User[]>([]);
+  const [campaignMembersLoading, setCampaignMembersLoading] = useState(false);
+  const campaignMembersRequestRef = useRef(0);
   const [editingElementId, setEditingElementId] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [presence, setPresence] = useState<Presence[]>([]);
@@ -200,6 +208,52 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     return () => { disposed = true; socketGenerationRef.current += 1; if (reconnectTimer) window.clearTimeout(reconnectTimer); wsRef.current?.close(); wsRef.current = null; };
   }, [notify, roomId, user.displayName, receiveRoom, enqueueThrow]);
 
+  const refreshCharacterTemplates = useCallback(async () => {
+    const request = ++characterTemplatesRequestRef.current;
+    setCharacterTemplatesLoading(true);
+    setCharacterTemplatesError('');
+    try {
+      const templates = await getCharacterTemplates(roomId);
+      if (request === characterTemplatesRequestRef.current) setCharacterTemplates(templates);
+    } catch (error) {
+      if (request === characterTemplatesRequestRef.current) {
+        setCharacterTemplates([]);
+        setCharacterTemplatesError(error instanceof Error ? error.message : 'Chargement impossible.');
+      }
+    } finally {
+      if (request === characterTemplatesRequestRef.current) setCharacterTemplatesLoading(false);
+    }
+  }, [roomId]);
+
+  useEffect(() => {
+    setCharacterTemplates([]);
+    void refreshCharacterTemplates();
+    return () => { characterTemplatesRequestRef.current += 1; };
+  }, [refreshCharacterTemplates]);
+
+  const refreshCampaignMembers = useCallback(async () => {
+    if (user.role !== 'admin') { setCampaignMembers([]); return; }
+    const request = ++campaignMembersRequestRef.current;
+    setCampaignMembersLoading(true);
+    try {
+      const members = await getCampaignMembers(roomId);
+      if (request === campaignMembersRequestRef.current) setCampaignMembers(members);
+    } catch (error) {
+      if (request === campaignMembersRequestRef.current) {
+        setCampaignMembers([]);
+        notify(error instanceof Error ? error.message : 'Impossible de charger les membres.', 'error');
+      }
+    } finally {
+      if (request === campaignMembersRequestRef.current) setCampaignMembersLoading(false);
+    }
+  }, [roomId, user.role, notify]);
+
+  useEffect(() => {
+    setCampaignMembers([]);
+    void refreshCampaignMembers();
+    return () => { campaignMembersRequestRef.current += 1; };
+  }, [refreshCampaignMembers]);
+
   const remember = useCallback(() => {
     const current = roomRef.current;
     if (!current) return;
@@ -339,7 +393,8 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const changeDiceColor = useCallback((targetUserId: string | null, color: string) => {
     if (!isValidDiceColor(color)) return;
     const normalized = color.toLowerCase();
-    setPresence((current) => current.map((player) => (targetUserId ? player.userId === targetUserId : player.id === self?.id) ? { ...player, diceColor: normalized } : player));
+    const affectedUserId = targetUserId || self?.userId || null;
+    setPresence((current) => current.map((player) => (affectedUserId ? player.userId === affectedUserId : player.id === self?.id) ? { ...player, diceColor: normalized } : player));
     setSelf((current) => current && !targetUserId ? { ...current, diceColor: normalized } : current);
     if (send({ type: 'presence:diceColor', color: normalized, ...(targetUserId ? { userId: targetUserId } : {}) })) return;
     // Repli HTTP : persiste la couleur du compte (appliquée à la reconnexion).
@@ -354,10 +409,56 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     if (!send({ type: 'message:add', text })) apiRequest('/api/rooms/' + roomId + '/messages', { method: 'POST', body: JSON.stringify({ text, author: optimistic.author, avatar: optimistic.avatar, color: optimistic.color }) }).catch((error) => notify(error.message, 'error'));
   }, [self, send, notify, user.displayName, roomId]);
 
-  const saveCharacter = useCallback((id: string, patch: Partial<Character>) => {
-    setRoom((current) => current ? { ...current, characters: current.characters.map((character) => character.id === id ? { ...character, ...patch, stats: { ...character.stats, ...(patch.stats || {}) } } : character) } : current);
-    if (!send({ type: 'character:update', id, patch })) apiRequest('/api/rooms/' + roomId + '/characters/' + id, { method: 'PATCH', body: JSON.stringify(patch) }).catch((error) => notify(error.message, 'error'));
-  }, [send, notify, roomId]);
+  const saveCharacter = useCallback(async (id: string, patch: Partial<Character>) => {
+    const previous = roomRef.current?.characters.find((character) => character.id === id);
+    const revision = roomRef.current?.revision;
+    setRoom((current) => current ? {
+      ...current,
+      characters: current.characters.map((character) => character.id === id ? {
+        ...character, ...patch, id: character.id,
+        stats: { ...character.stats, ...(patch.stats || {}) },
+        values: patch.values ? { ...character.values, ...patch.values } : character.values,
+      } : character),
+    } : current);
+    try {
+      const updated = await updateCharacterRequest(roomId, id, patch);
+      setRoom((current) => {
+        // Une diffusion plus récente est déjà autoritaire ; ne pas l'écraser avec
+        // une réponse HTTP arrivée plus tard.
+        if (!current || current.revision !== revision) return current;
+        return { ...current, characters: current.characters.map((character) => character.id === id ? updated : character) };
+      });
+    } catch (error) {
+      setRoom((current) => {
+        if (!current || !previous || current.revision !== revision) return current;
+        return { ...current, characters: current.characters.map((character) => character.id === id ? previous : character) };
+      });
+      notify(error instanceof Error ? error.message : 'Enregistrement impossible.', 'error');
+      throw error;
+    }
+  }, [notify, roomId]);
+
+  const assignOwner = useCallback(async (id: string, ownerId: string | null) => {
+    try {
+      const updated = await assignCharacterOwnerRequest(roomId, id, ownerId);
+      setRoom((current) => current ? { ...current, characters: current.characters.map((character) => character.id === id ? updated : character) } : current);
+      notify(ownerId ? 'Personnage associé au joueur.' : 'Personnage dissocié.', 'success');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Association impossible.', 'error');
+      throw error;
+    }
+  }, [roomId, notify]);
+
+  const createCharacter = useCallback(async (payload: { templateId: string; name: string }) => {
+    const character = await createCharacterRequest(roomId, payload);
+    setRoom((current) => current ? {
+      ...current,
+      characters: [...current.characters.filter((entry) => entry.id !== character.id), character],
+    } : current);
+    setActiveCharacterId(character.id);
+    setModal('character');
+    notify(`Personnage « ${character.name} » créé.`, 'success');
+  }, [roomId, notify]);
 
   // --- Blocs-notes collaboratifs du journal ---
 
@@ -441,7 +542,17 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     cursorLastRef.current = now; send({ type: 'cursor', cursor: point });
   }, [send]);
 
-  const openCharacter = useCallback((id: string) => { setActiveCharacterId(id); setModal('character'); }, []);
+  const openCharacter = useCallback((id: string) => {
+    setActiveCharacterId(id);
+    setModal('character');
+    if (user.role === 'admin') void refreshCampaignMembers();
+  }, [user.role, refreshCampaignMembers]);
+  const openCharacterCreate = useCallback(() => {
+    setModal('character-create');
+    // Recharge à chaque ouverture : une importation ou une association faite
+    // dans l'admin est immédiatement visible, même sans quitter la campagne.
+    void refreshCharacterTemplates();
+  }, [refreshCharacterTemplates]);
   const openElement = useCallback((id: string) => { setSelectedId(id); setEditingElementId(id); setModal('element'); }, []);
   const closeElementEditor = useCallback(() => { setModal(null); setEditingElementId(null); }, []);
   const closeSearch = useCallback(() => { setSearchOpen(false); setSearchQuery(''); }, []);
@@ -491,7 +602,6 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       <section className="board-column game-board-column">
         <div className="board-toolbar"><div className="tool-group"><ToolButton icon={MousePointer2} label="Sélection (V)" active={tool === 'select'} onClick={() => setTool('select')} /><ToolButton icon={Hand} label="Déplacer la vue (H)" active={tool === 'pan'} onClick={() => setTool('pan')} /><span className="toolbar-divider" /><ToolButton icon={Pencil} label="Dessiner (D)" active={tool === 'draw'} onClick={() => setTool('draw')} /><ToolButton icon={Square} label="Forme (R)" active={tool === 'shape'} onClick={() => setTool('shape')} /><ToolButton icon={StickyNote} label="Note (N)" active={tool === 'note'} onClick={() => setTool('note')} /><ToolButton icon={Type} label="Texte (T)" active={tool === 'text'} onClick={() => setTool('text')} /><ToolButton icon={Image} label="Image / bibliothèque (I)" active={tool === 'image'} onClick={() => { setTool('image'); setModal('library'); }} /><span className="toolbar-divider" /><ToolButton icon={Trash2} label="Supprimer la sélection (Suppr)" disabled={!selectedId} onClick={() => selectedId && deleteElement(selectedId)} /></div><div className="tool-group toolbar-right"><ToolButton icon={Undo2} label="Annuler (Ctrl+Z)" onClick={undo} /><ToolButton icon={Redo2} label="Rétablir (Ctrl+Maj+Z)" onClick={redo} /><span className="toolbar-divider" /><ToolButton icon={Grid3X3} label="Afficher ou masquer la grille" active={room.board.gridVisible} onClick={() => updateBoard({ gridVisible: !room.board.gridVisible })} /><ToolButton icon={Maximize2} label="Ajuster la carte à l’écran" onClick={() => setFitSignal((value) => value + 1)} /></div></div>
         <Board key={room.sceneId || 'no-scene'} room={room} tool={tool} onToolChange={setTool} selectedId={selectedId} onSelect={setSelectedId} camera={camera} onCameraChange={setCamera} fitSignal={fitSignal} presence={presence} self={self} onAddElement={addElement} onUpdateElement={updateElement} onEditElement={openElement} onOpenLibrary={() => setModal('library')} onDropFiles={handleFiles} onDropAsset={(asset, point) => addAsset({ id: makeId(), name: asset.label || 'Élément importé', src: asset.src, kind: asset.kind === 'token' || asset.type === 'token' ? 'token' : 'image', label: asset.label, color: asset.color }, point)} onCursor={handleCursor} onNotify={notify} />
-        {throwQueue.length > 0 && <DiceOverlay key={throwQueue[0].id} roll={throwQueue[0]} onDone={() => setThrowQueue((current) => current.slice(1))} />}
         <div className="board-statusbar"><div><span className={'status-dot ' + (connected ? 'online' : '')} /><span>{connected ? 'Synchronisé en temps réel' : 'Mode hors ligne'}</span><i /><span>{room.elements.length} éléments</span><i /><span>Grille {room.board.gridSize} px</span><i /><span>{room.scene}</span></div><div className="zoom-controls"><button onClick={() => zoomBy(0.85)} title="Zoom arrière"><Minus size={14} /></button><button className="zoom-value" onClick={() => setFitSignal((value) => value + 1)}>{Math.round(camera.scale * 100)}%</button><button onClick={() => zoomBy(1.18)} title="Zoom avant"><Plus size={14} /></button><span className="toolbar-divider" /><button onClick={() => setFitSignal((value) => value + 1)} title="Ajuster"><Maximize2 size={14} /></button></div></div>
       </section>
 
@@ -508,6 +618,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         room={room} user={user} presence={presence} self={self} connected={connected}
         activePanel={activePanel} onPanel={handlePanel} unreadRolls={unreadRolls} unreadMessages={unreadMessages}
         onRoll={roll} onDiceColor={changeDiceColor} onSendMessage={sendChat} onOpenCharacter={openCharacter}
+        onCreateCharacter={openCharacterCreate}
         onInvite={() => setModal('invite')}
         onSaveNote={saveNote} onDeleteNote={deleteNote}
         onJoinScene={joinScene}
@@ -527,10 +638,24 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
 
     {modal === 'invite' && <InviteModal room={room} onClose={() => setModal(null)} onNotify={notify} />}
     {modal === 'library' && <LibraryModal onClose={() => setModal(null)} onAddAsset={(asset) => addAsset(asset)} onUploadFiles={(files) => handleFiles(files)} onNotify={notify} />}
-    {modal === 'character' && activeCharacter && <CharacterModal character={activeCharacter} onClose={() => setModal(null)} onSave={(patch) => saveCharacter(activeCharacter.id, patch)} onRoll={roll} />}
+    {modal === 'character-create' && <CharacterCreateModal templates={characterTemplates} loading={characterTemplatesLoading} loadError={characterTemplatesError} onRetry={refreshCharacterTemplates} onClose={() => setModal(null)} onCreate={createCharacter} />}
+    {modal === 'character' && activeCharacter && <CharacterModal
+      character={activeCharacter}
+      roomId={roomId}
+      onPopoutError={() => notify('Le navigateur a bloqué la fenêtre. Utilisez Ctrl/Cmd + clic sur « Détacher » pour ouvrir un onglet.', 'error')}
+      canEdit={user.role === 'admin' || activeCharacter.canEdit === true || Boolean(activeCharacter.ownerId && activeCharacter.ownerId === user.id)}
+      canAssign={user.role === 'admin'}
+      assignableUsers={campaignMembers}
+      assignableUsersLoading={campaignMembersLoading}
+      onAssignOwner={(ownerId) => assignOwner(activeCharacter.id, ownerId)}
+      onClose={() => setModal(null)}
+      onSave={(patch) => saveCharacter(activeCharacter.id, patch)}
+      onRoll={roll}
+    />}
     {modal === 'element' && editingElement && <ElementModal key={editingElement.id} element={editingElement} onClose={closeElementEditor} onSave={(patch) => saveElementDetails(editingElement.id, patch)} />}
     {sceneModal?.mode === 'create' && <SceneModal defaultChapter={room.chapter} onClose={() => setSceneModal(null)} onSubmit={handleCreateScene} />}
     {sceneModal?.mode === 'edit' && editingScene && <SceneModal key={editingScene.id} scene={editingScene} onClose={() => setSceneModal(null)} onSubmit={(payload) => handleUpdateScene(editingScene.id, payload)} />}
+    <DiceThrowLayer queue={throwQueue} activeModal={modal} onDone={() => setThrowQueue((current) => current.slice(1))} />
     <div className="toast-stack">{toasts.map((toast) => <div key={toast.id} className={'toast toast-' + (toast.kind || 'info')}>{toast.kind === 'error' ? <AlertCircle size={17} /> : toast.kind === 'success' ? <Check size={17} /> : <Dices size={17} />}<span>{toast.text}</span><button onClick={() => setToasts((current) => current.filter((item) => item.id !== toast.id))}><X size={13} /></button></div>)}</div>
   </div>;
 }

@@ -10,6 +10,20 @@ import { fileURLToPath } from 'node:url';
 const backendRoot = fileURLToPath(new URL('../', import.meta.url));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const validTemplateSchema = {
+  format: 'hugginn.character-sheet',
+  version: 1,
+  id: 'dnd-5e',
+  name: 'D&D 5e',
+  sections: [{
+    id: 'main', title: 'Personnage', columns: 2,
+    elements: [
+      { id: 'name', label: 'Nom', type: 'text', default: 'Aventurier' },
+      { id: 'FOR', label: 'Force', type: 'number', default: 10, min: 1, max: 30 },
+    ],
+  }],
+};
+
 async function waitForHealth(port) {
   for (let attempt = 0; attempt < 60; attempt += 1) {
     try {
@@ -74,6 +88,7 @@ test('authentification et administration des campagnes', { timeout: 20000 }, asy
   const campaign = await api(port, '/api/admin/campaigns', { method: 'POST', token: adminToken, body: { id: 'dragon', name: 'La Forge du Dragon' } });
   assert.equal(campaign.status, 201);
   assert.equal(campaign.body.name, 'La Forge du Dragon');
+  assert.deepEqual(campaign.body.templateIds, []);
 
   const created = await api(port, '/api/admin/users', { method: 'POST', token: adminToken, body: { displayName: 'Léa Martin' } });
   assert.equal(created.status, 201);
@@ -128,14 +143,23 @@ test('authentification et administration des campagnes', { timeout: 20000 }, asy
   assert.equal((await login(port, 'lea-martin', playerPassword)).status, 401);
 
   // --- Templates de feuilles de personnage ---
+  const invalidTemplate = await api(port, '/api/admin/templates', {
+    method: 'POST', token: adminToken,
+    body: { name: 'Invalide', schema: { stats: ['FOR', 'DEX', 'CON'], hp: true } },
+  });
+  assert.equal(invalidTemplate.status, 400);
   const template = await api(port, '/api/admin/templates', {
     method: 'POST', token: adminToken,
-    body: { name: 'D&D 5e', schema: { stats: ['FOR', 'DEX', 'CON'], hp: true } },
+    body: { name: 'D&D 5e', schema: validTemplateSchema },
   });
   assert.equal(template.status, 201);
+  assert.equal(template.body.schema.format, 'hugginn.character-sheet');
   const templates = await api(port, '/api/admin/templates', { token: adminToken });
   assert.equal(templates.body.length, 1);
   assert.equal(templates.body[0].name, 'D&D 5e');
+  assert.equal(templates.body[0].schemaId, 'dnd-5e');
+  assert.equal(templates.body[0].valid, true);
+  assert.equal(templates.body[0].schema, undefined);
   assert.equal((await api(port, `/api/admin/templates/${template.body.id}`, { method: 'DELETE', token: adminToken })).status, 200);
 
   // --- Déconnexion ---
