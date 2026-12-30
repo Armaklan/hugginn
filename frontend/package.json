@@ -10,10 +10,14 @@
     "test": "node --test src/*.test.mjs"
   },
   "dependencies": {
+    "@milkdown/crepe": "^7.28.1",
+    "@milkdown/plugin-collab": "^7.28.1",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "three": "^0.188.0"
+    "three": "^0.188.0",
+    "y-websocket": "^3.1.0",
+    "yjs": "^13.6.33"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",

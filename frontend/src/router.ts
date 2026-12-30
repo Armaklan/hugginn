@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
  *   /admin         → interface d'administration
  *   /campaign/:id  → lien fixe vers le cœur d'une campagne
  *   /campaign/:id/characters/:characterId → fiche autonome détachable
+ *   /campaign/:id/journal/:noteId         → journal autonome détachable
  */
 
 export type Route =
@@ -13,6 +14,7 @@ export type Route =
   | { name: 'admin' }
   | { name: 'campaign'; campaignId: string }
   | { name: 'character'; campaignId: string; characterId: string }
+  | { name: 'journal'; campaignId: string; noteId: string }
   | { name: 'not-found' };
 
 export function parseRoute(path: string): Route {
@@ -21,6 +23,8 @@ export function parseRoute(path: string): Route {
   if (cleaned === '/admin') return { name: 'admin' };
   const characterMatch = cleaned.match(/^\/campaign\/([a-zA-Z0-9_-]{1,64})\/characters\/([a-zA-Z0-9_-]{1,64})$/);
   if (characterMatch) return { name: 'character', campaignId: characterMatch[1], characterId: characterMatch[2] };
+  const journalMatch = cleaned.match(/^\/campaign\/([a-zA-Z0-9_-]{1,64})\/journal\/([a-zA-Z0-9_-]{1,64})$/);
+  if (journalMatch) return { name: 'journal', campaignId: journalMatch[1], noteId: journalMatch[2] };
   const match = cleaned.match(/^\/campaign\/([a-zA-Z0-9_-]{1,64})$/);
   if (match) return { name: 'campaign', campaignId: match[1] };
   return { name: 'not-found' };

@@ -196,7 +196,12 @@ export function projectRoom(state, user, { sceneId = null, fullAccess = false, a
     characters: state.characters.map((character) => projectCharacter(character, user)),
     messages: clone(state.messages),
     rolls: clone(state.rolls),
-    notes: clone(state.notes),
+    // yjsState (état binaire de l'édition collaborative) reste interne au
+    // serveur : il peut être volumineux et n'est utile qu'au canal /yjs.
+    notes: clone(state.notes).map((note) => {
+      const { yjsState, ...publicNote } = note;
+      return publicNote;
+    }),
   };
 
   if (!current) {

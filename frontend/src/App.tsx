@@ -6,6 +6,7 @@ import CampaignSelectPage from './pages/CampaignSelectPage';
 import AdminPage from './pages/AdminPage';
 import HugginnApp from './HugginnApp';
 import CharacterPopoutPage from './pages/CharacterPopoutPage';
+import JournalPopoutPage from './pages/JournalPopoutPage';
 
 function LoadingScreen() {
   return <div className="app-loading"><div className="loading-brand"><span>◆</span><h1>HUGGINN</h1></div><p>Ouverture de votre table…</p><div className="loading-line"><span /></div></div>;
@@ -22,7 +23,7 @@ function Root() {
     return user.role === 'admin' ? <AdminPage /> : <CampaignSelectPage />;
   }
 
-  if (route.name === 'campaign' || route.name === 'character') {
+  if (route.name === 'campaign' || route.name === 'character' || route.name === 'journal') {
     // Liens fixes : accessibles une fois authentifié ET autorisé.
     const allowed = user.role === 'admin' || campaigns.some((c) => c.id === route.campaignId);
     if (!allowed) {
@@ -36,6 +37,9 @@ function Root() {
     }
     if (route.name === 'character') {
       return <CharacterPopoutPage key={`${route.campaignId}:${route.characterId}`} roomId={route.campaignId} characterId={route.characterId} user={user} />;
+    }
+    if (route.name === 'journal') {
+      return <JournalPopoutPage key={`${route.campaignId}:${route.noteId}`} roomId={route.campaignId} noteId={route.noteId} user={user} />;
     }
     return <HugginnApp key={route.campaignId} roomId={route.campaignId} user={user} onExit={() => navigate('/')} onAdmin={user.role === 'admin' ? () => navigate('/admin') : undefined} />;
   }

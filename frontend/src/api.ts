@@ -78,6 +78,15 @@ export const saveNoteRequest = (roomId: string, note: NotePayload, author: strin
   : apiRequest<JournalNote>(`/api/rooms/${roomId}/notes`, { method: 'POST', body: JSON.stringify({ title: note.title, content: note.content, author }) });
 export const deleteNoteRequest = (roomId: string, id: string) => apiRequest<{ id: string }>(`/api/rooms/${roomId}/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
+/** Projection markdown d'un journal édité en collaboratif ; `keepalive` survit
+ *  à la fermeture de l'onglet ou de la fenêtre détachée. */
+export const saveNoteProjectionRequest = (roomId: string, note: NotePayload, author: string) =>
+  apiRequest<JournalNote>(`/api/rooms/${roomId}/notes/${encodeURIComponent(note.id ?? '')}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ title: note.title, content: note.content, author }),
+    keepalive: true,
+  });
+
 export interface ScenePayload {
   name: string;
   chapter?: string;

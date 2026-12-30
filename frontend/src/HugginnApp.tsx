@@ -489,6 +489,17 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     if (!send({ type: 'note:delete', id })) deleteNoteRequest(roomId, id).catch((error) => notify(error.message, 'error'));
   }, [send, roomId, notify]);
 
+  // Création immédiate : l'éditeur collaboratif a besoin de l'identifiant
+  // serveur de la note pour ouvrir son canal Yjs.
+  const createNote = useCallback(async (): Promise<JournalNote> => {
+    const author = self?.name || user.displayName;
+    const created = await saveNoteRequest(roomId, { title: 'Sans titre', content: '' }, author);
+    setRoom((current) => current && !(current.notes || []).some((note) => note.id === created.id)
+      ? { ...current, notes: [...(current.notes || []), created] }
+      : current);
+    return created;
+  }, [roomId, self, user.displayName]);
+
   const joinScene = useCallback((sceneId: string) => {
     const navigation = ++sceneNavigationRef.current;
     if (sceneId === roomRef.current?.sceneId) return;
@@ -620,7 +631,8 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         onRoll={roll} onDiceColor={changeDiceColor} onSendMessage={sendChat} onOpenCharacter={openCharacter}
         onCreateCharacter={openCharacterCreate}
         onInvite={() => setModal('invite')}
-        onSaveNote={saveNote} onDeleteNote={deleteNote}
+        onSaveNote={saveNote} onDeleteNote={deleteNote} onCreateNote={createNote}
+        onNotify={(message) => notify(message, 'error')}
         onJoinScene={joinScene}
         onCreateScene={() => setSceneModal({ mode: 'create' })}
         onEditScene={(sceneId) => setSceneModal({ mode: 'edit', sceneId })}

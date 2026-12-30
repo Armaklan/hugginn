@@ -70,7 +70,11 @@ export default function Board({ room, tool, onToolChange, selectedId, onSelect, 
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
-      if (event.code === 'Space' && !['INPUT', 'TEXTAREA'].includes(target.tagName)) { spaceRef.current = true; setSpacePressed(true); event.preventDefault(); }
+      // Ne pas voler l'Espace aux zones de saisie, y compris les éditeurs
+      // rich text en contenteditable (journal Crepe) : même garde-fou que
+      // les raccourcis de HugginnApp.
+      if (['INPUT', 'TEXTAREA'].includes(target.tagName) || target.isContentEditable) return;
+      if (event.code === 'Space') { spaceRef.current = true; setSpacePressed(true); event.preventDefault(); }
     };
     const up = (event: KeyboardEvent) => { if (event.code === 'Space') { spaceRef.current = false; setSpacePressed(false); } };
     window.addEventListener('keydown', down); window.addEventListener('keyup', up);

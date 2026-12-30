@@ -343,9 +343,26 @@ export function assignCharacterOwner(roomId, characterId, ownerId, playerName, {
 
 // --- Blocs-notes collaboratifs du journal -----------------------------------
 
+export function getNote(roomId, noteId) {
+  const state = getRoom(roomId);
+  const note = state.notes.find((entry) => entry.id === noteId);
+  if (!note) throw httpError(404, 'Note introuvable');
+  return note;
+}
+
+/** Persiste l'état binaire Yjs d'une note (édition collaborative Crepe). */
+export function setNoteYjsState(roomId, noteId, yjsState) {
+  return mutateRoom(roomId, (state) => {
+    const note = state.notes.find((entry) => entry.id === noteId);
+    if (!note) throw httpError(404, 'Note introuvable');
+    note.yjsState = String(yjsState || '');
+    return clone(note);
+  });
+}
+
 export function upsertNote(roomId, payload = {}, author = 'Aventurier') {
   const title = String(payload.title || '').trim().slice(0, 120);
-  const content = String(payload.content || '').slice(0, 20000);
+  const content = String(payload.content || '').slice(0, 100000);
   if (!title && !content.trim()) throw httpError(400, 'La note ne peut pas être vide');
   return mutateRoom(roomId, (state) => {
     const now = new Date().toISOString();

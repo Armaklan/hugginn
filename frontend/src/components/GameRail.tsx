@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { BookOpen, Dices, History, LogOut, Map, MessageSquare, RotateCcw, Search, Send, Shield, Sparkles, UserPlus, Users, UsersRound, X, ChevronRight } from 'lucide-react';
-import type { Character, DiceRoll, Presence, RoomState, User } from '../types';
+import type { Character, DiceRoll, JournalNote, Presence, RoomState, User } from '../types';
 import type { NotePayload } from '../api';
 import { contrastTextColor, DICE_COLORS, GM_DICE_COLOR } from '../diceColors';
 import { clampPanelRect, loadPanelLayouts, movePanelRect, resizePanelRect, savePanelLayouts, type PanelId, type PanelLayoutMap, type PanelRect } from '../panelLayout';
@@ -40,6 +40,8 @@ interface GameRailProps {
   onInvite: () => void;
   onSaveNote: (note: NotePayload) => void;
   onDeleteNote: (id: string) => void;
+  onCreateNote: () => Promise<JournalNote>;
+  onNotify?: (message: string) => void;
   onJoinScene: (sceneId: string) => void;
   onCreateScene: () => void;
   onEditScene: (sceneId: string) => void;
@@ -171,7 +173,7 @@ function PlayersPanel({ room, presence, self, connected, user, onInvite, onDiceC
   </div>;
 }
 
-export default function GameRail({ room, user, presence, self, connected, unreadRolls, unreadMessages, activePanel, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, onInvite, onSaveNote, onDeleteNote, onJoinScene, onCreateScene, onEditScene, onActivateScene, onSceneSettings, onSearch, onExit, onAdmin }: GameRailProps) {
+export default function GameRail({ room, user, presence, self, connected, unreadRolls, unreadMessages, activePanel, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, onInvite, onSaveNote, onDeleteNote, onCreateNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onSceneSettings, onSearch, onExit, onAdmin }: GameRailProps) {
   const activeTab = tabs.find((tab) => tab.id === activePanel) || null;
   const visiblePresence = deduplicatePresence(presence, self);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -284,7 +286,7 @@ export default function GameRail({ room, user, presence, self, connected, unread
         {activeTab.id === 'chat' && <ChatPanel room={room} onSendMessage={onSendMessage} />}
         {activeTab.id === 'dice' && <DicePanel room={room} onRoll={onRoll} />}
         {activeTab.id === 'characters' && <CharactersPanel room={room} onOpenCharacter={onOpenCharacter} onCreateCharacter={onCreateCharacter} />}
-        {activeTab.id === 'journal' && <JournalPanel notes={room.notes ?? []} onSave={onSaveNote} onDelete={onDeleteNote} />}
+        {activeTab.id === 'journal' && <JournalPanel roomId={room.id} notes={room.notes ?? []} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onCreateNote={onCreateNote} onSave={onSaveNote} onDelete={onDeleteNote} onNotify={onNotify} />}
         {activeTab.id === 'scenes' && <ScenePanel room={room} user={user} presence={visiblePresence} onJoinScene={onJoinScene} onCreateScene={onCreateScene} onEditScene={onEditScene} onActivateScene={onActivateScene} onSceneSettings={onSceneSettings} />}
         {activeTab.id === 'players' && <PlayersPanel room={room} presence={visiblePresence} self={self} connected={connected} user={user} onInvite={onInvite} onDiceColor={onDiceColor} />}
       </div>

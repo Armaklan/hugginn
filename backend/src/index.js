@@ -12,6 +12,7 @@ import { rollDice } from './dice.js';
 import { DEFAULT_ROOM_ID, createSeedRoom } from './seed.js';
 import { bootstrapAdmin, registerCampaign, listCampaigns, flushAuth, userCanAccessCampaign, isValidDiceColor, setUserDiceColor, getCampaign, getCampaignTemplate, getCampaignMember, listCampaignMembers, listTemplates } from './auth.js';
 import { authRouter, adminRouter, requireCampaignAccess, userFromToken } from './authRoutes.js';
+import { handleJournalYjsUpgrade, destroyJournalDoc, flushJournalCollab } from './journalCollab.js';
 
 const app = express();
 const server = http.createServer(app);
@@ -373,6 +374,7 @@ app.patch('/api/rooms/:roomId/notes/:noteId', (req, res, next) => {
 app.delete('/api/rooms/:roomId/notes/:noteId', (req, res, next) => {
   try {
     const result = deleteNote(roomId(req), req.params.noteId);
+    destroyJournalDoc(roomId(req), req.params.noteId);
     broadcastCampaignState(roomId(req)); res.json(result);
   } catch (error) { next(error); }
 });
@@ -417,7 +419,8 @@ app.use((error, req, res, next) => {
 
 server.on('upgrade', (request, socket, head) => {
   const url = new URL(request.url, `http://${request.headers.host}`);
-  if (url.pathname !== '/ws') { socket.destroy(); return; }
+  const journalYjsMatch = url.pathname.match(/^\/yjs\/([a-zA-Z0-9-]{1,64})$/);
+  if (url.pathname !== '/ws' && !journalYjsMatch) { socket.destroy(); return; }
 
   const room = url.searchParams.get('room') || DEFAULT_ROOM_ID;
   const token = url.searchParams.get('token') || '';
@@ -427,6 +430,21 @@ server.on('upgrade', (request, socket, head) => {
   if (!roomValid || (!apiKeyOk && (!user || !userCanAccessCampaign(user, room)))) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     socket.destroy();
+    return;
+  }
+
+  // Canal collaboratif Yjs d'un journal : même authentification que /ws,
+  // plus l'existence de la note dans la campagne.
+  if (journalYjsMatch) {
+    const noteId = journalYjsMatch[1];
+    let noteExists = false;
+    try { noteExists = getRoom(room).notes.some((note) => note.id === noteId); } catch { noteExists = false; }
+    if (!noteExists) {
+      socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    handleJournalYjsUpgrade(request, socket, head, { roomId: room, noteId });
     return;
   }
 
@@ -572,7 +590,11 @@ wss.on('connection', (ws, request) => {
           upsertNote(room, message.note || {}, author?.name);
           broadcastCampaignState(room); break;
         }
-        case 'note:delete': deleteNote(room, message.id); broadcastCampaignState(room); break;
+        case 'note:delete':
+          deleteNote(room, message.id);
+          destroyJournalDoc(room, message.id);
+          broadcastCampaignState(room);
+          break;
         default: send(ws, { type: 'error', error: 'Type de message inconnu' });
       }
     } catch (error) { send(ws, { type: 'error', error: error.message }); }
@@ -588,6 +610,6 @@ wss.on('connection', (ws, request) => {
 
 server.listen(port, '0.0.0.0', () => console.log(`Hugginn API prête sur http://0.0.0.0:${port} — stockage: ${DATA_DIR}`));
 
-function shutdown() { flush(); flushAuth(); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 1500).unref(); }
+function shutdown() { flushJournalCollab(); flush(); flushAuth(); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 1500).unref(); }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

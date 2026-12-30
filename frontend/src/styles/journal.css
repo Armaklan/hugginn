@@ -1,0 +1,40 @@
+/* --- Journal collaboratif (éditeur Crepe + canal Yjs) --- */
+
+.journal-editor{overflow:hidden}
+.journal-editor-toolbar{display:flex;align-items:center;gap:8px;min-height:20px}
+.journal-editor-toolbar .note-editor-back{flex:0 0 auto}
+.journal-editor-status{display:inline-flex;align-items:center;gap:4px;margin-left:auto;color:#5f6574;font-size:8px;white-space:nowrap}
+.journal-editor-status.online{color:#7dbb9b}
+.journal-editor-status.offline{color:#d47b6d}
+.journal-editor-status .spin{animation:character-sheet-spin 1s linear infinite}
+.journal-popout-link{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
+
+.journal-editor-root{display:flex;flex:1;flex-direction:column;min-height:180px;overflow:hidden;background:#11141b;border:1px solid #383b48;border-radius:6px}
+.journal-editor-root:focus-within{border-color:#8b6fc2}
+.journal-editor-root .milkdown{flex:1;min-height:0;overflow-y:auto;--crepe-color-background:#11141b;--crepe-color-on-background:#d9d9e2;--crepe-color-surface:#171a23;--crepe-color-surface-low:#1c202b;--crepe-color-on-surface:#d9d9e2;--crepe-color-on-surface-variant:#8b909e;--crepe-color-outline:#383b48;--crepe-color-primary:#b79df0;--crepe-color-secondary:#2b2e3a;--crepe-color-on-secondary:#d9d9e2}
+.journal-editor-root .milkdown .ProseMirror{padding:12px 14px 40px;outline:none;color:#d9d9e2;font-size:12px;line-height:1.6}
+.journal-editor-root .milkdown .ProseMirror p{margin:0 0 6px}
+.journal-editor-root .milkdown .ProseMirror h1,
+.journal-editor-root .milkdown .ProseMirror h2,
+.journal-editor-root .milkdown .ProseMirror h3{color:#e2d8f3;line-height:1.3}
+.journal-editor-root .milkdown .ProseMirror a{color:#c0a7ef}
+.journal-editor-root .milkdown .ProseMirror blockquote{border-left-color:#6e5a8d;color:#8b909e}
+.journal-editor-root .milkdown .ProseMirror code{background:#1c202b;color:#e2d8f3}
+.journal-editor-root .milkdown .ProseMirror hr{border-color:#383b48}
+
+/* Curseurs et sélections des autres éditeurs (y-prosemirror). */
+.ProseMirror-yjs-cursor{position:relative;word-break:normal;pointer-events:none;border-left:2px solid;margin-right:-1px;margin-left:-1px}
+.ProseMirror-yjs-cursor>div{position:absolute;top:-1.2em;left:-2px;z-index:5;padding:1px 5px;color:#fff;font-size:9px;font-style:normal;font-weight:500;line-height:1.5;white-space:nowrap;user-select:none;border-radius:3px 3px 3px 0}
+
+/* Liste des journals : les lignes sont des div cliquables (lien popout imbriqué). */
+.journal-note-row{cursor:pointer;font:inherit;color:inherit}
+.journal-note-row:focus-visible{outline:2px solid #8b6fc2;outline-offset:-2px}
+.journal-note-row .journal-popout-link{color:#777d8d}
+.journal-note-row .journal-popout-link:hover{color:#c0a7ef}
+
+/* --- Journal détaché (popout) --- */
+.journal-popout-page{display:flex;flex-direction:column;width:100%;height:100vh;background:#101217}
+.journal-popout-page .journal-editor{flex:1;min-height:0;width:100%;max-width:920px;margin:0 auto;padding:16px 22px 22px}
+.journal-popout-page .journal-editor-root{min-height:0}
+.journal-popout-page .journal-editor-root .milkdown .ProseMirror{padding:20px 26px 60px;font-size:14px;line-height:1.7}
+.journal-popout-page .note-editor-title{height:40px;font-size:15px}

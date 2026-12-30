@@ -24,6 +24,11 @@ async function load(name, entry) {
     format: 'esm',
     jsx: 'automatic',
     external: ['react', 'react-dom', 'react/jsx-runtime', 'lucide-react'],
+    // Les feuilles de style (dont celles de Crepe/Milkdown et leurs polices)
+    // sont sans objet dans ces tests de rendu statique.
+    loader: { '.css': 'empty' },
+    // Vite injecte import.meta.env à la compilation ; esbuild ne le fait pas.
+    define: { 'import.meta.env': '{}' },
   });
   return import(pathToFileURL(outfile).href);
 }

@@ -1,77 +1,101 @@
-import { useState } from 'react';
-import { ArrowLeft, BookOpen, ChevronRight, Plus, Save, Trash2 } from 'lucide-react';
+import { Suspense, lazy, useEffect, useState } from 'react';
+import { BookOpen, ChevronRight, LoaderCircle, Plus } from 'lucide-react';
 import type { JournalNote } from '../types';
 import type { NotePayload } from '../api';
+import JournalPopoutLink from './JournalPopoutLink';
+
+// Crepe/Milkdown est lourd : l'éditeur n'est chargé qu'à l'ouverture d'une note.
+const JournalEditor = lazy(() => import('./JournalEditor'));
 
 interface JournalPanelProps {
+  roomId: string;
   notes: JournalNote[];
+  userName: string;
+  userColor: string;
+  onCreateNote: () => Promise<JournalNote>;
   onSave: (note: NotePayload) => void;
   onDelete: (id: string) => void;
+  onNotify?: (message: string) => void;
 }
 
 const dateLabel = (value: string) => new Date(value).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
 
-function NoteEditor({ note, onBack, onSave, onDelete }: { note: JournalNote | null; onBack: () => void; onSave: (note: NotePayload) => void; onDelete: (id: string) => void }) {
-  const [title, setTitle] = useState(note?.title || '');
-  const [content, setContent] = useState(note?.content || '');
-  const submit = () => {
-    if (!title.trim() && !content.trim()) return;
-    onSave({ id: note?.id, title: title.trim(), content });
-    onBack();
-  };
-  return (
-    <div className="note-editor">
-      <button className="note-editor-back" onClick={onBack}><ArrowLeft size={13} />Toutes les notes</button>
-      <input
-        className="note-editor-title"
-        value={title}
-        onChange={(event) => setTitle(event.target.value)}
-        placeholder="Titre de la note…"
-        aria-label="Titre de la note"
-        maxLength={120}
-      />
-      <textarea
-        className="note-editor-content"
-        value={content}
-        onChange={(event) => setContent(event.target.value)}
-        placeholder="Écrivez ici… le bloc-note est partagé avec toute la table."
-        aria-label="Contenu de la note"
-      />
-      <div className="note-editor-footer">
-        {note ? <button className="icon-button tiny note-delete" title="Supprimer la note" onClick={() => { if (window.confirm(`Supprimer « ${note.title} » ?`)) { onDelete(note.id); onBack(); } }}><Trash2 size={14} /></button> : <span />}
-        <span className="note-editor-hint">{note ? `Modifiée le ${dateLabel(note.updatedAt)}` : 'Nouvelle note partagée'}</span>
-        <button className="primary-button compact" onClick={submit} disabled={!title.trim() && !content.trim()}><Save size={14} />Enregistrer</button>
-      </div>
-    </div>
-  );
-}
+/** Aperçu de liste : le contenu est du markdown, on en retire la syntaxe. */
+const previewText = (content: string) => content
+  .replace(/```[\s\S]*?```/g, ' ')
+  .replace(/[#>*_`~|[\]()!-]/g, '')
+  .replace(/\s+/g, ' ')
+  .trim();
 
-export default function JournalPanel({ notes, onSave, onDelete }: JournalPanelProps) {
+export default function JournalPanel({ roomId, notes, userName, userColor, onCreateNote, onSave, onDelete, onNotify }: JournalPanelProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [createdNote, setCreatedNote] = useState<JournalNote | null>(null);
   const [creating, setCreating] = useState(false);
-  const selected = notes.find((note) => note.id === selectedId) || null;
   const sorted = notes.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const selected = notes.find((note) => note.id === selectedId)
+    || (createdNote && createdNote.id === selectedId ? createdNote : null);
 
-  if (creating || selected) {
-    return <NoteEditor key={selected?.id || 'new'} note={selected} onBack={() => { setSelectedId(null); setCreating(false); }} onSave={onSave} onDelete={onDelete} />;
+  // Une note créée via l'API rejoint l'état de la salle par diffusion :
+  // on peut alors abandonner la copie locale de repli.
+  useEffect(() => {
+    if (createdNote && notes.some((note) => note.id === createdNote.id)) setCreatedNote(null);
+  }, [notes, createdNote]);
+
+  const createNote = async () => {
+    if (creating) return;
+    setCreating(true);
+    try {
+      const note = await onCreateNote();
+      setCreatedNote(note);
+      setSelectedId(note.id);
+    } catch (error) {
+      onNotify?.(error instanceof Error ? error.message : 'Création impossible');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  if (selected) {
+    return <Suspense fallback={<div className="note-editor"><p className="journal-panel-hint"><LoaderCircle size={12} className="spin" />Ouverture de l'éditeur collaboratif…</p></div>}>
+      <JournalEditor
+        key={selected.id}
+        roomId={roomId}
+        noteId={selected.id}
+        initialTitle={selected.title}
+        initialContent={selected.content}
+        userName={userName}
+        userColor={userColor}
+        onBack={() => setSelectedId(null)}
+        onDelete={() => { onDelete(selected.id); setSelectedId(null); }}
+        onSaveProjection={onSave}
+        onNotify={onNotify}
+        showPopoutLink
+        selectTitleOnMount={createdNote?.id === selected.id}
+      />
+    </Suspense>;
   }
 
   return (
     <div className="journal-panel">
-      <button className="primary-button compact journal-new" onClick={() => setCreating(true)}><Plus size={14} />Nouvelle note</button>
-      <p className="journal-panel-hint"><BookOpen size={12} />Blocs-notes collaboratifs, visibles et modifiables par toute la table.</p>
+      <button className="primary-button compact journal-new" onClick={createNote} disabled={creating}>
+        {creating ? <LoaderCircle size={14} className="spin" /> : <Plus size={14} />}Nouvelle note
+      </button>
+      <p className="journal-panel-hint"><BookOpen size={12} />Journaux collaboratifs enrichis, éditables à plusieurs en direct.</p>
       <div className="journal-note-list">
         {sorted.map((note) => (
-          <button key={note.id} className="journal-note-row" onClick={() => setSelectedId(note.id)}>
+          <div key={note.id} className="journal-note-row" role="button" tabIndex={0}
+            onClick={() => setSelectedId(note.id)}
+            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') setSelectedId(note.id); }}>
             <span className="journal-note-copy">
               <strong>{note.title}</strong>
-              <small>{note.content.slice(0, 80) || 'Note vide'}</small>
+              <small>{previewText(note.content).slice(0, 80) || 'Note vide'}</small>
               <span className="journal-note-meta">{note.author} · {dateLabel(note.updatedAt)}</span>
             </span>
+            <JournalPopoutLink roomId={roomId} noteId={note.id} onOpenError={() => onNotify?.('Le navigateur a bloqué la fenêtre détachée.')} />
             <ChevronRight size={14} />
-          </button>
+          </div>
         ))}
-        {sorted.length === 0 && <p className="empty-copy">Aucune note pour le moment. Créez le premier bloc-note de la campagne.</p>}
+        {sorted.length === 0 && <p className="empty-copy">Aucune note pour le moment. Créez le premier journal de la campagne.</p>}
       </div>
     </div>
   );
