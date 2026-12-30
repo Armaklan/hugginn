@@ -1,0 +1,85 @@
+import type { BoardBounds, BoardElement, BoardSettings } from './types';
+
+export const BOARD_PADDING = 80;
+
+const finite = (value: unknown, fallback: number) => typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+
+export function normalizeBounds(board: BoardSettings): BoardBounds {
+  const width = Math.max(1, finite(board.width, 1600));
+  const height = Math.max(1, finite(board.height, 1000));
+  const fallback = { minX: 0, minY: 0, maxX: width, maxY: height };
+  const stored = board.bounds || fallback;
+  const bounds = {
+    minX: finite(stored.minX, fallback.minX),
+    minY: finite(stored.minY, fallback.minY),
+    maxX: finite(stored.maxX, fallback.maxX),
+    maxY: finite(stored.maxY, fallback.maxY),
+  };
+  return {
+    minX: Math.min(bounds.minX, bounds.maxX - 1),
+    minY: Math.min(bounds.minY, bounds.maxY - 1),
+    maxX: Math.max(bounds.maxX, bounds.minX + 1),
+    maxY: Math.max(bounds.maxY, bounds.minY + 1),
+  };
+}
+
+/** Retourne les coordonnées absolues occupées par un élément. */
+export function getElementBounds(element: BoardElement): BoardBounds {
+  if (element.type === 'draw' && Array.isArray(element.data.points) && element.data.points.length) {
+    const points = element.data.points.filter((point) => Array.isArray(point) && point.length >= 2 && Number.isFinite(point[0]) && Number.isFinite(point[1]));
+    if (points.length) {
+      const xs = points.map((point) => point[0]);
+      const ys = points.map((point) => point[1]);
+      const stroke = finite(element.data.strokeWidth, 4) / 2;
+      return { minX: Math.min(...xs) - stroke, minY: Math.min(...ys) - stroke, maxX: Math.max(...xs) + stroke, maxY: Math.max(...ys) + stroke };
+    }
+  }
+  const x = finite(element.x, 0);
+  const y = finite(element.y, 0);
+  const width = Math.max(1, finite(element.width, 1));
+  const height = Math.max(1, finite(element.height, 1));
+  const angle = finite(element.rotation, 0) * Math.PI / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const centerX = x + width / 2;
+  const centerY = y + height / 2;
+  const corners = [[x, y], [x + width, y], [x + width, y + height], [x, y + height]].map(([px, py]) => {
+    const dx = px - centerX;
+    const dy = py - centerY;
+    return [centerX + dx * cos - dy * sin, centerY + dx * sin + dy * cos];
+  });
+  const xs = corners.map((point) => point[0]);
+  const ys = corners.map((point) => point[1]);
+  return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
+}
+
+export function expandBounds(bounds: BoardBounds, element: BoardElement, padding = 0): BoardBounds {
+  const elementBounds = getElementBounds(element);
+  return {
+    minX: Math.min(bounds.minX, elementBounds.minX - padding),
+    minY: Math.min(bounds.minY, elementBounds.minY - padding),
+    maxX: Math.max(bounds.maxX, elementBounds.maxX + padding),
+    maxY: Math.max(bounds.maxY, elementBounds.maxY + padding),
+  };
+}
+
+export function unionBounds(a: BoardBounds, b: BoardBounds): BoardBounds {
+  return { minX: Math.min(a.minX, b.minX), minY: Math.min(a.minY, b.minY), maxX: Math.max(a.maxX, b.maxX), maxY: Math.max(a.maxY, b.maxY) };
+}
+
+export function getBoardBounds(board: BoardSettings, elements: BoardElement[]): BoardBounds {
+  return elements.reduce((bounds, element) => expandBounds(bounds, element), normalizeBounds(board));
+}
+
+export function expandBoardForElement(board: BoardSettings, element: BoardElement, padding = BOARD_PADDING): BoardSettings {
+  const normalized = { ...board, bounds: normalizeBounds(board) };
+  return { ...normalized, bounds: expandBounds(normalized.bounds!, element, padding) };
+}
+
+export function expandBoardForElements(board: BoardSettings, elements: BoardElement[], padding = BOARD_PADDING): BoardSettings {
+  return elements.reduce<BoardSettings>((current, element) => expandBoardForElement(current, element, padding), { ...board, bounds: normalizeBounds(board) });
+}
+
+export function boundsSize(bounds: BoardBounds) {
+  return { width: Math.max(1, bounds.maxX - bounds.minX), height: Math.max(1, bounds.maxY - bounds.minY) };
+}

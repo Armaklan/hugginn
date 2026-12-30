@@ -1,0 +1,93 @@
+import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
+import type { BoardElement as BoardElementModel, Tool } from '../types';
+
+import type { ResizeHandle } from '../elementInteractions';
+export type { ResizeHandle } from '../elementInteractions';
+export interface Origin { x: number; y: number }
+
+interface BoardElementProps {
+  element: BoardElementModel;
+  origin: Origin;
+  selected: boolean;
+  tool: Tool;
+  onPointerDown: (event: ReactPointerEvent, element: BoardElementModel) => void;
+  onDoubleClick: (id: string) => void;
+  onResizeStart: (event: ReactPointerEvent, element: BoardElementModel, handle: ResizeHandle) => void;
+}
+
+const handles: { id: ResizeHandle; label: string }[] = [
+  { id: 'tl', label: 'coin haut gauche' },
+  { id: 'tc', label: 'bord haut' },
+  { id: 'tr', label: 'coin haut droit' },
+  { id: 'rc', label: 'bord droit' },
+  { id: 'br', label: 'coin bas droit' },
+  { id: 'bc', label: 'bord bas' },
+  { id: 'bl', label: 'coin bas gauche' },
+  { id: 'lc', label: 'bord gauche' },
+];
+
+export default function BoardElementView({ element, origin, selected, tool, onPointerDown, onDoubleClick, onResizeStart }: BoardElementProps) {
+  const data = element.data as Record<string, any>;
+  const width = Math.max(1, element.width);
+  const height = Math.max(1, element.height);
+  const style: CSSProperties = {
+    left: element.x - origin.x,
+    top: element.y - origin.y,
+    width,
+    height,
+    zIndex: element.z,
+    transform: `rotate(${element.rotation || 0}deg)`,
+  };
+  const common = {
+    className: `board-element element-${element.type} ${selected ? 'selected' : ''} ${tool === 'select' ? 'movable' : ''}`,
+    style,
+    onPointerDown: (event: ReactPointerEvent) => onPointerDown(event, element),
+    onDoubleClick: (event: ReactMouseEvent) => { event.stopPropagation(); onDoubleClick(element.id); },
+  };
+  const renderHandles = () => selected && tool === 'select' ? <>
+    {handles.map((handle) => <button
+      key={handle.id}
+      type="button"
+      className={`selection-handle handle-${handle.id}`}
+      data-resize-handle={handle.id}
+      aria-label={`Redimensionner ${String(data.label || data.text || element.type)} · ${handle.label}`}
+      title={`Redimensionner · ${handle.label}`}
+      onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); onResizeStart(event, element, handle.id); }}
+    />)}
+    <span className="selection-label">Glisser pour déplacer · poignées pour redimensionner</span>
+  </> : null;
+
+  if (element.type === 'draw') {
+    const points = (data.points || []).map((point: [number, number]) => point.join(',')).join(' ');
+    const viewBox = [element.x, element.y, width, height].join(' ');
+    return <div {...common} style={{ ...style, pointerEvents: 'none' }}>
+      <svg width="100%" height="100%" viewBox={viewBox} preserveAspectRatio="none" style={{ overflow: 'visible', pointerEvents: 'none' }}>
+        <polyline
+          points={points}
+          fill="none"
+          stroke={data.color || '#d7b46a'}
+          strokeWidth={data.strokeWidth || 4}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeDasharray={data.dashed ? '10 9' : undefined}
+          style={{ pointerEvents: 'stroke' }}
+          onPointerDown={(event) => { event.stopPropagation(); onPointerDown(event, element); }}
+        />
+      </svg>
+      {renderHandles()}
+    </div>;
+  }
+
+  return <div {...common}>
+    {element.type === 'token' && <><div className="token-circle" style={{ borderColor: data.ring || data.color || '#d7b46a', boxShadow: `0 0 0 4px ${data.color || '#d7b46a'}22, 0 8px 18px #0008` }}><img src={data.image || '/avatars/lyra.svg'} alt={data.label || 'Jeton'} draggable={false} /></div><span className="token-label" style={{ background: data.color || '#d7b46a' }}>{data.label}</span>{data.status === 'enemy' && <span className="enemy-marker">!</span>}</>}
+    {element.type === 'image' && <><img className="board-image" src={data.image} alt={data.label || 'Image'} draggable={false} />{data.label && <span className="image-label">{data.label}</span>}</>}
+    {element.type === 'note' && <>
+      <div className="note-surface" style={{ background: data.color || '#e7c76d' }} />
+      <button type="button" className="note-edit-button" aria-label="Modifier la note" title="Modifier la note" onPointerDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onDoubleClick(element.id); }}>✎</button>
+      <div className="note-fold" style={{ background: data.color || '#e7c76d' }} /><div className="note-pin" /><p>{data.text}</p><span className="note-author">{data.author || 'Note de table'}</span>
+    </>}
+    {element.type === 'shape' && <><div className="shape-fill" style={{ border: `${data.strokeWidth || 2}px ${data.dashed ? 'dashed' : 'solid'} ${data.color || '#b99c62'}`, background: data.fill || 'transparent', borderRadius: data.shape === 'ellipse' ? '50%' : '8px' }} />{data.label && <span className="shape-label" style={{ color: data.color }}>{data.label}</span>}</>}
+    {element.type === 'text' && <div className="board-text" style={{ color: data.color || '#e8e0cd', fontSize: data.fontSize || 18, textAlign: data.align || 'left' }}>{data.text}</div>}
+    {renderHandles()}
+  </div>;
+}
