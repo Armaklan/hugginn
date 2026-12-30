@@ -1,1 +1,44 @@
-export { default } from './HugginnApp';
+import { AlertCircle, ShieldX } from 'lucide-react';
+import { AuthProvider, useAuth } from './auth';
+import { navigate, useRoute } from './router';
+import LoginPage from './pages/LoginPage';
+import CampaignSelectPage from './pages/CampaignSelectPage';
+import AdminPage from './pages/AdminPage';
+import HugginnApp from './HugginnApp';
+
+function LoadingScreen() {
+  return <div className="app-loading"><div className="loading-brand"><span>◆</span><h1>HUGGINN</h1></div><p>Ouverture de votre table…</p><div className="loading-line"><span /></div></div>;
+}
+
+function Root() {
+  const { status, user, campaigns } = useAuth();
+  const route = useRoute();
+
+  if (status === 'loading') return <LoadingScreen />;
+  if (status === 'anonymous' || !user) return <LoginPage />;
+
+  if (route.name === 'admin') {
+    return user.role === 'admin' ? <AdminPage /> : <CampaignSelectPage />;
+  }
+
+  if (route.name === 'campaign') {
+    // Lien fixe /campaign/:id : accessible une fois authentifié ET autorisé.
+    const allowed = user.role === 'admin' || campaigns.some((c) => c.id === route.campaignId);
+    if (!allowed) {
+      return (
+        <div className="auth-page"><div className="auth-card">
+          <p className="auth-error"><ShieldX size={18} />Vous n'avez pas accès à cette campagne.</p>
+          <p className="auth-hint">Seules les campagnes qui vous ont été associées par le Maître du jeu apparaissent ici. Aucune information sur les autres campagnes n'est accessible.</p>
+          <button className="primary-button" onClick={() => navigate('/')}><AlertCircle size={15} />Retour à mes campagnes</button>
+        </div></div>
+      );
+    }
+    return <HugginnApp key={route.campaignId} roomId={route.campaignId} user={user} onExit={() => navigate('/')} onAdmin={user.role === 'admin' ? () => navigate('/admin') : undefined} />;
+  }
+
+  return <CampaignSelectPage />;
+}
+
+export default function App() {
+  return <AuthProvider><Root /></AuthProvider>;
+}

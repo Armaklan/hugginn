@@ -1,0 +1,331 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { DATA_DIR } from './store.js';
+
+const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
+const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 jours
+const SCRYPT_KEYLEN = 64;
+
+const state = {
+  users: [],
+  sessions: [],
+  campaigns: [],
+  templates: [],
+};
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+function load() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8'));
+    state.users = Array.isArray(saved.users) ? saved.users : [];
+    state.sessions = Array.isArray(saved.sessions) ? saved.sessions : [];
+    state.campaigns = Array.isArray(saved.campaigns) ? saved.campaigns : [];
+    state.templates = Array.isArray(saved.templates) ? saved.templates : [];
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.error('Lecture de auth.json:', error.message);
+  }
+}
+
+let saveTimer = null;
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try { flushAuth(); } catch (error) { console.error('Sauvegarde de auth.json:', error); }
+  }, 120);
+}
+
+export function flushAuth() {
+  clearTimeout(saveTimer);
+  const temporary = `${AUTH_FILE}.${process.pid}.tmp`;
+  const payload = { ...state, sessions: state.sessions.filter((s) => s.expiresAt > Date.now()) };
+  fs.writeFileSync(temporary, JSON.stringify(payload, null, 2));
+  fs.renameSync(temporary, AUTH_FILE);
+}
+
+export function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(String(password), salt, SCRYPT_KEYLEN).toString('hex');
+  return `scrypt:${salt}:${hash}`;
+}
+
+export function verifyPassword(password, stored) {
+  const [scheme, salt, hash] = String(stored || '').split(':');
+  if (scheme !== 'scrypt' || !salt || !hash) return false;
+  const candidate = crypto.scryptSync(String(password), salt, SCRYPT_KEYLEN);
+  const expected = Buffer.from(hash, 'hex');
+  return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
+}
+
+function publicUser(user) {
+  if (!user) return null;
+  const { passwordHash, ...rest } = user;
+  return rest;
+}
+
+function generateLogin(base) {
+  const cleaned = String(base || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24);
+  // Note: la classe ci-dessus correspond à la plage Unicode U+0300–U+036F (diacritiques).
+  const root = cleaned || 'user';
+  let candidate = root;
+  let suffix = 1;
+  while (state.users.some((user) => user.login === candidate)) {
+    suffix += 1;
+    candidate = `${root}-${suffix}`;
+  }
+  return candidate;
+}
+
+function generatePassword() {
+  // Mot de passe lisible : 3 groupes de 4 caractères sans symboles ambigus.
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const pick = (n) => Array.from(crypto.randomBytes(n)).map((b) => alphabet[b % alphabet.length]).join('');
+  return `${pick(4)}-${pick(4)}-${pick(4)}`;
+}
+
+// ---------------------------------------------------------------------------
+// Bootstrap du compte administrateur
+// ---------------------------------------------------------------------------
+
+export function bootstrapAdmin() {
+  load();
+  const login = (process.env.ADMIN_LOGIN || 'admin').trim();
+  let admin = state.users.find((user) => user.role === 'admin');
+  if (admin) {
+    if (admin.login !== login) {
+      admin.login = login;
+      scheduleSave();
+    }
+    return { user: publicUser(admin), generatedPassword: null };
+  }
+  // Premier démarrage : le mot de passe est fourni par l'env ou généré puis affiché une fois.
+  const envPassword = process.env.ADMIN_PASSWORD || '';
+  const password = envPassword || generatePassword();
+  admin = {
+    id: crypto.randomUUID(),
+    login,
+    displayName: 'Administrateur',
+    role: 'admin',
+    passwordHash: hashPassword(password),
+    campaignIds: [],
+    createdAt: new Date().toISOString(),
+  };
+  state.users.push(admin);
+  flushAuth();
+  return { user: publicUser(admin), generatedPassword: envPassword ? null : password };
+}
+
+// ---------------------------------------------------------------------------
+// Sessions
+// ---------------------------------------------------------------------------
+
+export function createSession(userId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  const session = { token, userId, createdAt: new Date().toISOString(), expiresAt: Date.now() + SESSION_TTL_MS };
+  const now = Date.now();
+  state.sessions = state.sessions.filter((s) => s.expiresAt > now && s.userId !== userId);
+  state.sessions.push(session);
+  scheduleSave();
+  return session;
+}
+
+export function getSessionUser(token) {
+  if (!token) return null;
+  const session = state.sessions.find((s) => s.token === token);
+  if (!session || session.expiresAt < Date.now()) return null;
+  const user = state.users.find((u) => u.id === session.userId);
+  return user ? publicUser(user) : null;
+}
+
+export function destroySession(token) {
+  state.sessions = state.sessions.filter((s) => s.token !== token);
+  scheduleSave();
+}
+
+export function authenticate(login, password) {
+  const user = state.users.find((u) => u.login === String(login || '').trim());
+  if (!user || !verifyPassword(password, user.passwordHash)) return null;
+  return publicUser(user);
+}
+
+// ---------------------------------------------------------------------------
+// Utilisateurs (interface admin)
+// ---------------------------------------------------------------------------
+
+export function listUsers() {
+  return state.users.map(publicUser);
+}
+
+export function createUser({ login, displayName, password, role = 'user' }) {
+  const finalLogin = login && String(login).trim() ? uniqueLogin(String(login).trim()) : generateLogin(displayName);
+  const finalPassword = password || generatePassword();
+  const user = {
+    id: crypto.randomUUID(),
+    login: finalLogin,
+    displayName: String(displayName || finalLogin).trim().slice(0, 60),
+    role: role === 'admin' ? 'admin' : 'user',
+    passwordHash: hashPassword(finalPassword),
+    campaignIds: [],
+    createdAt: new Date().toISOString(),
+  };
+  state.users.push(user);
+  scheduleSave();
+  return { user: publicUser(user), generatedPassword: password ? null : finalPassword };
+}
+
+function uniqueLogin(login) {
+  const cleaned = login.toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').slice(0, 32);
+  if (!cleaned) { const error = new Error('Login invalide'); error.status = 400; throw error; }
+  if (state.users.some((user) => user.login === cleaned)) {
+    const error = new Error(`Le login « ${cleaned} » existe déjà`);
+    error.status = 409;
+    throw error;
+  }
+  return cleaned;
+}
+
+export function updateUser(userId, patch) {
+  const user = state.users.find((u) => u.id === userId);
+  if (!user) { const error = new Error('Utilisateur introuvable'); error.status = 404; throw error; }
+  let generatedPassword = null;
+  if (patch.login && patch.login !== user.login) user.login = uniqueLogin(String(patch.login).trim());
+  if (patch.displayName) user.displayName = String(patch.displayName).trim().slice(0, 60);
+  if (patch.role && user.role !== 'admin') user.role = patch.role === 'admin' ? 'admin' : 'user';
+  if (patch.resetPassword) {
+    generatedPassword = generatePassword();
+    user.passwordHash = hashPassword(generatedPassword);
+    state.sessions = state.sessions.filter((s) => s.userId !== user.id);
+  }
+  scheduleSave();
+  return { user: publicUser(user), generatedPassword };
+}
+
+export function deleteUser(userId) {
+  const user = state.users.find((u) => u.id === userId);
+  if (!user) { const error = new Error('Utilisateur introuvable'); error.status = 404; throw error; }
+  if (user.role === 'admin') { const error = new Error('Impossible de supprimer le compte administrateur'); error.status = 400; throw error; }
+  state.users = state.users.filter((u) => u.id !== userId);
+  state.sessions = state.sessions.filter((s) => s.userId !== userId);
+  scheduleSave();
+  return { id: userId };
+}
+
+// ---------------------------------------------------------------------------
+// Campagnes
+// ---------------------------------------------------------------------------
+
+export function listCampaigns() {
+  return state.campaigns.map((campaign) => ({ ...campaign }));
+}
+
+export function getCampaign(campaignId) {
+  return state.campaigns.find((c) => c.id === campaignId) || null;
+}
+
+export function registerCampaign({ id, name }) {
+  const existing = getCampaign(id);
+  if (existing) {
+    existing.name = name || existing.name;
+    scheduleSave();
+    return { ...existing };
+  }
+  const campaign = { id, name: name || id, createdAt: new Date().toISOString() };
+  state.campaigns.push(campaign);
+  scheduleSave();
+  return { ...campaign };
+}
+
+export function createCampaign({ id, name }) {
+  const cleanedId = String(id || '').trim().toLowerCase();
+  if (!/^[a-z0-9_-]{1,64}$/.test(cleanedId)) {
+    const error = new Error('Identifiant de campagne invalide (lettres, chiffres, _ et - uniquement)');
+    error.status = 400;
+    throw error;
+  }
+  if (getCampaign(cleanedId)) { const error = new Error('Cette campagne existe déjà'); error.status = 409; throw error; }
+  return registerCampaign({ id: cleanedId, name: String(name || cleanedId).trim().slice(0, 80) });
+}
+
+export function updateCampaign(campaignId, patch) {
+  const campaign = getCampaign(campaignId);
+  if (!campaign) { const error = new Error('Campagne introuvable'); error.status = 404; throw error; }
+  if (patch.name) campaign.name = String(patch.name).trim().slice(0, 80);
+  scheduleSave();
+  return { ...campaign };
+}
+
+export function deleteCampaign(campaignId) {
+  const exists = getCampaign(campaignId);
+  if (!exists) { const error = new Error('Campagne introuvable'); error.status = 404; throw error; }
+  state.campaigns = state.campaigns.filter((c) => c.id !== campaignId);
+  for (const user of state.users) {
+    user.campaignIds = (user.campaignIds || []).filter((id) => id !== campaignId);
+  }
+  scheduleSave();
+  return { id: campaignId };
+}
+
+// ---------------------------------------------------------------------------
+// Association utilisateurs ↔ campagnes
+// ---------------------------------------------------------------------------
+
+export function setCampaignMembers(campaignId, userIds) {
+  const campaign = getCampaign(campaignId);
+  if (!campaign) { const error = new Error('Campagne introuvable'); error.status = 404; throw error; }
+  const ids = new Set(Array.isArray(userIds) ? userIds : []);
+  for (const user of state.users) {
+    if (user.role === 'admin') continue; // l'admin a accès à tout
+    const has = (user.campaignIds || []).includes(campaignId);
+    if (ids.has(user.id) && !has) user.campaignIds = [...(user.campaignIds || []), campaignId];
+    if (!ids.has(user.id) && has) user.campaignIds = user.campaignIds.filter((id) => id !== campaignId);
+  }
+  scheduleSave();
+  return listUsers().filter((u) => (u.campaignIds || []).includes(campaignId));
+}
+
+export function campaignsForUser(user) {
+  if (!user) return [];
+  if (user.role === 'admin') return listCampaigns();
+  const ids = new Set(user.campaignIds || []);
+  return listCampaigns().filter((campaign) => ids.has(campaign.id));
+}
+
+export function userCanAccessCampaign(user, campaignId) {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  return (user.campaignIds || []).includes(campaignId);
+}
+
+// ---------------------------------------------------------------------------
+// Templates de feuilles de personnage (import JSON)
+// ---------------------------------------------------------------------------
+
+export function listTemplates() {
+  return state.templates.map((t) => ({ ...t, schema: undefined }));
+}
+
+export function createTemplate({ name, schema }) {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
+    const error = new Error('Le template doit être un objet JSON décrivant la feuille de personnage');
+    error.status = 400;
+    throw error;
+  }
+  const template = {
+    id: crypto.randomUUID(),
+    name: String(name || 'Template sans nom').trim().slice(0, 80),
+    schema,
+    createdAt: new Date().toISOString(),
+  };
+  state.templates.push(template);
+  scheduleSave();
+  return { ...template };
+}
+
+export function deleteTemplate(templateId) {
+  const exists = state.templates.some((t) => t.id === templateId);
+  if (!exists) { const error = new Error('Template introuvable'); error.status = 404; throw error; }
+  state.templates = state.templates.filter((t) => t.id !== templateId);
+  scheduleSave();
+  return { id: templateId };
+}

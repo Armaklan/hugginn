@@ -1,22 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { AlertCircle, Bell, Check, ChevronRight, Cloud, Dices, Grid3X3, Hand, Image, Maximize2, Menu, MessageSquare, Minus, MoreHorizontal, MousePointer2, Pencil, Plus, Redo2, Search, Square, StickyNote, Trash2, Type, Undo2, UserPlus, X } from 'lucide-react';
-import Sidebar, { type View } from './components/Sidebar';
+import { AlertCircle, Check, Dices, Grid3X3, Hand, Image, Maximize2, Minus, MousePointer2, Pencil, Plus, Redo2, Square, StickyNote, Trash2, Type, Undo2, X } from 'lucide-react';
 import Board from './components/Board';
-import RightPanel from './components/RightPanel';
-import SecondaryView from './components/SecondaryView';
+import GameRail, { type RailPanel } from './components/GameRail';
+import SearchPalette, { type SearchResult } from './components/SearchPalette';
 import { CharacterModal, ElementModal, InviteModal, LibraryModal, type LibraryAsset } from './components/Modals';
-import { apiRequest, createElement, deleteElementRequest, getRoom, rollRequest, socketUrl, updateElementRequest } from './api';
+import SceneModal from './components/SceneModal';
+import { activateSceneRequest, apiRequest, createElement, createSceneRequest, deleteElementRequest, deleteNoteRequest, getRoom, replaceElementsRequest, rollRequest, saveNoteRequest, socketUrl, updateBoardRequest, updateElementRequest, updateSceneRequest, type NotePayload } from './api';
+import type { ScenePayload } from './api';
 import { createDemoRoom } from './demo';
+import { resolveInit } from './sceneSync';
 import { expandBoardForElement, expandBoardForElements } from './boardGeometry';
-import type { BoardElement, Camera, Character, DiceRoll, Presence, RoomState, Tool, ToastMessage } from './types';
+import type { BoardElement, Camera, Character, DiceRoll, JournalNote, Presence, RoomState, Tool, ToastMessage, User } from './types';
 import './styles.css';
 
 type ModalType = 'invite' | 'library' | 'character' | 'element' | null;
 type Point = { x: number; y: number };
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const makeId = () => typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'local-' + Date.now() + '-' + Math.random().toString(16).slice(2);
-const roomFromUrl = new URLSearchParams(window.location.search).get('room') || 'aldor';
 
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -31,15 +32,15 @@ function ToolButton({ icon: Icon, label, active, onClick, disabled = false }: { 
   return <button className={'tool-button ' + (active ? 'active' : '')} title={label} aria-label={label} aria-pressed={active} onClick={onClick} disabled={disabled}><Icon size={17} strokeWidth={1.8} /></button>;
 }
 
-export default function App() {
+export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: string; user: User; onExit: () => void; onAdmin?: () => void }) {
   const [room, setRoom] = useState<RoomState | null>(null);
   const roomRef = useRef<RoomState | null>(null);
   roomRef.current = room;
-  const [view, setView] = useState<View>('board');
   const [tool, setTool] = useState<Tool>('select');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [rightTab, setRightTab] = useState<'table' | 'chat'>('table');
+  const [activePanel, setActivePanel] = useState<RailPanel | null>(null);
   const [modal, setModal] = useState<ModalType>(null);
+  const [sceneModal, setSceneModal] = useState<{ mode: 'create' } | { mode: 'edit'; sceneId: string } | null>(null);
   const [activeCharacterId, setActiveCharacterId] = useState<string | null>(null);
   const [editingElementId, setEditingElementId] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
@@ -49,8 +50,11 @@ export default function App() {
   const [fitSignal, setFitSignal] = useState(0);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
+  const socketGenerationRef = useRef(0);
+  const currentSceneIdRef = useRef<string | null>(null);
+  const sceneNavigationRef = useRef(0);
   const pastRef = useRef<BoardElement[][]>([]);
   const futureRef = useRef<BoardElement[][]>([]);
   const lastRollIdRef = useRef<string | null>(null);
@@ -68,25 +72,61 @@ export default function App() {
     return false;
   }, []);
 
+  const receiveRoom = useCallback((next: RoomState) => {
+    const previous = roomRef.current;
+    if (previous && next.revision < previous.revision) return;
+    const sceneChanged = Boolean(previous && previous.sceneId !== next.sceneId);
+    if (sceneChanged) {
+      // Un board est propre à sa scène : aucun état transitoire ne doit traverser.
+      pastRef.current = [];
+      futureRef.current = [];
+      setSelectedId(null);
+      setEditingElementId(null);
+      setActiveCharacterId(null);
+      setModal(null);
+      setSceneModal(null);
+      setPresence([]);
+      setSelf((current) => current ? { ...current, sceneId: next.sceneId, cursor: null } : current);
+      setFitSignal((value) => value + 1);
+    }
+    currentSceneIdRef.current = next.sceneId;
+    setRoom((current) => !current || next.revision >= current.revision ? next : current);
+  }, []);
+
   useEffect(() => {
     let disposed = false;
     let reconnectTimer: number | undefined;
+    currentSceneIdRef.current = null;
+    sceneNavigationRef.current += 1;
     setRoom(null); setConnected(false); setPresence([]); setSelf(null);
-    getRoom(roomFromUrl).then((state) => {
-      if (!disposed) setRoom((current) => !current || state.revision >= current.revision ? state : current);
-    }).catch(() => { if (!disposed) setRoom((current) => current || createDemoRoom()); });
+    getRoom(roomId).then((state) => {
+      if (!disposed) receiveRoom(state);
+    }).catch((error) => {
+      // Repli hors ligne uniquement sur erreur réseau ; une erreur d'authentification
+      // (401/403) est gérée par le contexte de session, pas par le mode démo.
+      if (!disposed && !error?.status) receiveRoom(createDemoRoom());
+    });
     const connect = () => {
       if (disposed) return;
+      const generation = ++socketGenerationRef.current;
       let socket: WebSocket;
-      try { socket = new WebSocket(socketUrl(roomFromUrl, 'Armand')); } catch { reconnectTimer = window.setTimeout(connect, 2000); return; }
+      try { socket = new WebSocket(socketUrl(roomId, user.displayName, currentSceneIdRef.current)); } catch { reconnectTimer = window.setTimeout(connect, 2000); return; }
       wsRef.current = socket;
       socket.onopen = () => { if (!disposed) setConnected(true); };
       socket.onmessage = (event) => {
-        if (disposed) return;
+        if (disposed || generation !== socketGenerationRef.current) return;
         let payload: any;
         try { payload = JSON.parse(event.data); } catch { return; }
         if (payload.type === 'init') {
-          setRoom(payload.state); setSelf(payload.self); setPresence(payload.presence || []); setConnected(true);
+          const resolution = resolveInit(roomRef.current, currentSceneIdRef.current, payload.state);
+          const selfSceneId = resolution.action === 'join' ? resolution.sceneId : resolution.action === 'accept' ? payload.state.sceneId : currentSceneIdRef.current;
+          setSelf({ ...payload.self, sceneId: selfSceneId });
+          if (resolution.action === 'ignore') return;
+          if (resolution.action === 'join') {
+            socket.send(JSON.stringify({ type: 'scene:join', sceneId: resolution.sceneId }));
+            return;
+          }
+          receiveRoom(payload.state); setPresence(payload.presence || []); setConnected(true);
           lastRollIdRef.current = payload.state.rolls?.[payload.state.rolls.length - 1]?.id || null;
         } else if (payload.type === 'state') {
           const latestRoll = payload.state.rolls?.[payload.state.rolls.length - 1] as DiceRoll | undefined;
@@ -94,17 +134,24 @@ export default function App() {
             lastRollIdRef.current = latestRoll.id;
             if (roomRef.current) notify(latestRoll.author + ' a obtenu ' + latestRoll.total + ' · ' + latestRoll.formula, 'success');
           }
-          setRoom((current) => !current || payload.state.revision >= current.revision ? payload.state : current);
+          receiveRoom(payload.state);
+        } else if (payload.type === 'scene:activated') {
+          notify(`${payload.by || 'Le MJ'} a activé « ${payload.sceneName} ». Tous les joueurs sont déplacés.`, 'info');
+        } else if (payload.type === 'scene:changed') {
+          if (payload.reason === 'visibility') notify(`Cette scène n’est plus accessible. Retour à « ${payload.sceneName} ».`, 'info');
         } else if (payload.type === 'presence') setPresence(payload.presence || []);
         else if (payload.type === 'cursor') setPresence((current) => current.map((player) => player.id === payload.id ? { ...player, cursor: payload.cursor } : player));
         else if (payload.type === 'error') notify(payload.error || 'Erreur de synchronisation', 'error');
       };
-      socket.onclose = () => { if (disposed) return; setConnected(false); wsRef.current = null; reconnectTimer = window.setTimeout(connect, 1800); };
-      socket.onerror = () => socket.close();
+      socket.onclose = () => {
+        if (disposed || generation !== socketGenerationRef.current) return;
+        setConnected(false); wsRef.current = null; reconnectTimer = window.setTimeout(connect, 1800);
+      };
+      socket.onerror = () => { if (generation === socketGenerationRef.current) socket.close(); };
     };
     connect();
-    return () => { disposed = true; if (reconnectTimer) window.clearTimeout(reconnectTimer); wsRef.current?.close(); wsRef.current = null; };
-  }, [notify]);
+    return () => { disposed = true; socketGenerationRef.current += 1; if (reconnectTimer) window.clearTimeout(reconnectTimer); wsRef.current?.close(); wsRef.current = null; };
+  }, [notify, roomId, user.displayName, receiveRoom]);
 
   const remember = useCallback(() => {
     const current = roomRef.current;
@@ -114,19 +161,23 @@ export default function App() {
   }, []);
 
   const addElement = useCallback((element: BoardElement) => {
+    const sceneId = roomRef.current?.sceneId;
+    if (!sceneId) { notify('Créez ou sélectionnez une scène avant de modifier le tableau.', 'error'); return; }
     remember();
-    setRoom((current) => current ? {
+    setRoom((current) => current?.sceneId === sceneId ? {
       ...current,
       elements: [...current.elements.filter((item) => item.id !== element.id), element],
       board: expandBoardForElement(current.board, element),
     } : current);
-    if (!send({ type: 'element:add', element })) createElement(roomFromUrl, element).catch((error) => notify(error.message, 'error'));
-  }, [remember, send, notify]);
+    if (!send({ type: 'element:add', element, sceneId })) createElement(roomId, element, sceneId).catch((error) => notify(error.message, 'error'));
+  }, [remember, send, notify, roomId]);
 
   const updateElement = useCallback((id: string, patch: Partial<BoardElement>, sync = true) => {
+    const sceneId = roomRef.current?.sceneId;
+    if (!sceneId) return;
     if (sync && patch.data) remember();
     setRoom((current) => {
-      if (!current) return current;
+      if (!current || current.sceneId !== sceneId) return current;
       let changed: BoardElement | undefined;
       const elements = current.elements.map((item) => {
         if (item.id !== id) return item;
@@ -135,15 +186,17 @@ export default function App() {
       });
       return { ...current, elements, board: changed ? expandBoardForElement(current.board, changed) : current.board };
     });
-    if (sync && !send({ type: 'element:update', id, patch })) updateElementRequest(roomFromUrl, id, patch).catch((error) => notify(error.message, 'error'));
-  }, [remember, send, notify]);
+    if (sync && !send({ type: 'element:update', id, patch, sceneId })) updateElementRequest(roomId, id, patch, sceneId).catch((error) => notify(error.message, 'error'));
+  }, [remember, send, notify, roomId]);
 
   // Les éditions discrètes attendent une confirmation HTTP ; les glissements restent en WebSocket.
   const saveElementDetails = useCallback(async (id: string, patch: Partial<BoardElement>) => {
+    const sceneId = roomRef.current?.sceneId;
+    if (!sceneId) throw new Error('Aucune scène sélectionnée.');
     try {
-      const updated = await updateElementRequest(roomFromUrl, id, patch);
+      const updated = await updateElementRequest(roomId, id, patch, sceneId);
       setRoom((current) => {
-        if (!current) return current;
+        if (!current || current.sceneId !== sceneId) return current;
         let changed: BoardElement | undefined;
         const elements = current.elements.map((item) => {
           if (item.id !== id) return item;
@@ -157,19 +210,23 @@ export default function App() {
       notify(error instanceof Error ? error.message : 'Enregistrement impossible.', 'error');
       throw error;
     }
-  }, [notify]);
+  }, [notify, roomId]);
 
   const deleteElement = useCallback((id: string) => {
+    const sceneId = roomRef.current?.sceneId;
+    if (!sceneId) return;
     remember(); setSelectedId(null);
-    setRoom((current) => current ? { ...current, elements: current.elements.filter((item) => item.id !== id) } : current);
-    if (!send({ type: 'element:delete', id })) deleteElementRequest(roomFromUrl, id).catch((error) => notify(error.message, 'error'));
-  }, [remember, send, notify]);
+    setRoom((current) => current?.sceneId === sceneId ? { ...current, elements: current.elements.filter((item) => item.id !== id) } : current);
+    if (!send({ type: 'element:delete', id, sceneId })) deleteElementRequest(roomId, id, sceneId).catch((error) => notify(error.message, 'error'));
+  }, [remember, send, notify, roomId]);
 
   const commitElements = useCallback((elements: BoardElement[], record = true) => {
+    const sceneId = roomRef.current?.sceneId;
+    if (!sceneId) return;
     if (record) remember();
-    setRoom((current) => current ? { ...current, elements, board: expandBoardForElements(current.board, elements) } : current);
-    if (!send({ type: 'elements:replace', elements })) apiRequest('/api/rooms/' + roomFromUrl + '/elements', { method: 'PUT', body: JSON.stringify({ elements }) }).catch((error) => notify(error.message, 'error'));
-  }, [remember, send, notify]);
+    setRoom((current) => current?.sceneId === sceneId ? { ...current, elements, board: expandBoardForElements(current.board, elements) } : current);
+    if (!send({ type: 'elements:replace', elements, sceneId })) replaceElementsRequest(roomId, elements, sceneId).catch((error) => notify(error.message, 'error'));
+  }, [remember, send, notify, roomId]);
 
   const undo = useCallback(() => {
     const previous = pastRef.current.pop();
@@ -183,9 +240,11 @@ export default function App() {
   }, [commitElements, notify]);
 
   const updateBoard = useCallback((patch: Partial<RoomState['board']>) => {
-    setRoom((current) => current ? { ...current, board: { ...current.board, ...patch } } : current);
-    if (!send({ type: 'board:update', patch })) apiRequest('/api/rooms/' + roomFromUrl + '/board', { method: 'PUT', body: JSON.stringify(patch) }).catch((error) => notify(error.message, 'error'));
-  }, [send, notify]);
+    const sceneId = roomRef.current?.sceneId;
+    if (!sceneId) return;
+    setRoom((current) => current?.sceneId === sceneId ? { ...current, board: { ...current.board, ...patch } } : current);
+    if (!send({ type: 'board:update', patch, sceneId })) updateBoardRequest(roomId, patch, sceneId).catch((error) => notify(error.message, 'error'));
+  }, [send, notify, roomId]);
 
   const addAsset = useCallback((asset: LibraryAsset, point?: Point) => {
     const isToken = asset.kind === 'token';
@@ -196,13 +255,19 @@ export default function App() {
   }, [addElement, notify]);
 
   const handleFiles = useCallback(async (files: File[], point: Point = { x: 760, y: 470 }) => {
+    const sceneId = roomRef.current?.sceneId;
+    if (!sceneId) { notify('Sélectionnez une scène avant d’importer une image.', 'error'); return; }
     const images = files.filter((file) => file.type.startsWith('image/'));
     if (!images.length) { notify('Choisissez un fichier image (PNG, JPG, SVG…).', 'error'); return; }
     let added = 0;
     for (const [index, file] of images.entries()) {
+      if (roomRef.current?.sceneId !== sceneId) { notify('Import interrompu : vous avez changé de scène.', 'error'); return; }
       if (file.size > 10 * 1024 * 1024) { notify(file.name + ' dépasse la limite de 10 Mo.', 'error'); continue; }
       try {
         const src = await fileToDataUrl(file);
+        // La lecture est asynchrone : ne jamais ajouter le fichier à une scène
+        // différente de celle dans laquelle l’import a été demandé.
+        if (roomRef.current?.sceneId !== sceneId) { notify('Import interrompu : vous avez changé de scène.', 'error'); return; }
         addElement({ id: makeId(), type: 'image', x: point.x - 90 + index * 22, y: point.y - 90 + index * 22, width: 180, height: 180, rotation: 0, z: (roomRef.current?.elements.length || 0) + 1, data: { image: src, label: file.name.replace(/\.[^.]+$/, ''), color: '#d7b46a' } });
         added += 1;
       } catch { notify('Impossible d’importer ' + file.name + '.', 'error'); }
@@ -213,25 +278,101 @@ export default function App() {
 
   const roll = useCallback((formula: string) => {
     if (!send({ type: 'roll', formula })) {
-      rollRequest(roomFromUrl, formula, self?.name || 'Armand').then((result) => {
+      rollRequest(roomId, formula, self?.name || user.displayName).then((result) => {
         const diceRoll = result as DiceRoll;
         lastRollIdRef.current = diceRoll.id;
         setRoom((current) => current ? { ...current, rolls: [...current.rolls, diceRoll] } : current);
         notify(diceRoll.author + ' a obtenu ' + diceRoll.total + ' · ' + diceRoll.formula, 'success');
       }).catch((error) => notify(error.message, 'error'));
     }
-  }, [send, self, notify]);
+  }, [send, self, notify, user.displayName, roomId]);
 
   const sendChat = useCallback((text: string) => {
-    const optimistic = { id: makeId(), author: self?.name || 'Armand', avatar: self?.avatar || '/avatars/lyra.svg', color: self?.color || '#d7b46a', text, createdAt: new Date().toISOString() };
+    const optimistic = { id: makeId(), author: self?.name || user.displayName, avatar: self?.avatar || '/avatars/lyra.svg', color: self?.color || '#d7b46a', text, createdAt: new Date().toISOString() };
     setRoom((current) => current ? { ...current, messages: [...current.messages, optimistic] } : current);
-    if (!send({ type: 'message:add', text })) apiRequest('/api/rooms/' + roomFromUrl + '/messages', { method: 'POST', body: JSON.stringify({ text, author: optimistic.author, avatar: optimistic.avatar, color: optimistic.color }) }).catch((error) => notify(error.message, 'error'));
-  }, [self, send, notify]);
+    if (!send({ type: 'message:add', text })) apiRequest('/api/rooms/' + roomId + '/messages', { method: 'POST', body: JSON.stringify({ text, author: optimistic.author, avatar: optimistic.avatar, color: optimistic.color }) }).catch((error) => notify(error.message, 'error'));
+  }, [self, send, notify, user.displayName, roomId]);
 
   const saveCharacter = useCallback((id: string, patch: Partial<Character>) => {
     setRoom((current) => current ? { ...current, characters: current.characters.map((character) => character.id === id ? { ...character, ...patch, stats: { ...character.stats, ...(patch.stats || {}) } } : character) } : current);
-    if (!send({ type: 'character:update', id, patch })) apiRequest('/api/rooms/' + roomFromUrl + '/characters/' + id, { method: 'PATCH', body: JSON.stringify(patch) }).catch((error) => notify(error.message, 'error'));
-  }, [send, notify]);
+    if (!send({ type: 'character:update', id, patch })) apiRequest('/api/rooms/' + roomId + '/characters/' + id, { method: 'PATCH', body: JSON.stringify(patch) }).catch((error) => notify(error.message, 'error'));
+  }, [send, notify, roomId]);
+
+  // --- Blocs-notes collaboratifs du journal ---
+
+  const saveNote = useCallback((payload: NotePayload) => {
+    const author = self?.name || user.displayName;
+    const now = new Date().toISOString();
+    const optimisticId = payload.id || makeId();
+    setRoom((current) => {
+      if (!current) return current;
+      const notes = current.notes || [];
+      const exists = notes.some((note) => note.id === optimisticId);
+      const optimistic: JournalNote = { id: optimisticId, title: payload.title.trim() || 'Sans titre', content: payload.content, author, createdAt: now, updatedAt: now };
+      return { ...current, notes: exists ? notes.map((note) => note.id === optimisticId ? { ...note, ...optimistic, createdAt: note.createdAt } : note) : [...notes, optimistic] };
+    });
+    // Par WebSocket, l'état diffusé par le serveur remplace l'optimiste ; sinon repli HTTP.
+    if (send({ type: 'note:upsert', note: { ...payload, author } })) return;
+    saveNoteRequest(roomId, payload, author).then((saved) => {
+      setRoom((current) => {
+        if (!current) return current;
+        const notes = (current.notes || []).filter((note) => note.id !== optimisticId && note.id !== saved.id);
+        return { ...current, notes: [...notes, saved] };
+      });
+    }).catch((error) => notify(error.message, 'error'));
+  }, [self, user.displayName, send, roomId, notify]);
+
+  const deleteNote = useCallback((id: string) => {
+    setRoom((current) => current ? { ...current, notes: (current.notes || []).filter((note) => note.id !== id) } : current);
+    if (!send({ type: 'note:delete', id })) deleteNoteRequest(roomId, id).catch((error) => notify(error.message, 'error'));
+  }, [send, roomId, notify]);
+
+  const joinScene = useCallback((sceneId: string) => {
+    const navigation = ++sceneNavigationRef.current;
+    if (sceneId === roomRef.current?.sceneId) return;
+    if (send({ type: 'scene:join', sceneId })) return;
+    // Pendant le repli HTTP, les anciens init/reconnexions visent déjà la scène
+    // demandée. En cas d’échec, on restaure la dernière scène confirmée.
+    currentSceneIdRef.current = sceneId;
+    getRoom(roomId, sceneId).then((state) => {
+      if (navigation === sceneNavigationRef.current) receiveRoom(state);
+    }).catch((error) => {
+      if (navigation === sceneNavigationRef.current) currentSceneIdRef.current = roomRef.current?.sceneId || null;
+      notify(error.message, 'error');
+    });
+  }, [send, roomId, receiveRoom, notify]);
+
+  const handleCreateScene = useCallback(async (payload: ScenePayload) => {
+    const scene = await createSceneRequest(roomId, payload);
+    setSceneModal(null);
+    notify(`Scène « ${scene.name} » créée avec son propre tableau blanc.`, 'success');
+    joinScene(scene.id);
+  }, [roomId, joinScene, notify]);
+
+  const handleUpdateScene = useCallback(async (sceneId: string, payload: ScenePayload) => {
+    await updateSceneRequest(roomId, sceneId, payload);
+    setSceneModal(null);
+    notify('Scène mise à jour.', 'success');
+    if (wsRef.current?.readyState !== WebSocket.OPEN) {
+      const state = await getRoom(roomId, roomRef.current?.sceneId);
+      receiveRoom(state);
+    }
+  }, [roomId, receiveRoom, notify]);
+
+  const handleActivateScene = useCallback(async (sceneId: string) => {
+    const scene = roomRef.current?.scenes.find((entry) => entry.id === sceneId);
+    if (!scene) return;
+    if (scene.visibility === 'private') { notify('Rendez la scène visible par tous avant de déplacer les joueurs.', 'error'); return; }
+    if (!window.confirm(`Activer « ${scene.name} » et déplacer tous les joueurs dans cette scène ?`)) return;
+    if (send({ type: 'scene:activate', sceneId })) return;
+    try {
+      const state = await activateSceneRequest(roomId, sceneId);
+      receiveRoom(state);
+      notify(`Scène « ${scene.name} » activée pour toute la campagne.`, 'success');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Activation impossible.', 'error');
+    }
+  }, [send, roomId, receiveRoom, notify]);
 
   const handleCursor = useCallback((point: Point | null) => {
     const now = Date.now();
@@ -242,11 +383,24 @@ export default function App() {
   const openCharacter = useCallback((id: string) => { setActiveCharacterId(id); setModal('character'); }, []);
   const openElement = useCallback((id: string) => { setSelectedId(id); setEditingElementId(id); setModal('element'); }, []);
   const closeElementEditor = useCallback(() => { setModal(null); setEditingElementId(null); }, []);
-  const changeView = useCallback((next: View) => { setView(next); setSidebarOpen(false); setSelectedId(null); }, []);
+  const closeSearch = useCallback(() => { setSearchOpen(false); setSearchQuery(''); }, []);
+  const selectSearchResult = useCallback((result: SearchResult) => {
+    if (result.kind === 'character') openCharacter(result.id);
+    else setSelectedId(result.id);
+    closeSearch();
+  }, [openCharacter, closeSearch]);
   const zoomBy = (factor: number) => setCamera((current) => ({ ...current, scale: clamp(current.scale * factor, 0.05, 4) }));
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
+      // Recherche flottante : utilisable partout, même depuis un champ de saisie.
+      if (event.ctrlKey && (event.key === ' ' || event.code === 'Space')) {
+        event.preventDefault();
+        setSearchOpen((open) => !open);
+        setSearchQuery('');
+        return;
+      }
+      if (event.key === 'Escape' && searchOpen) { closeSearch(); return; }
       const target = event.target as HTMLElement;
       if (['INPUT', 'TEXTAREA'].includes(target.tagName) || target.isContentEditable) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); event.shiftKey ? redo() : undo(); return; }
@@ -257,46 +411,64 @@ export default function App() {
       if (nextTool) { setTool(nextTool); if (nextTool === 'image') setModal('library'); }
     };
     window.addEventListener('keydown', handler); return () => window.removeEventListener('keydown', handler);
-  }, [selectedId, deleteElement, undo, redo, modal]);
+  }, [selectedId, deleteElement, undo, redo, modal, searchOpen, closeSearch]);
 
   if (!room) return <div className="app-loading"><div className="loading-brand"><span>◆</span><h1>HUGGINN</h1></div><p>Ouverture de votre table…</p><div className="loading-line"><span /></div></div>;
 
   const selectedElement = room.elements.find((element) => element.id === selectedId);
   const editingElement = room.elements.find((element) => element.id === editingElementId);
   const activeCharacter = room.characters.find((character) => character.id === activeCharacterId);
-  const headerAvatars = presence.length ? presence.map((player) => ({ id: player.id, avatar: player.avatar, name: player.name, color: player.color })) : room.characters.map((character) => ({ id: character.id, avatar: character.avatar, name: character.name, color: character.color }));
+  const editingScene = sceneModal?.mode === 'edit' ? room.scenes.find((scene) => scene.id === sceneModal.sceneId) : null;
   const normalizedSearch = searchQuery.toLowerCase().trim();
-  const searchResults = normalizedSearch ? [
+  const searchResults: SearchResult[] = normalizedSearch ? [
     ...room.characters.filter((character) => (character.name + ' ' + character.class).toLowerCase().includes(normalizedSearch)).map((character) => ({ id: character.id, kind: 'character' as const, title: character.name, subtitle: character.class, avatar: character.avatar })),
     ...room.elements.filter((element) => (String(element.data.label || '') + ' ' + String(element.data.text || '') + ' ' + element.type).toLowerCase().includes(normalizedSearch)).map((element) => ({ id: element.id, kind: 'element' as const, title: String(element.data.label || element.data.text || element.type), subtitle: element.type, avatar: String(element.data.image || '/assets/chest.svg') })),
   ].slice(0, 6) : [];
 
-  return <div className={'app-shell ' + (sidebarOpen ? 'sidebar-open' : '')}>
-    <Sidebar room={room} view={view} onView={changeView} presence={presence} onInvite={() => setModal('invite')} onNotify={notify} />
-    {sidebarOpen && <button className="sidebar-scrim" onClick={() => setSidebarOpen(false)} aria-label="Fermer le menu" />}
-    <main className="main-shell">
-      <header className="topbar">
-        <div className="topbar-left"><button className="mobile-menu icon-button" onClick={() => setSidebarOpen(!sidebarOpen)}><Menu size={19} /></button><div className="breadcrumb"><span>Campagnes</span><ChevronRight size={13} /><strong>{room.name}</strong></div></div>
-        <div className="topbar-right"><div className="header-search"><Search size={15} /><input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Rechercher…" aria-label="Rechercher dans la campagne" />{searchQuery && <button onClick={() => setSearchQuery('')}><X size={13} /></button>}{normalizedSearch && <div className="search-results">{searchResults.length ? searchResults.map((result) => <button key={result.kind + '-' + result.id} onClick={() => { if (result.kind === 'character') openCharacter(result.id); else { setView('board'); setSelectedId(result.id); } setSearchQuery(''); }}><img src={result.avatar} alt="" /><span><strong>{result.title}</strong><small>{result.subtitle}</small></span><ChevronRight size={13} /></button>) : <p>Aucun résultat</p>}</div>}</div><span className={'live-status ' + (connected ? 'online' : 'offline')}><i />{connected ? 'En direct' : 'Hors ligne'}</span><button className="icon-button notification-button" title="Notifications" onClick={() => notify('Vous êtes à jour. Bonne partie!')}><Bell size={18} /><span>2</span></button><div className="avatar-stack header-avatars">{headerAvatars.slice(0, 4).map((player) => <img key={player.id} src={player.avatar} alt={player.name} title={player.name} style={{ borderColor: player.color }} />)}{headerAvatars.length > 4 && <span>+{headerAvatars.length - 4}</span>}</div><button className="primary-button invite-button" onClick={() => setModal('invite')}><UserPlus size={15} /><span>Inviter</span></button></div>
-      </header>
+  return <div className="app-shell game-shell">
+    <main className="main-shell game-main">
+      <section className="board-column game-board-column">
+        <div className="board-toolbar"><div className="tool-group"><ToolButton icon={MousePointer2} label="Sélection (V)" active={tool === 'select'} onClick={() => setTool('select')} /><ToolButton icon={Hand} label="Déplacer la vue (H)" active={tool === 'pan'} onClick={() => setTool('pan')} /><span className="toolbar-divider" /><ToolButton icon={Pencil} label="Dessiner (D)" active={tool === 'draw'} onClick={() => setTool('draw')} /><ToolButton icon={Square} label="Forme (R)" active={tool === 'shape'} onClick={() => setTool('shape')} /><ToolButton icon={StickyNote} label="Note (N)" active={tool === 'note'} onClick={() => setTool('note')} /><ToolButton icon={Type} label="Texte (T)" active={tool === 'text'} onClick={() => setTool('text')} /><ToolButton icon={Image} label="Image / bibliothèque (I)" active={tool === 'image'} onClick={() => { setTool('image'); setModal('library'); }} /><span className="toolbar-divider" /><ToolButton icon={Trash2} label="Supprimer la sélection (Suppr)" disabled={!selectedId} onClick={() => selectedId && deleteElement(selectedId)} /></div><div className="tool-group toolbar-right"><ToolButton icon={Undo2} label="Annuler (Ctrl+Z)" onClick={undo} /><ToolButton icon={Redo2} label="Rétablir (Ctrl+Maj+Z)" onClick={redo} /><span className="toolbar-divider" /><ToolButton icon={Grid3X3} label="Afficher ou masquer la grille" active={room.board.gridVisible} onClick={() => updateBoard({ gridVisible: !room.board.gridVisible })} /><ToolButton icon={Maximize2} label="Ajuster la carte à l’écran" onClick={() => setFitSignal((value) => value + 1)} /></div></div>
+        <Board key={room.sceneId || 'no-scene'} room={room} tool={tool} onToolChange={setTool} selectedId={selectedId} onSelect={setSelectedId} camera={camera} onCameraChange={setCamera} fitSignal={fitSignal} presence={presence} self={self} onAddElement={addElement} onUpdateElement={updateElement} onEditElement={openElement} onOpenLibrary={() => setModal('library')} onDropFiles={handleFiles} onDropAsset={(asset, point) => addAsset({ id: makeId(), name: asset.label || 'Élément importé', src: asset.src, kind: asset.kind === 'token' || asset.type === 'token' ? 'token' : 'image', label: asset.label, color: asset.color }, point)} onCursor={handleCursor} onNotify={notify} />
+        <div className="board-statusbar"><div><span className={'status-dot ' + (connected ? 'online' : '')} /><span>{connected ? 'Synchronisé en temps réel' : 'Mode hors ligne'}</span><i /><span>{room.elements.length} éléments</span><i /><span>Grille {room.board.gridSize} px</span><i /><span>{room.scene}</span></div><div className="zoom-controls"><button onClick={() => zoomBy(0.85)} title="Zoom arrière"><Minus size={14} /></button><button className="zoom-value" onClick={() => setFitSignal((value) => value + 1)}>{Math.round(camera.scale * 100)}%</button><button onClick={() => zoomBy(1.18)} title="Zoom avant"><Plus size={14} /></button><span className="toolbar-divider" /><button onClick={() => setFitSignal((value) => value + 1)} title="Ajuster"><Maximize2 size={14} /></button></div></div>
+      </section>
 
-      {view === 'board' ? <>
-        <div className="board-heading"><div><div className="board-eyebrow"><span>TABLE DE JEU</span><ChevronRight size={12} /><span>{room.chapter}</span></div><h1>{room.scene}<span className="scene-live"><i />EN COURS</span></h1><p>Bienvenue à votre table, Armand. Que l’histoire commence.</p></div><div className="board-heading-actions"><span className="save-state"><Cloud size={14} /><span>{connected ? 'Tout est synchronisé' : 'Sauvegarde locale'}</span></span><button className="secondary-button compact" onClick={() => setRightTab(rightTab === 'chat' ? 'table' : 'chat')}><MessageSquare size={15} /><span>Ouvrir le chat</span></button><button className="icon-button" onClick={() => notify('Options de la scène : grille, arrière-plan et permissions.')}><MoreHorizontal size={19} /></button></div></div>
-        <div className="workspace">
-          <section className="board-column">
-            <div className="board-toolbar"><div className="tool-group"><ToolButton icon={MousePointer2} label="Sélection (V)" active={tool === 'select'} onClick={() => setTool('select')} /><ToolButton icon={Hand} label="Déplacer la vue (H)" active={tool === 'pan'} onClick={() => setTool('pan')} /><span className="toolbar-divider" /><ToolButton icon={Pencil} label="Dessiner (D)" active={tool === 'draw'} onClick={() => setTool('draw')} /><ToolButton icon={Square} label="Forme (R)" active={tool === 'shape'} onClick={() => setTool('shape')} /><ToolButton icon={StickyNote} label="Note (N)" active={tool === 'note'} onClick={() => setTool('note')} /><ToolButton icon={Type} label="Texte (T)" active={tool === 'text'} onClick={() => setTool('text')} /><ToolButton icon={Image} label="Image / bibliothèque (I)" active={tool === 'image'} onClick={() => { setTool('image'); setModal('library'); }} /><span className="toolbar-divider" /><ToolButton icon={Trash2} label="Supprimer la sélection (Suppr)" disabled={!selectedId} onClick={() => selectedId && deleteElement(selectedId)} /></div><div className="tool-group toolbar-right"><ToolButton icon={Undo2} label="Annuler (Ctrl+Z)" onClick={undo} /><ToolButton icon={Redo2} label="Rétablir (Ctrl+Maj+Z)" onClick={redo} /><span className="toolbar-divider" /><ToolButton icon={Grid3X3} label="Afficher ou masquer la grille" active={room.board.gridVisible} onClick={() => updateBoard({ gridVisible: !room.board.gridVisible })} /><ToolButton icon={Maximize2} label="Ajuster la carte à l’écran" onClick={() => setFitSignal((value) => value + 1)} /></div></div>
-            <Board room={room} tool={tool} onToolChange={setTool} selectedId={selectedId} onSelect={setSelectedId} camera={camera} onCameraChange={setCamera} fitSignal={fitSignal} presence={presence} self={self} onAddElement={addElement} onUpdateElement={updateElement} onEditElement={openElement} onOpenLibrary={() => setModal('library')} onDropFiles={handleFiles} onDropAsset={(asset, point) => addAsset({ id: makeId(), name: asset.label || 'Élément importé', src: asset.src, kind: asset.kind === 'token' || asset.type === 'token' ? 'token' : 'image', label: asset.label, color: asset.color }, point)} onCursor={handleCursor} onNotify={notify} />
-            <div className="board-statusbar"><div><span className={'status-dot ' + (connected ? 'online' : '')} /><span>{connected ? 'Synchronisé en temps réel' : 'Mode hors ligne'}</span><i /><span>{room.elements.length} éléments</span><i /><span>Grille {room.board.gridSize} px</span></div><div className="zoom-controls"><button onClick={() => zoomBy(0.85)} title="Zoom arrière"><Minus size={14} /></button><button className="zoom-value" onClick={() => setFitSignal((value) => value + 1)}>{Math.round(camera.scale * 100)}%</button><button onClick={() => zoomBy(1.18)} title="Zoom avant"><Plus size={14} /></button><span className="toolbar-divider" /><button onClick={() => setFitSignal((value) => value + 1)} title="Ajuster"><Maximize2 size={14} /></button></div></div>
-          </section>
-          <RightPanel room={room} presence={presence} connected={connected} tab={rightTab} onTab={setRightTab} onRoll={roll} onSendMessage={sendChat} onOpenCharacter={openCharacter} selectedElement={selectedElement} onEditElement={openElement} onDeleteElement={deleteElement} onNotify={notify} />
-        </div>
-      </> : <SecondaryView view={view} room={room} onBack={() => setView('board')} onOpenCharacter={openCharacter} onAddAsset={(asset) => { addAsset(asset); setView('board'); }} onUploadFiles={(files) => { handleFiles(files); setView('board'); }} onNotify={notify} />}
+      {selectedElement && <div className="selection-float">
+        <button type="button" className="selected-element-open" aria-label="Modifier l’élément sélectionné" title="Modifier l’élément sélectionné" onClick={() => openElement(selectedElement.id)}>
+          <div className="selected-element-icon">{selectedElement.type === 'token' ? '♙' : selectedElement.type === 'note' ? '▤' : selectedElement.type === 'image' ? '▧' : '◇'}</div>
+          <div className="selection-float-copy"><strong>{String(selectedElement.data.label || selectedElement.data.text || selectedElement.type)}</strong><span>{selectedElement.type} · {Math.round(selectedElement.width)} × {Math.round(selectedElement.height)}</span></div>
+        </button>
+        <button className="icon-button tiny" title="Supprimer l’élément" onClick={() => deleteElement(selectedElement.id)}><Trash2 size={14} /></button>
+        <button className="icon-button tiny" title="Désélectionner" onClick={() => setSelectedId(null)}><X size={14} /></button>
+      </div>}
+
+      <GameRail
+        room={room} user={user} presence={presence} self={self} connected={connected}
+        activePanel={activePanel} onPanel={setActivePanel}
+        onRoll={roll} onSendMessage={sendChat} onOpenCharacter={openCharacter}
+        onInvite={() => setModal('invite')}
+        onSaveNote={saveNote} onDeleteNote={deleteNote}
+        onJoinScene={joinScene}
+        onCreateScene={() => setSceneModal({ mode: 'create' })}
+        onEditScene={(sceneId) => setSceneModal({ mode: 'edit', sceneId })}
+        onActivateScene={handleActivateScene}
+        onSceneSettings={() => {
+          if (room.sceneId && user.role === 'admin') setSceneModal({ mode: 'edit', sceneId: room.sceneId });
+          else notify(room.sceneVisibility === 'private' ? 'Cette scène est privée.' : 'Cette scène est visible par tous dans la navigation.');
+        }}
+        onSearch={() => { setSearchQuery(''); setSearchOpen(true); }}
+        onExit={onExit} onAdmin={onAdmin}
+      />
+
+      {searchOpen && <SearchPalette query={searchQuery} results={searchResults} onQuery={setSearchQuery} onClose={closeSearch} onSelect={selectSearchResult} />}
     </main>
 
     {modal === 'invite' && <InviteModal room={room} onClose={() => setModal(null)} onNotify={notify} />}
     {modal === 'library' && <LibraryModal onClose={() => setModal(null)} onAddAsset={(asset) => addAsset(asset)} onUploadFiles={(files) => handleFiles(files)} onNotify={notify} />}
     {modal === 'character' && activeCharacter && <CharacterModal character={activeCharacter} onClose={() => setModal(null)} onSave={(patch) => saveCharacter(activeCharacter.id, patch)} onRoll={roll} />}
     {modal === 'element' && editingElement && <ElementModal key={editingElement.id} element={editingElement} onClose={closeElementEditor} onSave={(patch) => saveElementDetails(editingElement.id, patch)} />}
+    {sceneModal?.mode === 'create' && <SceneModal defaultChapter={room.chapter} onClose={() => setSceneModal(null)} onSubmit={handleCreateScene} />}
+    {sceneModal?.mode === 'edit' && editingScene && <SceneModal key={editingScene.id} scene={editingScene} onClose={() => setSceneModal(null)} onSubmit={(payload) => handleUpdateScene(editingScene.id, payload)} />}
     <div className="toast-stack">{toasts.map((toast) => <div key={toast.id} className={'toast toast-' + (toast.kind || 'info')}>{toast.kind === 'error' ? <AlertCircle size={17} /> : toast.kind === 'success' ? <Check size={17} /> : <Dices size={17} />}<span>{toast.text}</span><button onClick={() => setToasts((current) => current.filter((item) => item.id !== toast.id))}><X size={13} /></button></div>)}</div>
   </div>;
 }

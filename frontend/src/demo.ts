@@ -5,6 +5,8 @@ export function createDemoRoom(): RoomState {
   const now = new Date().toISOString();
   return {
     id: 'aldor', name: 'Les Brumes d’Aldor', scene: 'La crypte oubliée', chapter: 'Chapitre 3 · Les profondeurs d’Aldor', revision: 1, createdAt: now, updatedAt: now,
+    sceneId: 'main', activeSceneId: 'main', sceneVisibility: 'public',
+    scenes: [{ id: 'main', name: 'La crypte oubliée', chapter: 'Chapitre 3 · Les profondeurs d’Aldor', visibility: 'public', createdAt: now, updatedAt: now }],
     board: { width: 1600, height: 1000, bounds: { minX: 0, minY: 0, maxX: 1600, maxY: 1000 }, background: '/map-crypt.svg', gridSize: 50, gridVisible: true, backgroundColor: '#171b22' },
     elements: [
       { id: 'zone-gardiens', type: 'shape', x: 160, y: 160, width: 360, height: 260, rotation: 0, z: 1, data: { shape: 'ellipse', color: '#b99c62', fill: 'rgba(185,156,98,0.035)', strokeWidth: 2, dashed: true, label: 'SALLE DES GARDIENS' } },
@@ -29,5 +31,8 @@ export function createDemoRoom(): RoomState {
       { id: 'welcome-2', author: 'Armand', avatar: '/avatars/lyra.svg', color: '#d7b46a', text: 'Fais-moi un jet de Perception, Thomas.', createdAt: now },
     ],
     rolls: [{ id: 'roll-welcome', author: 'Léa', avatar: '/avatars/nyx.svg', color: '#9b87b8', formula: '1d20 + 5', results: [16], modifier: 5, total: 21, createdAt: now }],
+    notes: [
+      { id: 'note-demo-runes', title: 'Les trois runes', content: 'La porte est scellée par trois runes.\nÀ trouver avant que la lune ne se lève.', author: 'MJ', createdAt: now, updatedAt: now },
+    ],
   };
 }

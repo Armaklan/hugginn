@@ -1,0 +1,146 @@
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+import { JSDOM } from 'jsdom';
+
+const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
+const { window } = dom;
+for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'Element', 'Node', 'MouseEvent', 'Event', 'KeyboardEvent']) {
+  Object.defineProperty(globalThis, key, { value: window[key], configurable: true, writable: true });
+}
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const cacheDirectory = fileURLToPath(new URL('../node_modules/.cache/hugginn-scene-ui-tests/', import.meta.url));
+fs.mkdirSync(cacheDirectory, { recursive: true });
+async function loadComponent(name, relativePath) {
+  const outfile = path.join(cacheDirectory, `${name}.mjs`);
+  await build({
+    entryPoints: [fileURLToPath(new URL(relativePath, import.meta.url))],
+    outfile,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    jsx: 'automatic',
+    external: ['react', 'react-dom', 'react/jsx-runtime', 'lucide-react'],
+  });
+  return import(pathToFileURL(outfile).href);
+}
+const [{ default: ScenePanel }, { default: SceneModal }, { default: Board }, React, { createRoot }] = await Promise.all([
+  loadComponent('scene-panel', './components/ScenePanel.tsx'),
+  loadComponent('scene-modal', './components/SceneModal.tsx'),
+  loadComponent('board', './components/Board.tsx'),
+  import('react'),
+  import('react-dom/client'),
+]);
+const { act } = React;
+after(() => { fs.rmSync(cacheDirectory, { recursive: true, force: true }); window.close(); });
+
+const now = new Date().toISOString();
+const scenes = [
+  { id: 'main', name: 'Crypte', chapter: 'Chapitre 1', visibility: 'public', createdAt: now, updatedAt: now },
+  { id: 'public-2', name: 'Forêt', chapter: 'Chapitre 2', visibility: 'public', createdAt: now, updatedAt: now },
+  { id: 'secret', name: 'Préparation', chapter: '', visibility: 'private', createdAt: now, updatedAt: now },
+];
+const room = {
+  id: 'campaign', name: 'Campagne', scene: 'Crypte', chapter: 'Chapitre 1', sceneId: 'main', activeSceneId: 'main', sceneVisibility: 'public',
+  scenes, revision: 1, createdAt: now, updatedAt: now,
+  board: { width: 1600, height: 1000, bounds: { minX: 0, minY: 0, maxX: 1600, maxY: 1000 }, background: '', gridSize: 50, gridVisible: true, backgroundColor: '#171b22' },
+  elements: [], characters: [], messages: [], rolls: [],
+};
+const user = (role) => ({ id: role, login: role, displayName: role === 'admin' ? 'MJ' : 'Joueur', role, campaignIds: ['campaign'], createdAt: now });
+
+async function render(element) {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => { root.render(element); });
+  return { container, unmount: async () => { await act(async () => root.unmount()); container.remove(); } };
+}
+
+function sidebarElement(role, callbacks) {
+  return React.createElement(ScenePanel, {
+    room: role === 'admin' ? room : { ...room, scenes: scenes.filter((scene) => scene.visibility === 'public') },
+    user: user(role), presence: [], onSceneSettings: () => undefined,
+    onJoinScene: callbacks.join, onCreateScene: callbacks.create,
+    onEditScene: callbacks.edit, onActivateScene: callbacks.activate,
+  });
+}
+
+function callbacks() {
+  const events = { joined: [], created: 0, edited: [], activated: [] };
+  events.join = (id) => events.joined.push(id);
+  events.create = () => { events.created += 1; };
+  events.edit = (id) => events.edited.push(id);
+  events.activate = (id) => events.activated.push(id);
+  return events;
+}
+
+test('un joueur navigue parmi les scènes visibles sans contrôles administrateur', async () => {
+  const events = callbacks();
+  const view = await render(sidebarElement('user', events));
+  assert.equal(view.container.querySelectorAll('.scene-nav-item').length, 2);
+  assert.equal(view.container.querySelector('.add-scene-button'), null);
+  assert.equal(view.container.querySelector('.scene-nav-actions'), null);
+  assert.ok(!view.container.textContent.includes('Préparation'));
+  const buttons = view.container.querySelectorAll('.scene-nav-main');
+  await act(async () => { buttons[1].dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
+  assert.deepEqual(events.joined, ['public-2']);
+  await view.unmount();
+});
+
+test('un admin crée, modifie et active les scènes, mais pas une scène privée', async () => {
+  const events = callbacks();
+  const view = await render(sidebarElement('admin', events));
+  assert.equal(view.container.querySelectorAll('.scene-nav-item').length, 3);
+  assert.ok(view.container.querySelector('.add-scene-button'));
+  assert.ok(view.container.textContent.includes('Privée · vous seul'));
+  const items = [...view.container.querySelectorAll('.scene-nav-item')];
+  const activationButtons = items.map((item) => item.querySelector('.scene-activate-button'));
+  assert.equal(activationButtons[0].disabled, false); // réactivation possible pour ramener tous les joueurs
+  assert.equal(activationButtons[2].disabled, true); // privée
+  assert.equal(activationButtons[1].disabled, false);
+  await act(async () => { activationButtons[1].dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
+  assert.deepEqual(events.activated, ['public-2']);
+  await act(async () => { view.container.querySelector('.add-scene-button').dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
+  assert.equal(events.created, 1);
+  await act(async () => { items[2].querySelector('.scene-nav-actions .icon-button').dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
+  assert.deepEqual(events.edited, ['secret']);
+  await view.unmount();
+});
+
+test('la modale de scène transmet le nom, le chapitre et la visibilité choisie', async () => {
+  const submissions = [];
+  const view = await render(React.createElement(SceneModal, {
+    defaultChapter: 'Chapitre 3', onClose: () => undefined,
+    onSubmit: async (payload) => { submissions.push(payload); },
+  }));
+  const inputs = view.container.querySelectorAll('.scene-form-field input');
+  const setValue = (input, value) => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, value);
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  };
+  await act(async () => { setValue(inputs[0], 'Les profondeurs'); });
+  const privateRadio = view.container.querySelector('input[value="private"]');
+  await act(async () => { privateRadio.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
+  await act(async () => { view.container.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
+  assert.deepEqual(submissions, [{ name: 'Les profondeurs', chapter: 'Chapitre 3', visibility: 'private' }]);
+  await view.unmount();
+});
+
+test('une nouvelle scène affiche un tableau blanc sans image de fond cassée', async () => {
+  const blankRoom = { ...room, scene: 'Nouvelle scène', sceneId: 'new-scene', board: { ...room.board, background: '' } };
+  const noop = () => undefined;
+  const view = await render(React.createElement(Board, {
+    room: blankRoom, tool: 'select', onToolChange: noop, selectedId: null, onSelect: noop,
+    camera: { x: 0, y: 0, scale: 1 }, onCameraChange: noop, fitSignal: 0, presence: [], self: null,
+    onAddElement: noop, onUpdateElement: noop, onEditElement: noop, onOpenLibrary: noop,
+    onDropFiles: noop, onDropAsset: noop, onCursor: noop, onNotify: noop,
+  }));
+  assert.equal(view.container.querySelector('.board-background'), null);
+  assert.ok(view.container.querySelector('.board-grid'));
+  await view.unmount();
+});

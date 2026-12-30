@@ -3,4 +3,7 @@
 @import './styles/infinite-board.css';
 @import './styles/panels.css';
 @import './styles/views.css';
+@import './styles/auth.css';
+@import './styles/scenes.css';
 @import './styles/responsive.css';
+@import './styles/game.css';

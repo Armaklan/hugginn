@@ -1,0 +1,95 @@
+/* --- Pages d'authentification, choix de campagne et administration --- */
+
+.auth-page{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:32px 18px;background:radial-gradient(circle at 50% 30%,#24202e,#101217 65%);overflow:auto}
+.auth-card{width:100%;max-width:400px;padding:36px 32px;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 24px 60px #0006}
+.auth-brand{display:flex;flex-direction:column;align-items:center;gap:9px;margin-bottom:26px;text-align:center}
+.auth-brand h1{margin:6px 0 0;font-family:'Space Grotesk',sans-serif;font-size:24px;letter-spacing:5px;color:#eeeaf7}
+.auth-brand p{margin:0;color:var(--muted);font-size:11px;letter-spacing:1px;text-transform:uppercase}
+.auth-brand.compact{flex-direction:row;gap:12px;margin:0;text-align:left}
+.auth-brand.compact h1{font-size:18px;margin:0}
+.auth-form{display:flex;flex-direction:column;gap:15px}
+.auth-form h2{margin:0 0 4px;font-size:16px;font-weight:600;color:#d9d5e5}
+.auth-form label{display:flex;flex-direction:column;gap:6px}
+.auth-form label>span{color:var(--soft);font-size:11px;font-weight:600}
+.auth-input{display:flex;align-items:center;gap:9px;height:42px;padding:0 12px;color:var(--muted);background:#12141b;border:1px solid var(--line);border-radius:8px}
+.auth-input:focus-within{border-color:var(--purple)}
+.auth-input input{flex:1;min-width:0;color:#e7e7ed;background:transparent;border:0;outline:0;font-size:13px}
+.auth-error{display:flex;align-items:center;gap:7px;margin:0;padding:9px 12px;color:#e0a399;background:#c47b7214;border:1px solid #c47b7238;border-radius:7px;font-size:12px}
+.auth-error button{display:grid;place-items:center;margin-left:auto;padding:2px;color:inherit;background:transparent;border:0}
+.auth-submit{min-height:42px;margin-top:4px;font-size:13px}
+.auth-hint{margin:18px 0 0;color:var(--muted);font-size:10px;line-height:1.6;text-align:center}
+
+/* --- Choix de campagne --- */
+
+.campaign-select{width:100%;max-width:720px}
+.campaign-select-header{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:34px;flex-wrap:wrap}
+.campaign-select-user{display:flex;align-items:center;gap:12px;color:var(--soft);font-size:12px}
+.campaign-select h2{margin:0 0 18px;font-family:'Space Grotesk',sans-serif;font-size:21px;font-weight:500;color:#e6e2ef}
+.campaign-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
+.campaign-card{display:flex;align-items:center;gap:14px;padding:18px;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:11px;transition:.16s ease}
+.campaign-card:hover{border-color:var(--purple);background:var(--panel-raised);transform:translateY(-2px)}
+.campaign-card-thumb{display:grid;place-items:center;flex:0 0 52px;height:52px;color:var(--gold);background:linear-gradient(145deg,#4b4435,#252b2d);border:1px solid #5c513b;border-radius:9px}
+.campaign-card-copy{display:flex;flex:1;flex-direction:column;gap:4px;min-width:0}
+.campaign-card-copy strong{overflow:hidden;color:#e6e2ef;font-size:14px;text-overflow:ellipsis;white-space:nowrap}
+.campaign-card-copy span{color:var(--muted);font-size:11px}
+.campaign-card>svg{color:var(--muted)}
+.campaign-empty{display:flex;flex-direction:column;align-items:center;gap:10px;padding:44px 24px;color:var(--muted);text-align:center;background:var(--panel);border:1px dashed var(--line);border-radius:11px}
+.campaign-empty p{margin:0;color:var(--soft);font-size:14px}
+.campaign-empty span{font-size:11px}
+
+/* --- Administration --- */
+
+.admin-page{min-height:100vh;padding:26px clamp(16px,4vw,44px) 60px;background:var(--bg);overflow:auto}
+.admin-header{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:22px}
+.admin-badge{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;color:var(--gold);background:#d7b46a12;border:1px solid #d7b46a35;border-radius:20px;font-size:10px;font-weight:600}
+.admin-tabs{display:flex;gap:6px;margin-bottom:22px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.admin-tabs button{display:inline-flex;align-items:center;gap:8px;padding:11px 16px;color:var(--muted);background:transparent;border:0;border-bottom:2px solid transparent;font-size:12px;font-weight:600}
+.admin-tabs button:hover{color:var(--soft)}
+.admin-tabs button.active{color:var(--purple-bright);border-bottom-color:var(--purple)}
+.admin-message,.admin-notice{max-width:760px}
+.admin-notice{display:flex;align-items:center;gap:7px;padding:9px 12px;color:#a5d6bd;background:#75bd9b12;border:1px solid #75bd9b30;border-radius:7px;font-size:12px}
+.admin-content{max-width:860px}
+.admin-content section{display:flex;flex-direction:column;gap:20px}
+.admin-create-form{display:flex;flex-direction:column;gap:12px;padding:20px;background:var(--panel);border:1px solid var(--line);border-radius:11px}
+.admin-create-form h3{display:flex;align-items:center;gap:8px;margin:0;color:#d9d5e5;font-size:14px}
+.admin-form-row{display:flex;gap:10px;flex-wrap:wrap}
+.admin-form-row input{flex:1;min-width:160px;height:38px;padding:0 12px;color:#e7e7ed;background:#12141b;border:1px solid var(--line);border-radius:7px;outline:0;font-size:12px}
+.admin-form-row input:focus{border-color:var(--purple)}
+.admin-form-hint{margin:0;color:var(--muted);font-size:10px;line-height:1.6}
+.admin-form-hint code,.admin-item-main code{padding:2px 6px;color:var(--gold);background:#d7b46a10;border-radius:4px;font-size:10px}
+.admin-create-form textarea{width:100%;padding:11px;color:#e7e7ed;background:#12141b;border:1px solid var(--line);border-radius:7px;outline:0;font-family:ui-monospace,monospace;font-size:11px;line-height:1.6;resize:vertical}
+.admin-create-form textarea:focus{border-color:var(--purple)}
+.admin-create-form .primary-button{align-self:flex-start}
+.admin-list{display:flex;flex-direction:column;gap:8px}
+.admin-list-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 16px;background:var(--panel);border:1px solid var(--line);border-radius:9px;flex-wrap:wrap}
+.admin-item-main{display:flex;align-items:center;gap:11px;min-width:0;flex-wrap:wrap}
+.admin-item-main strong{color:#e6e2ef;font-size:13px}
+.admin-item-sub{color:var(--muted);font-size:10px}
+.admin-item-actions{display:flex;align-items:center;gap:5px}
+.icon-button.danger:hover{color:#e0a399;background:#c47b7218}
+.admin-inline-form{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.admin-inline-form input{height:32px;padding:0 10px;color:#e7e7ed;background:#12141b;border:1px solid var(--purple);border-radius:6px;outline:0;font-size:12px}
+.admin-empty{margin:0;padding:22px;color:var(--muted);text-align:center;border:1px dashed var(--line);border-radius:9px;font-size:12px}
+.admin-credentials{display:flex;align-items:flex-start;gap:13px;padding:16px;color:#e8d9b0;background:#d7b46a0d;border:1px solid #d7b46a38;border-radius:9px}
+.admin-credentials>svg{flex:0 0 auto;margin-top:2px;color:var(--gold)}
+.admin-credentials>div{flex:1}
+.admin-credentials strong{font-size:13px}
+.admin-credentials p{margin:7px 0 4px;font-size:12px}
+.admin-credentials code{padding:2px 7px;color:#fff;background:#d7b46a22;border-radius:4px;font-size:12px;user-select:all}
+.admin-credentials span{color:var(--muted);font-size:10px}
+.admin-members-modal{max-width:440px;padding:24px}
+.admin-members-modal h3{margin:0 0 6px;font-size:16px;color:#e6e2ef}
+.modal-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:16px}
+.admin-members-list{display:flex;flex-direction:column;gap:4px;max-height:300px;margin:14px 0;overflow:auto}
+.admin-member-row{display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:7px;cursor:pointer}
+.admin-member-row:hover{background:var(--panel-raised)}
+.admin-member-row input{accent-color:var(--purple)}
+.admin-member-row span{display:flex;flex-direction:column;gap:2px}
+.admin-member-row strong{font-size:12px}
+.admin-member-row code{color:var(--muted);font-size:10px}
+.campaign-isolation-hint{margin:8px 11px 0;color:#5f6474;font-size:9px;line-height:1.6}
+
+@media(max-width:640px){
+  .admin-list-item{flex-direction:column;align-items:flex-start}
+  .campaign-select-header{flex-direction:column;align-items:flex-start}
+}

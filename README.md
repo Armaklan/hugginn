@@ -4,6 +4,10 @@ Table de jeu de rôle collaborative en temps réel. Le projet contient un **fron
 
 ## Fonctionnalités de cette version
 
+- **Authentification par comptes** : le login administrateur est défini par la variable d’environnement `ADMIN_LOGIN` et son mot de passe est généré (ou défini via `ADMIN_PASSWORD`) au premier démarrage. Les autres comptes sont créés par l’administrateur depuis l’interface d’administration, avec un **login généré automatiquement puis modifiable**.
+- **Interface d’administration** réservée à l’administrateur (`/admin`) : création de campagnes, création et gestion des utilisateurs, import de templates de feuilles de personnage en JSON, et association des utilisateurs aux campagnes.
+- **Choix de campagne à la connexion** : chaque utilisateur ne voit que les campagnes qui lui ont été associées. Une fois dans une campagne (lien fixe `/campaign/<id>`), aucune information sur les autres campagnes n’est accessible, côté interface comme côté API et WebSocket.
+- **Scènes multiples par campagne** : chaque scène possède son propre tableau blanc éditable. Les scènes publiques apparaissent dans la navigation des joueurs ; les scènes privées ne sont visibles que par leur administrateur créateur. L’admin peut activer une scène publique pour y déplacer tous les joueurs connectés, puis la réactiver pour les ramener.
 - Board de campagne **extensible sans limite fixe** avec carte, grille, zoom, déplacement de la vue et curseurs distants. Les bornes suivent les éléments dans les quatre directions, y compris en coordonnées négatives, sans rétrécir lorsqu’un élément revient dans la zone initiale.
 - Éléments partagés : jetons, images, notes, textes, formes et traits dessinés.
 - Déplacement et **redimensionnement à huit poignées** des éléments, ou saisie précise de leur position et de leurs dimensions dans la fenêtre d’édition. Ajout d’images par **glisser-déposer** depuis l’ordinateur.
@@ -28,11 +32,49 @@ npm run dev
 - Documentation API : <http://localhost:3001/api/docs>
 - Spécification OpenAPI : <http://localhost:3001/api/openapi.json>
 
-Le serveur Vite redirige `/api` et `/ws` vers le backend. Les données locales sont écrites dans `data/<salle>.json` (ce dossier est ignoré par Git).
+Le serveur Vite redirige `/api` et `/ws` vers le backend. Les données locales sont écrites dans `data/<salle>.json` et `data/auth.json` (ce dossier est ignoré par Git).
+
+## Authentification et administration
+
+Au **premier démarrage**, le compte administrateur est créé à partir de `ADMIN_LOGIN` (défaut : `admin`). Son mot de passe est soit fourni par `ADMIN_PASSWORD`, soit **généré puis affiché une seule fois dans les logs du backend** :
+
+```text
+PREMIER DÉMARRAGE — compte administrateur créé
+  Login        : admin
+  Mot de passe : mbda-7veh-rhgb
+```
+
+Puis :
+
+1. Connectez-vous sur <http://localhost:5173> avec ce compte.
+2. Ouvrez **/admin** (bouton « Administration ») pour :
+   - **créer des campagnes** (identifiant + nom ; la salle est initialisée vide) ;
+   - **créer des utilisateurs** : le login (dérivé du nom, modifiable ensuite) et le mot de passe sont générés, à transmettre au joueur ;
+   - **importer des templates de feuilles de personnage** en JSON (leur exploitation dans les campagnes viendra dans un second temps) ;
+   - **associer des utilisateurs à une campagne** via le bouton « Joueurs » de chaque campagne.
+3. Les joueurs se connectent avec leurs identifiants, **choisissent leur campagne**, puis arrivent sur la scène en cours. Le lien fixe **`/campaign/<identifiant>`** mène directement au cœur de la campagne une fois authentifié (et autorisé).
+
+Côté serveur, les routes `/api/rooms/*` et le WebSocket `/ws` exigent une session dont l’utilisateur a accès à la campagne demandée ; `/api/admin/*` est réservé au rôle `admin`. Les sessions sont des jetons `Bearer` (ou paramètre `token` pour le WebSocket), conservés 7 jours dans `data/auth.json`. Les mots de passe sont hachés en `scrypt` et ne sont jamais exposés par l’API.
+
+## Scènes et déroulement de partie
+
+Dans une campagne, la sidebar **Scènes** distingue deux états :
+
+- **ICI** : la scène que vous consultez personnellement ;
+- **ACTIVE** : la scène diffusée à toute la campagne.
+
+L’administrateur clique sur **Nouvelle scène**, puis choisit son nom, son chapitre et sa visibilité :
+
+- **Visible par tous** : les joueurs la voient dans leur navigation et peuvent la consulter librement. Leur navigation est individuelle et ne change pas la scène active des autres.
+- **Privée** : seule l’administrateur créateur la voit, dans l’interface comme dans les projections API/WebSocket. Elle sert à préparer un tableau blanc sans le révéler.
+
+Le bouton **Activer** (icône lecture) déplace tous les joueurs connectés vers une scène publique, après confirmation. Il reste disponible sur la scène déjà active pour **réactiver** et ramener les joueurs qui consultent ailleurs. Une scène privée ne peut pas être activée : il faut d’abord la rendre visible. Si une scène active devient privée, les joueurs en sont retirés et replacés sur une scène publique.
+
+Chaque scène conserve indépendamment son `board` et ses `elements`. Les personnages, messages et jets restent partagés par toute la campagne. Les anciennes salles sont migrées automatiquement vers une première scène publique contenant leur board et leurs éléments existants.
 
 ```bash
 npm run build       # vérifie le backend et compile le frontend
-npm test            # tests backend, géométrie du board et interactions frontend
+npm test            # tests auth, scènes, temps réel, géométrie et interactions frontend
 ```
 
 ## Docker Compose
@@ -54,19 +96,45 @@ docker compose down               # arrête sans supprimer les données
 docker compose down -v            # attention : supprime aussi le volume de données
 ```
 
-Les ports sont configurables avec `WEB_PORT` et `API_PORT` (voir `.env.example`).
+Les ports sont configurables avec `WEB_PORT` et `API_PORT`, et le compte administrateur avec `ADMIN_LOGIN` / `ADMIN_PASSWORD` (voir `.env.example`). Au premier démarrage, pensez à relever le mot de passe généré dans `docker compose logs backend`.
 
 ## API REST externe
 
-La salle de démonstration est `aldor`. Toutes les réponses sont en JSON. Les identifiants de salle acceptent les lettres, chiffres, `_` et `-`.
+La salle de démonstration est `aldor`. Toutes les réponses sont en JSON. Les identifiants de salle acceptent les lettres, chiffres, `_` et `-`. **Toutes les routes `/api/rooms/*` nécessitent une authentification** (jeton de session ou `x-api-key`, voir plus bas) ; les exemples ci-dessous supposent le jeton dans l’en-tête `Authorization: Bearer $TOKEN`.
 
 ### Lire une salle
 
 ```bash
-curl http://localhost:3001/api/rooms/aldor
+curl http://localhost:3001/api/rooms/aldor -H "Authorization: Bearer $TOKEN"
 ```
 
-La réponse contient `board`, `elements`, `characters`, `messages`, `rolls` et `revision`. `board.width` et `board.height` décrivent la carte d’origine ; `board.bounds` (`minX`, `minY`, `maxX`, `maxY`) décrit le monde extensible. Après chaque ajout ou `PATCH` d’élément, le serveur agrandit automatiquement ces bornes avec une marge de 80 unités, sans plafond fixe et sans les rétrécir.
+La réponse contient `board`, `elements`, `characters`, `messages`, `rolls`, `scenes`, `sceneId`, `activeSceneId` et `revision`. `board` et `elements` décrivent uniquement la scène consultée ; `scenes` ne contient que les scènes autorisées pour l’utilisateur. `board.width` et `board.height` décrivent la carte d’origine ; `board.bounds` (`minX`, `minY`, `maxX`, `maxY`) décrit le monde extensible. Après chaque ajout ou `PATCH` d’élément, le serveur agrandit automatiquement ces bornes avec une marge de 80 unités, sans plafond fixe et sans les rétrécir.
+
+### Lire et gérer les scènes
+
+```bash
+# Scènes visibles pour l’utilisateur et scène active de la campagne
+curl http://localhost:3001/api/rooms/aldor/scenes -H "Authorization: Bearer $TOKEN"
+
+# Consulter une autre scène accessible sans changer la scène active
+curl 'http://localhost:3001/api/rooms/aldor?scene=SCENE_ID' -H "Authorization: Bearer $TOKEN"
+
+# Créer une scène (administrateur)
+curl -X POST http://localhost:3001/api/rooms/aldor/scenes \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{ "name": "Le donjon", "chapter": "Chapitre 4", "visibility": "public" }'
+
+# Changer sa visibilité : public ou private (administrateur créateur si privée)
+curl -X PATCH http://localhost:3001/api/rooms/aldor/scenes/SCENE_ID \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{ "visibility": "private" }'
+
+# Activer une scène publique et déplacer tous les joueurs (administrateur)
+curl -X POST http://localhost:3001/api/rooms/aldor/scenes/SCENE_ID/activate \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Les routes de board et d’éléments ciblent la scène active par défaut. Ajoutez `?scene=SCENE_ID` pour cibler explicitement une autre scène accessible.
 
 ### Ajouter un élément
 
@@ -110,49 +178,67 @@ curl -X POST http://localhost:3001/api/rooms/aldor/rolls \
 
 Autres routes : `POST /api/rooms/:roomId/messages`, `PATCH /api/rooms/:roomId/characters/:characterId`, `PUT /api/rooms/:roomId/elements` (remplacement complet), `GET /api/rooms/:roomId/rolls`.
 
-### Protéger l’API
+### Appels externes et clé API
 
-Définir `API_KEY` côté backend active la vérification de l’en-tête `x-api-key` sur `/api` (hors healthcheck) :
+Les routes `/api/rooms/*` exigent par défaut une **session utilisateur** ayant accès à la campagne :
+
+```bash
+# 1. Ouvrir une session
+TOKEN=$(curl -s -X POST http://localhost:3001/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{ "login": "admin", "password": "..." }' | jq -r .token)
+
+# 2. Appeler l’API avec le jeton
+curl http://localhost:3001/api/rooms/aldor -H "Authorization: Bearer $TOKEN"
+```
+
+Pour les outils externes sans compte, définir `API_KEY` côté backend permet de passer l’en-tête `x-api-key` **en alternative à la session** pour lire et modifier les **scènes publiques** de `/api/rooms/*` :
 
 ```bash
 curl http://localhost:3001/api/rooms/aldor -H 'x-api-key: ma-cle-secrete'
 ```
 
-Pour un déploiement public, placer aussi l’application derrière HTTPS et une authentification des salles. La version actuelle est une base de développement sans comptes ni gestion fine des permissions.
+`API_KEY` est un secret réservé au backend : ne jamais l’exposer dans le frontend ou une variable `VITE_*`. Elle ne donne accès à aucune scène privée ni aux routes d’administration. Pour un déploiement public, placer aussi l’application derrière HTTPS.
 
 ## Temps réel
 
-Le client se connecte à :
+Le client se connecte à (jeton de session obligatoire ; une clé API valide en paramètre `key` est acceptée pour les outils externes sur les scènes publiques uniquement) :
 
 ```text
-/ws?room=aldor&name=Armand&role=Maître%20du%20jeu&avatar=/avatars/lyra.svg
+/ws?room=aldor&name=Armand&token=<jeton-de-session>&scene=SCENE_ID
 ```
 
-Messages client pris en charge : `element:add`, `element:update`, `element:delete`, `elements:replace`, `board:update`, `message:add`, `roll`, `character:update`, `cursor`, `ping`.
+Le paramètre `scene` initial est facultatif. Messages client pris en charge : `scene:join` (navigation individuelle), `scene:activate` (admin), `element:add`, `element:update`, `element:delete`, `elements:replace`, `board:update`, `message:add`, `roll`, `character:update`, `cursor`, `ping`.
 
-Le serveur diffuse l’état complet de la salle après chaque mutation (`type: "state"`) ainsi que les présences et curseurs. Cette approche simple privilégie la cohérence de la démonstration ; une évolution vers des opérations CRDT pourra être ajoutée pour des boards très volumineux.
+Le serveur envoie à chaque client une projection `state` filtrée pour sa scène courante et ses permissions, jamais la collection complète des tableaux blancs. `scene:activated` force la bascule collective, y compris lors d’une réactivation du même identifiant. Les présences et curseurs sont isolés par scène. Cette approche simple privilégie la cohérence de la démonstration ; une évolution vers des opérations CRDT pourra être ajoutée pour des boards très volumineux.
 
 ## Persistance
 
-`backend/src/store.js` conserve les salles en mémoire et programme une écriture JSON atomique (fichier temporaire puis `rename`) après chaque mutation. `DATA_DIR` permet de changer l’emplacement :
+`backend/src/store.js` conserve les campagnes en mémoire et programme une écriture JSON atomique (fichier temporaire puis `rename`) après chaque mutation. Chaque fichier contient un tableau `scenes` avec le `board` et les `elements` propres à chaque scène, ainsi que `activeSceneId`. `backend/src/roomModel.js` assure la migration des anciens fichiers et les projections filtrées par utilisateur. `DATA_DIR` permet de changer l’emplacement :
 
 ```bash
 DATA_DIR=/tmp/hugginn-data PORT=3001 node backend/src/index.js
 ```
 
-Les images importées sont stockées en data URL dans l’élément, ce qui les rend immédiatement portables avec la salle. Pour une production à fort volume, les remplacer par un stockage objet (S3, MinIO…) et ne conserver que leur URL dans le JSON.
+Les images importées sont stockées en data URL dans l’élément, ce qui les rend immédiatement portables avec la salle. Pour une production à fort volume, les remplacer par un stockage objet (S3, MinIO…) et ne conserver que leur URL dans le JSON. Par sécurité, un fichier JSON existant mais illisible provoque une erreur et n’est jamais remplacé par une salle de démonstration : il faut le restaurer ou le corriger avant de relancer la campagne.
 
 ## Structure
 
 ```text
 ├── backend/
-│   ├── src/index.js       # Express, routes REST et WebSocket
-│   ├── src/store.js       # salles et persistance atomique
+│   ├── src/index.js       # Express, routes REST et WebSocket authentifié
+│   ├── src/auth.js        # comptes, sessions scrypt, campagnes, templates
+│   ├── src/authRoutes.js  # routes /api/auth et /api/admin, contrôle d’accès
+│   ├── src/roomModel.js   # scènes, migration et projections filtrées
+│   ├── src/store.js       # campagnes, tableaux blancs et persistance atomique
 │   ├── src/geometry.js    # bornes extensibles et limites des éléments
 │   ├── src/dice.js        # moteur de jets
-│   └── src/seed.js        # campagne de démonstration
+│   └── src/seed.js        # campagne de démonstration et salles vides
 ├── frontend/
+│   ├── src/pages/         # connexion, choix de campagne, administration
 │   ├── src/components/    # board, panneaux, modales et vues
+│   ├── src/auth.tsx       # contexte de session (jeton en localStorage)
+│   ├── src/router.ts      # routage /, /admin, /campaign/:id
 │   ├── src/HugginnApp.tsx # état et synchronisation client
 │   ├── src/styles/        # design responsive
 │   └── public/            # carte et illustrations locales

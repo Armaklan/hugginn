@@ -85,11 +85,38 @@ export interface DiceRoll {
   createdAt: string;
 }
 
+export interface JournalNote {
+  id: string;
+  title: string;
+  content: string;
+  author: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type SceneVisibility = 'public' | 'private';
+
+export interface SceneSummary {
+  id: string;
+  name: string;
+  chapter: string;
+  visibility: SceneVisibility;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface RoomState {
   id: string;
   name: string;
+  /** Scène actuellement consultée par ce client (navigation individuelle). */
+  sceneId: string | null;
   scene: string;
   chapter: string;
+  sceneVisibility: SceneVisibility | null;
+  /** Scène diffusée à toute la campagne, distincte de la scène consultée. */
+  activeSceneId: string | null;
+  /** Uniquement les scènes que le serveur autorise ce client à voir. */
+  scenes: SceneSummary[];
   revision: number;
   createdAt: string;
   updatedAt: string;
@@ -98,6 +125,7 @@ export interface RoomState {
   characters: Character[];
   messages: ChatMessage[];
   rolls: DiceRoll[];
+  notes: JournalNote[];
 }
 
 export interface Presence {
@@ -107,6 +135,7 @@ export interface Presence {
   avatar: string;
   color: string;
   cursor?: { x: number; y: number } | null;
+  sceneId?: string | null;
 }
 
 export interface Camera {
@@ -119,4 +148,36 @@ export interface ToastMessage {
   id: number;
   text: string;
   kind?: 'success' | 'info' | 'error';
+}
+
+// --- Authentification et administration ---
+
+export type UserRole = 'admin' | 'user';
+
+export interface User {
+  id: string;
+  login: string;
+  displayName: string;
+  role: UserRole;
+  campaignIds: string[];
+  createdAt: string;
+}
+
+export interface Campaign {
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
+export interface CharacterTemplate {
+  id: string;
+  name: string;
+  createdAt: string;
+  schema?: Record<string, unknown>;
+}
+
+export interface AdminOverview {
+  users: User[];
+  campaigns: Campaign[];
+  templates: CharacterTemplate[];
 }

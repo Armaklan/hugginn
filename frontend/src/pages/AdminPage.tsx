@@ -1,0 +1,328 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { AlertCircle, Check, FileJson, KeyRound, Pencil, Plus, RefreshCw, Shield, Swords, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { useAuth } from '../auth';
+import { navigate } from '../router';
+import {
+  adminCreateCampaign, adminCreateTemplate, adminCreateUser, adminDeleteCampaign,
+  adminDeleteTemplate, adminDeleteUser, adminOverview, adminSetCampaignMembers,
+  adminUpdateCampaign, adminUpdateUser,
+} from '../api';
+import type { AdminOverview, Campaign, User } from '../types';
+
+type Tab = 'campaigns' | 'users' | 'templates';
+
+export default function AdminPage() {
+  const { user, logout, refreshCampaigns } = useAuth();
+  const [tab, setTab] = useState<Tab>('campaigns');
+  const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      setOverview(await adminOverview());
+      setError('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Chargement impossible.');
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const flash = useCallback((text: string) => {
+    setNotice(text);
+    window.setTimeout(() => setNotice(''), 5000);
+  }, []);
+
+  const run = useCallback(async (action: () => Promise<unknown>, success: string) => {
+    try {
+      await action();
+      await load();
+      await refreshCampaigns().catch(() => undefined);
+      flash(success);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Opération impossible.');
+    }
+  }, [load, refreshCampaigns, flash]);
+
+  if (user?.role !== 'admin') {
+    return <div className="auth-page"><div className="auth-card"><p className="auth-error"><AlertCircle size={15} />Cette interface est réservée à l'administrateur.</p><button className="secondary-button" onClick={() => navigate('/')}>Retour</button></div></div>;
+  }
+
+  return (
+    <div className="admin-page">
+      <header className="admin-header">
+        <div className="auth-brand compact">
+          <div className="brand-mark"><span className="brand-raven">◆</span><span className="brand-mark-small">✦</span></div>
+          <h1>HUGGINN</h1>
+          <span className="admin-badge"><Shield size={13} />Administration</span>
+        </div>
+        <div className="campaign-select-user">
+          <button className="secondary-button compact" onClick={() => navigate('/')}>← Mes campagnes</button>
+          <button className="icon-button" title="Se déconnecter" onClick={() => logout()}><X size={17} /></button>
+        </div>
+      </header>
+
+      <nav className="admin-tabs">
+        <button className={tab === 'campaigns' ? 'active' : ''} onClick={() => setTab('campaigns')}><Swords size={16} />Campagnes</button>
+        <button className={tab === 'users' ? 'active' : ''} onClick={() => setTab('users')}><Users size={16} />Utilisateurs</button>
+        <button className={tab === 'templates' ? 'active' : ''} onClick={() => setTab('templates')}><FileJson size={16} />Templates de personnages</button>
+      </nav>
+
+      {error && <p className="auth-error admin-message"><AlertCircle size={15} />{error}<button onClick={() => setError('')}><X size={13} /></button></p>}
+      {notice && <p className="admin-notice"><Check size={15} />{notice}</p>}
+
+      <main className="admin-content">
+        {!overview ? <p>Chargement…</p> : <>
+          {tab === 'campaigns' && <CampaignsTab overview={overview} run={run} />}
+          {tab === 'users' && <UsersTab overview={overview} run={run} />}
+          {tab === 'templates' && <TemplatesTab overview={overview} run={run} />}
+        </>}
+      </main>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Campagnes
+// ---------------------------------------------------------------------------
+
+function CampaignsTab({ overview, run }: { overview: AdminOverview; run: (action: () => Promise<unknown>, success: string) => Promise<void> }) {
+  const [id, setId] = useState('');
+  const [name, setName] = useState('');
+  const [membersOf, setMembersOf] = useState<Campaign | null>(null);
+  const [editingName, setEditingName] = useState<string | null>(null);
+  const [nameDraft, setNameDraft] = useState('');
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!id.trim() || !name.trim()) return;
+    run(() => adminCreateCampaign({ id: id.trim(), name: name.trim() }), `Campagne « ${name.trim()} » créée.`).then(() => { setId(''); setName(''); });
+  };
+
+  return (
+    <section>
+      <form className="admin-create-form" onSubmit={submit}>
+        <h3><Plus size={16} />Nouvelle campagne</h3>
+        <div className="admin-form-row">
+          <input value={id} onChange={(e) => setId(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '-'))} placeholder="identifiant (ex. aldor)" pattern="[a-z0-9_-]{1,64}" required />
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nom de la campagne" required />
+          <button type="submit" className="primary-button compact"><Plus size={15} />Créer</button>
+        </div>
+        <p className="admin-form-hint">L'identifiant sert dans le lien fixe : <code>/campaign/identifiant</code>. La salle est initialisée vide.</p>
+      </form>
+
+      <div className="admin-list">
+        {overview.campaigns.map((campaign) => (
+          <div key={campaign.id} className="admin-list-item">
+            <div className="admin-item-main">
+              {editingName === campaign.id ? (
+                <form className="admin-inline-form" onSubmit={(e) => { e.preventDefault(); run(() => adminUpdateCampaign(campaign.id, { name: nameDraft }), 'Campagne renommée.').then(() => setEditingName(null)); }}>
+                  <input value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} autoFocus />
+                  <button type="submit" className="icon-button" title="Enregistrer"><Check size={15} /></button>
+                  <button type="button" className="icon-button" onClick={() => setEditingName(null)}><X size={15} /></button>
+                </form>
+              ) : <>
+                <strong>{campaign.name}</strong>
+                <code>/{campaign.id}</code>
+                <span className="admin-item-sub">{overview.users.filter((u) => u.campaignIds.includes(campaign.id)).length} joueur(s)</span>
+              </>}
+            </div>
+            <div className="admin-item-actions">
+              <button className="secondary-button compact" onClick={() => setMembersOf(campaign)}><Users size={14} />Joueurs</button>
+              <button className="icon-button" title="Renommer" onClick={() => { setEditingName(campaign.id); setNameDraft(campaign.name); }}><Pencil size={15} /></button>
+              <button className="icon-button danger" title="Supprimer" onClick={() => { if (window.confirm(`Supprimer la campagne « ${campaign.name} » ? Les accès seront retirés.`)) run(() => adminDeleteCampaign(campaign.id), 'Campagne supprimée.'); }}><Trash2 size={15} /></button>
+            </div>
+          </div>
+        ))}
+        {overview.campaigns.length === 0 && <p className="admin-empty">Aucune campagne. Créez la première ci-dessus.</p>}
+      </div>
+
+      {membersOf && <MembersModal campaign={membersOf} users={overview.users} onClose={() => setMembersOf(null)} run={run} />}
+    </section>
+  );
+}
+
+function MembersModal({ campaign, users, onClose, run }: { campaign: Campaign; users: User[]; onClose: () => void; run: (action: () => Promise<unknown>, success: string) => Promise<void> }) {
+  const players = users.filter((u) => u.role !== 'admin');
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(users.filter((u) => u.campaignIds.includes(campaign.id)).map((u) => u.id)));
+
+  const toggle = (userId: string) => {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(userId)) next.delete(userId); else next.add(userId);
+      return next;
+    });
+  };
+
+  const save = () => run(() => adminSetCampaignMembers(campaign.id, [...selected]), 'Accès mis à jour.').then(onClose);
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal admin-members-modal" onClick={(e) => e.stopPropagation()}>
+        <h3>Joueurs de « {campaign.name} »</h3>
+        <p className="admin-form-hint">Seuls les utilisateurs cochés peuvent voir et rejoindre cette campagne.</p>
+        <div className="admin-members-list">
+          {players.map((player) => (
+            <label key={player.id} className="admin-member-row">
+              <input type="checkbox" checked={selected.has(player.id)} onChange={() => toggle(player.id)} />
+              <span><strong>{player.displayName}</strong><code>@{player.login}</code></span>
+            </label>
+          ))}
+          {players.length === 0 && <p className="admin-empty">Aucun utilisateur. Créez-en dans l'onglet Utilisateurs.</p>}
+        </div>
+        <div className="modal-actions">
+          <button className="secondary-button" onClick={onClose}>Annuler</button>
+          <button className="primary-button" onClick={save}><Check size={15} />Enregistrer les accès</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Utilisateurs
+// ---------------------------------------------------------------------------
+
+function UsersTab({ overview, run }: { overview: AdminOverview; run: (action: () => Promise<unknown>, success: string) => Promise<void> }) {
+  const [displayName, setDisplayName] = useState('');
+  const [created, setCreated] = useState<{ login: string; password: string } | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [loginDraft, setLoginDraft] = useState('');
+  const [nameDraft, setNameDraft] = useState('');
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!displayName.trim()) return;
+    try {
+      const result = await adminCreateUser({ displayName: displayName.trim() });
+      setCreated({ login: result.user.login, password: result.generatedPassword || '' });
+      setDisplayName('');
+      run(() => Promise.resolve(), `Utilisateur « ${result.user.displayName} » créé.`);
+    } catch (err) {
+      run(() => Promise.reject(err), '');
+    }
+  };
+
+  return (
+    <section>
+      <form className="admin-create-form" onSubmit={submit}>
+        <h3><UserPlus size={16} />Nouvel utilisateur</h3>
+        <div className="admin-form-row">
+          <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Nom affiché (ex. Léa Martin)" required />
+          <button type="submit" className="primary-button compact"><UserPlus size={15} />Créer</button>
+        </div>
+        <p className="admin-form-hint">Le login et le mot de passe sont générés automatiquement. Le login reste modifiable ensuite.</p>
+      </form>
+
+      {created && (
+        <div className="admin-credentials">
+          <KeyRound size={18} />
+          <div>
+            <strong>Identifiants à transmettre au joueur</strong>
+            <p>Login : <code>{created.login}</code> · Mot de passe : <code>{created.password}</code></p>
+            <span>Le mot de passe ne sera plus affiché. Notez-le maintenant.</span>
+          </div>
+          <button className="icon-button" onClick={() => setCreated(null)}><X size={15} /></button>
+        </div>
+      )}
+
+      <div className="admin-list">
+        {overview.users.map((user) => (
+          <div key={user.id} className="admin-list-item">
+            <div className="admin-item-main">
+              {editing === user.id ? (
+                <form className="admin-inline-form" onSubmit={(e) => { e.preventDefault(); run(() => adminUpdateUser(user.id, { login: loginDraft, displayName: nameDraft }), 'Utilisateur mis à jour.').then(() => setEditing(null)); }}>
+                  <input value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} placeholder="Nom affiché" autoFocus />
+                  <input value={loginDraft} onChange={(e) => setLoginDraft(e.target.value)} placeholder="login" />
+                  <button type="submit" className="icon-button" title="Enregistrer"><Check size={15} /></button>
+                  <button type="button" className="icon-button" onClick={() => setEditing(null)}><X size={15} /></button>
+                </form>
+              ) : <>
+                <strong>{user.displayName}</strong>
+                <code>@{user.login}</code>
+                {user.role === 'admin' && <span className="admin-badge"><Shield size={11} />admin</span>}
+                <span className="admin-item-sub">{user.role === 'admin' ? 'toutes les campagnes' : `${user.campaignIds.length} campagne(s)`}</span>
+              </>}
+            </div>
+            <div className="admin-item-actions">
+              <button className="icon-button" title="Modifier login et nom" onClick={() => { setEditing(user.id); setLoginDraft(user.login); setNameDraft(user.displayName); }}><Pencil size={15} /></button>
+              {user.role !== 'admin' && <>
+                <button className="icon-button" title="Réinitialiser le mot de passe" onClick={() => {
+                  if (!window.confirm(`Réinitialiser le mot de passe de ${user.displayName} ? Sa session sera fermée.`)) return;
+                  adminUpdateUser(user.id, { resetPassword: true }).then((result) => {
+                    setCreated({ login: result.user.login, password: result.generatedPassword || '' });
+                    run(() => Promise.resolve(), 'Mot de passe réinitialisé.');
+                  }).catch((err) => run(() => Promise.reject(err), ''));
+                }}><RefreshCw size={15} /></button>
+                <button className="icon-button danger" title="Supprimer" onClick={() => { if (window.confirm(`Supprimer l'utilisateur « ${user.displayName} » ?`)) run(() => adminDeleteUser(user.id), 'Utilisateur supprimé.'); }}><Trash2 size={15} /></button>
+              </>}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Templates de feuilles de personnage (import JSON)
+// ---------------------------------------------------------------------------
+
+function TemplatesTab({ overview, run }: { overview: AdminOverview; run: (action: () => Promise<unknown>, success: string) => Promise<void> }) {
+  const [name, setName] = useState('');
+  const [jsonText, setJsonText] = useState('');
+  const [jsonError, setJsonError] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    let schema: Record<string, unknown>;
+    try {
+      schema = JSON.parse(jsonText);
+      if (!schema || typeof schema !== 'object' || Array.isArray(schema)) throw new Error('Le JSON doit décrire un objet.');
+    } catch (err) {
+      setJsonError(err instanceof Error ? err.message : 'JSON invalide.');
+      return;
+    }
+    setJsonError('');
+    run(() => adminCreateTemplate({ name: name.trim() || 'Template sans nom', schema }), 'Template importé.').then(() => { setName(''); setJsonText(''); });
+  };
+
+  const importFile = async (file: File) => {
+    const text = await file.text();
+    setJsonText(text);
+    if (!name) setName(file.name.replace(/\.[^.]+$/, ''));
+  };
+
+  return (
+    <section>
+      <form className="admin-create-form" onSubmit={submit}>
+        <h3><FileJson size={16} />Importer un template de feuille de personnage</h3>
+        <div className="admin-form-row">
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nom du template (ex. D&D 5e)" />
+          <button type="button" className="secondary-button compact" onClick={() => fileRef.current?.click()}><Plus size={15} />Fichier JSON…</button>
+          <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const file = e.target.files?.[0]; if (file) importFile(file); e.target.value = ''; }} />
+        </div>
+        <textarea value={jsonText} onChange={(e) => setJsonText(e.target.value)} placeholder={'Collez ici le JSON du template, par exemple :\n{ "stats": ["FOR", "DEX", "CON", "INT", "SAG", "CHA"], "hp": true, "fields": ["nom", "classe", "niveau"] }'} rows={6} />
+        {jsonError && <p className="auth-error"><AlertCircle size={15} />{jsonError}</p>}
+        <button type="submit" className="primary-button compact" disabled={!jsonText.trim()}><FileJson size={15} />Importer le template</button>
+      </form>
+
+      <div className="admin-list">
+        {overview.templates.map((template) => (
+          <div key={template.id} className="admin-list-item">
+            <div className="admin-item-main">
+              <strong>{template.name}</strong>
+              <span className="admin-item-sub">importé le {new Date(template.createdAt).toLocaleDateString('fr-FR')}</span>
+            </div>
+            <div className="admin-item-actions">
+              <button className="icon-button danger" title="Supprimer" onClick={() => { if (window.confirm(`Supprimer le template « ${template.name} » ?`)) run(() => adminDeleteTemplate(template.id), 'Template supprimé.'); }}><Trash2 size={15} /></button>
+            </div>
+          </div>
+        ))}
+        {overview.templates.length === 0 && <p className="admin-empty">Aucun template. L'import JSON ci-dessus permettra de définir les feuilles de personnage (utilisation dans les campagnes : seconde étape).</p>}
+      </div>
+    </section>
+  );
+}

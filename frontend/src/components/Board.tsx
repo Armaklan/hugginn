@@ -66,7 +66,7 @@ export default function Board({ room, tool, onToolChange, selectedId, onSelect, 
     onCameraChange({ scale, x: (rect.width - size.width * scale) / 2 - bounds.minX * scale, y: (rect.height - size.height * scale) / 2 - bounds.minY * scale });
   };
 
-  useEffect(() => { const timer = window.setTimeout(fit, 60); return () => window.clearTimeout(timer); }, [room.id, fitSignal]);
+  useEffect(() => { const timer = window.setTimeout(fit, 60); return () => window.clearTimeout(timer); }, [room.id, room.sceneId, fitSignal]);
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
@@ -229,7 +229,7 @@ export default function Board({ room, tool, onToolChange, selectedId, onSelect, 
 
   return <div ref={viewportRef} className={'board-viewport tool-' + tool + (spacePressed ? ' space-pressed' : '') + (dropActive ? ' is-dragging-file' : '')} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerUp} onPointerLeave={() => onCursor(null)} onWheel={handleWheel} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropActive(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropActive(false); }} onDrop={handleDrop}>
     <div className="board-world" style={{ width: size.width, height: size.height, background: room.board.backgroundColor, transform: worldTransform }}>
-      <img className="board-background" src={room.board.background} alt="Carte de la crypte oubliée" draggable={false} style={{ left: -origin.x, top: -origin.y, width: room.board.width, height: room.board.height }} />
+      {room.board.background && <img className="board-background" src={room.board.background} alt={`Carte de ${room.scene}`} draggable={false} style={{ left: -origin.x, top: -origin.y, width: room.board.width, height: room.board.height }} />}
       {room.board.gridVisible && <div className="board-grid" style={{ backgroundSize: room.board.gridSize + 'px ' + room.board.gridSize + 'px', backgroundPosition: (-origin.x) + 'px ' + (-origin.y) + 'px' }} />}
       {sortedElements.map((element) => <BoardElementView key={element.id} element={element} origin={origin} selected={selectedId === element.id} tool={tool} onPointerDown={handleElementPointerDown} onDoubleClick={onEditElement} onResizeStart={handleResizeStart} />)}
       {draft && <BoardElementView element={draft} origin={origin} selected={false} tool={tool} onPointerDown={() => undefined} onDoubleClick={() => undefined} onResizeStart={() => undefined} />}

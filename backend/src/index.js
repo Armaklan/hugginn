@@ -2,9 +2,16 @@ import http from 'node:http';
 import express from 'express';
 import cors from 'cors';
 import { WebSocketServer, WebSocket } from 'ws';
-import { getRoom, addElement, updateElement, deleteElement, updateBoard, replaceElements, addMessage, addRoll, updateCharacter, flush, DATA_DIR } from './store.js';
+import {
+  getRoom, getRoomForUser, addElement, updateElement, deleteElement, updateBoard,
+  replaceElements, addMessage, addRoll, updateCharacter, upsertNote, deleteNote,
+  createScene, updateScene, activateScene, flush, DATA_DIR,
+} from './store.js';
+import { canAccessScene, canManageScene, getScene, httpError } from './roomModel.js';
 import { rollDice } from './dice.js';
-import { DEFAULT_ROOM_ID } from './seed.js';
+import { DEFAULT_ROOM_ID, createSeedRoom } from './seed.js';
+import { bootstrapAdmin, registerCampaign, listCampaigns, flushAuth, userCanAccessCampaign } from './auth.js';
+import { authRouter, adminRouter, requireCampaignAccess, userFromToken } from './authRoutes.js';
 
 const app = express();
 const server = http.createServer(app);
@@ -14,67 +21,246 @@ const apiKey = process.env.API_KEY || '';
 const roomClients = new Map();
 const colors = ['#d7b46a', '#7f9fb2', '#9b87b8', '#7dbb9b', '#d47b6d', '#c58ab5'];
 
+// --- Bootstrap de l'authentification ---------------------------------------
+
+const { user: adminUser, generatedPassword } = bootstrapAdmin();
+registerCampaign({ id: DEFAULT_ROOM_ID, name: createSeedRoom(DEFAULT_ROOM_ID).name });
+for (const campaign of listCampaigns()) getRoom(campaign.id);
+
+if (generatedPassword) {
+  console.log('='.repeat(64));
+  console.log('PREMIER DÉMARRAGE — compte administrateur créé');
+  console.log(`  Login    : ${adminUser.login}`);
+  console.log(`  Mot de passe : ${generatedPassword}`);
+  console.log('Notez ce mot de passe : il ne sera plus affiché.');
+  console.log('='.repeat(64));
+} else {
+  console.log(`Compte administrateur : ${adminUser.login}`);
+}
+
 app.use(cors());
 app.use(express.json({ limit: '15mb' }));
-app.use('/api', (req, res, next) => {
-  if (apiKey && req.path !== '/health' && req.get('x-api-key') !== apiKey) {
-    return res.status(401).json({ error: 'Clé API manquante ou invalide' });
-  }
-  next();
-});
+
+app.get('/api/health', (req, res) => res.json({ ok: true, service: 'hugginn-api', storage: DATA_DIR, time: new Date().toISOString() }));
+app.use('/api/auth', authRouter);
+app.use('/api/admin', adminRouter);
 
 const roomId = (req) => req.params.roomId || DEFAULT_ROOM_ID;
 const cleanText = (value, max = 2000) => String(value || '').trim().slice(0, max);
+const requestedSceneId = (req) => typeof req.query.scene === 'string' && req.query.scene ? req.query.scene : null;
 
-function presenceFor(room) {
-  return [...(roomClients.get(room)?.values() || [])].map(({ id, name, role, avatar, color, cursor }) => ({ id, name, role, avatar, color, cursor }));
+function projectRequestRoom(req, sceneId = requestedSceneId(req), allowFallback = false) {
+  return getRoomForUser(roomId(req), req.user, {
+    sceneId,
+    fullAccess: Boolean(req.apiKeyAccess),
+    allowFallback,
+  });
+}
+
+function sceneForRequest(req, sceneId = requestedSceneId(req)) {
+  const state = getRoom(roomId(req));
+  const scene = getScene(state, sceneId || state.activeSceneId);
+  if (!canAccessScene(req.user, scene, Boolean(req.apiKeyAccess))) {
+    throw httpError(404, 'Scène introuvable');
+  }
+  return scene;
+}
+
+function requireSceneManager(req, scene) {
+  if (!req.user || req.user.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+  if (!canManageScene(req.user, scene)) throw httpError(404, 'Scène introuvable');
+}
+
+// --- Présence et diffusion temps réel, propres à chaque scène ---------------
+
+function presenceFor(room, sceneId) {
+  return [...(roomClients.get(room)?.entries() || [])]
+    .filter(([client]) => client.sceneId === sceneId)
+    .map(([, { id, name, role, avatar, color, cursor }]) => ({ id, name, role, avatar, color, cursor, sceneId }));
 }
 
 function send(ws, message) {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
 }
 
-function broadcast(room, message, except) {
+function sendState(ws, notifySceneChange = false) {
+  const previousSceneId = ws.sceneId;
+  const state = getRoomForUser(ws.room, ws.user, {
+    sceneId: previousSceneId,
+    fullAccess: Boolean(ws.fullAccess),
+    allowFallback: true,
+  });
+  ws.sceneId = state.sceneId;
+  const presence = roomClients.get(ws.room)?.get(ws);
+  if (presence) presence.sceneId = state.sceneId;
+  if (notifySceneChange && previousSceneId !== state.sceneId) {
+    send(ws, { type: 'scene:changed', sceneId: state.sceneId, sceneName: state.scene, reason: 'visibility' });
+  }
+  send(ws, { type: 'state', state });
+}
+
+function broadcastState(room, sceneId = null, notifySceneChange = false) {
   for (const client of roomClients.get(room)?.keys() || []) {
-    if (client !== except) send(client, message);
+    if (sceneId && client.sceneId !== sceneId) continue;
+    sendState(client, notifySceneChange);
   }
 }
 
-function broadcastState(room) {
-  broadcast(room, { type: 'state', state: getRoom(room) });
+function broadcastCampaignState(room) {
+  broadcastState(room, null, true);
 }
 
 function broadcastPresence(room) {
-  broadcast(room, { type: 'presence', presence: presenceFor(room) });
+  for (const client of roomClients.get(room)?.keys() || []) {
+    send(client, { type: 'presence', presence: presenceFor(room, client.sceneId) });
+  }
 }
 
-app.get('/api/health', (req, res) => res.json({ ok: true, service: 'hugginn-api', storage: DATA_DIR, time: new Date().toISOString() }));
-app.get('/api/rooms', (req, res) => res.json([getRoom(DEFAULT_ROOM_ID)]));
+function broadcastScene(room, sceneId, message, except) {
+  for (const client of roomClients.get(room)?.keys() || []) {
+    if (client !== except && client.sceneId === sceneId) send(client, message);
+  }
+}
+
+function joinClientScene(ws, sceneId, reason = 'navigation') {
+  const state = getRoom(ws.room);
+  const scene = getScene(state, sceneId);
+  if (!canAccessScene(ws.user, scene, Boolean(ws.fullAccess))) throw httpError(404, 'Scène introuvable');
+  ws.sceneId = scene.id;
+  const presence = roomClients.get(ws.room)?.get(ws);
+  if (presence) presence.sceneId = scene.id;
+  send(ws, { type: 'scene:changed', sceneId: scene.id, sceneName: scene.name, reason });
+  sendState(ws);
+  broadcastPresence(ws.room);
+}
+
+function moveAllClientsToScene(room, sceneId, activatedBy) {
+  const state = getRoom(room);
+  const scene = getScene(state, sceneId);
+  for (const client of roomClients.get(room)?.keys() || []) {
+    if (!canAccessScene(client.user, scene, Boolean(client.fullAccess))) continue;
+    client.sceneId = scene.id;
+    const presence = roomClients.get(room)?.get(client);
+    if (presence) presence.sceneId = scene.id;
+    send(client, { type: 'scene:activated', sceneId: scene.id, sceneName: scene.name, by: activatedBy });
+    sendState(client);
+  }
+  broadcastPresence(room);
+}
+
+function sceneForSocket(ws, sceneId) {
+  const id = sceneId || ws.sceneId;
+  if (!id) throw httpError(400, 'Aucune scène sélectionnée');
+  const scene = getScene(getRoom(ws.room), id);
+  if (!canAccessScene(ws.user, scene, Boolean(ws.fullAccess))) throw httpError(404, 'Scène introuvable');
+  return scene;
+}
+
+// --- Salles : authentification + accès à la campagne requis -----------------
+
+const campaignAccess = requireCampaignAccess(apiKey);
+app.use('/api/rooms', campaignAccess);
+
+app.get('/api/rooms', (req, res) => {
+  const all = listCampaigns();
+  const visible = req.user?.role === 'admin' ? all : all.filter((campaign) => req.apiKeyAccess || userCanAccessCampaign(req.user, campaign.id));
+  res.json(visible.map((campaign) => getRoomForUser(campaign.id, req.user, { fullAccess: Boolean(req.apiKeyAccess), allowFallback: true })));
+});
+
+// --- Scènes -----------------------------------------------------------------
+
+app.get('/api/rooms/:roomId/scenes', (req, res, next) => {
+  try {
+    const room = projectRequestRoom(req, null, true);
+    res.json({ activeSceneId: room.activeSceneId, sceneId: room.sceneId, scenes: room.scenes });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/rooms/:roomId/scenes', (req, res, next) => {
+  try {
+    if (!req.user || req.user.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+    const scene = createScene(roomId(req), req.body || {}, req.user.id);
+    broadcastCampaignState(roomId(req));
+    res.status(201).json(scene);
+  } catch (error) { next(error); }
+});
+
+app.patch('/api/rooms/:roomId/scenes/:sceneId', (req, res, next) => {
+  try {
+    const scene = sceneForRequest(req, req.params.sceneId);
+    requireSceneManager(req, scene);
+    const updated = updateScene(roomId(req), scene.id, req.body || {}, req.user.id);
+    broadcastCampaignState(roomId(req));
+    broadcastPresence(roomId(req));
+    res.json(updated);
+  } catch (error) { next(error); }
+});
+
+app.post('/api/rooms/:roomId/scenes/:sceneId/activate', (req, res, next) => {
+  try {
+    const scene = sceneForRequest(req, req.params.sceneId);
+    requireSceneManager(req, scene);
+    const activated = activateScene(roomId(req), scene.id);
+    moveAllClientsToScene(roomId(req), scene.id, req.user.displayName);
+    res.json(projectRequestRoom(req, activated.id));
+  } catch (error) { next(error); }
+});
+
+// --- Tableau blanc de la scène courante ou de ?scene=<id> -------------------
+
 app.get('/api/rooms/:roomId', (req, res, next) => {
-  try { res.json(getRoom(roomId(req))); } catch (error) { next(error); }
+  try { res.json(projectRequestRoom(req)); } catch (error) { next(error); }
 });
 app.put('/api/rooms/:roomId/board', (req, res, next) => {
-  try { updateBoard(roomId(req), req.body || {}); broadcastState(roomId(req)); res.json(getRoom(roomId(req))); } catch (error) { next(error); }
+  try {
+    const scene = sceneForRequest(req);
+    updateBoard(roomId(req), req.body || {}, scene.id);
+    broadcastState(roomId(req), scene.id);
+    res.json(projectRequestRoom(req, scene.id));
+  } catch (error) { next(error); }
 });
 app.post('/api/rooms/:roomId/elements', (req, res, next) => {
-  try { const element = addElement(roomId(req), req.body || {}); broadcastState(roomId(req)); res.status(201).json(element); } catch (error) { next(error); }
+  try {
+    const scene = sceneForRequest(req);
+    const element = addElement(roomId(req), req.body || {}, scene.id);
+    broadcastState(roomId(req), scene.id);
+    res.status(201).json(element);
+  } catch (error) { next(error); }
 });
 app.patch('/api/rooms/:roomId/elements/:elementId', (req, res, next) => {
-  try { const element = updateElement(roomId(req), req.params.elementId, req.body || {}); broadcastState(roomId(req)); res.json(element); } catch (error) { next(error); }
+  try {
+    const scene = sceneForRequest(req);
+    const element = updateElement(roomId(req), req.params.elementId, req.body || {}, scene.id);
+    broadcastState(roomId(req), scene.id);
+    res.json(element);
+  } catch (error) { next(error); }
 });
 app.delete('/api/rooms/:roomId/elements/:elementId', (req, res, next) => {
-  try { const result = deleteElement(roomId(req), req.params.elementId); broadcastState(roomId(req)); res.json(result); } catch (error) { next(error); }
+  try {
+    const scene = sceneForRequest(req);
+    const result = deleteElement(roomId(req), req.params.elementId, scene.id);
+    broadcastState(roomId(req), scene.id);
+    res.json(result);
+  } catch (error) { next(error); }
 });
 app.put('/api/rooms/:roomId/elements', (req, res, next) => {
-  try { replaceElements(roomId(req), req.body?.elements); broadcastState(roomId(req)); res.json(getRoom(roomId(req))); } catch (error) { next(error); }
+  try {
+    const scene = sceneForRequest(req);
+    replaceElements(roomId(req), req.body?.elements, scene.id);
+    broadcastState(roomId(req), scene.id);
+    res.json(projectRequestRoom(req, scene.id));
+  } catch (error) { next(error); }
 });
+
+// --- Données partagées par toute la campagne ---------------------------------
+
 app.post('/api/rooms/:roomId/messages', (req, res, next) => {
   try {
     const text = cleanText(req.body?.text);
     if (!text) return res.status(400).json({ error: 'Le message ne peut pas être vide' });
     const user = req.body || {};
     const message = addMessage(roomId(req), { author: cleanText(user.author, 60) || 'Aventurier', avatar: cleanText(user.avatar, 500), color: cleanText(user.color, 30), text });
-    broadcastState(roomId(req)); res.status(201).json(message);
+    broadcastCampaignState(roomId(req)); res.status(201).json(message);
   } catch (error) { next(error); }
 });
 app.post('/api/rooms/:roomId/rolls', (req, res, next) => {
@@ -82,59 +268,125 @@ app.post('/api/rooms/:roomId/rolls', (req, res, next) => {
     const result = rollDice(req.body?.formula);
     const user = req.body || {};
     const roll = addRoll(roomId(req), { ...result, author: cleanText(user.author, 60) || 'Aventurier', avatar: cleanText(user.avatar, 500), color: cleanText(user.color, 30) });
-    broadcastState(roomId(req)); res.status(201).json(roll);
+    broadcastCampaignState(roomId(req)); res.status(201).json(roll);
   } catch (error) { next(error); }
 });
 app.get('/api/rooms/:roomId/rolls', (req, res, next) => {
   try { res.json(getRoom(roomId(req)).rolls); } catch (error) { next(error); }
 });
 app.patch('/api/rooms/:roomId/characters/:characterId', (req, res, next) => {
-  try { const character = updateCharacter(roomId(req), req.params.characterId, req.body || {}); broadcastState(roomId(req)); res.json(character); } catch (error) { next(error); }
+  try {
+    const character = updateCharacter(roomId(req), req.params.characterId, req.body || {});
+    broadcastCampaignState(roomId(req)); res.json(character);
+  } catch (error) { next(error); }
 });
+app.post('/api/rooms/:roomId/notes', (req, res, next) => {
+  try {
+    const note = upsertNote(roomId(req), req.body || {}, req.user?.displayName);
+    broadcastCampaignState(roomId(req)); res.status(201).json(note);
+  } catch (error) { next(error); }
+});
+app.patch('/api/rooms/:roomId/notes/:noteId', (req, res, next) => {
+  try {
+    const note = upsertNote(roomId(req), { ...(req.body || {}), id: req.params.noteId }, req.user?.displayName);
+    broadcastCampaignState(roomId(req)); res.json(note);
+  } catch (error) { next(error); }
+});
+app.delete('/api/rooms/:roomId/notes/:noteId', (req, res, next) => {
+  try {
+    const result = deleteNote(roomId(req), req.params.noteId);
+    broadcastCampaignState(roomId(req)); res.json(result);
+  } catch (error) { next(error); }
+});
+
+// --- Documentation ----------------------------------------------------------
+
 app.get('/api/openapi.json', (req, res) => res.json({
   openapi: '3.0.3',
-  info: { title: 'Hugginn API', version: '0.1.0', description: 'API publique pour interagir avec les tables Hugginn.' },
+  info: { title: 'Hugginn API', version: '0.3.0', description: 'API publique pour interagir avec les tables Hugginn.' },
   servers: [{ url: '/' }],
   paths: {
-    '/api/rooms/{roomId}': { get: { summary: 'Lire une salle et son board', responses: { 200: { description: 'État complet de la salle' } } } },
-    '/api/rooms/{roomId}/elements': { post: { summary: 'Ajouter un élément', responses: { 201: { description: 'Élément créé' } } }, put: { summary: 'Remplacer tous les éléments', responses: { 200: { description: 'Salle mise à jour' } } } },
-    '/api/rooms/{roomId}/elements/{elementId}': { patch: { summary: 'Modifier la position ou les dimensions d’un élément et étendre le board', responses: { 200: { description: 'Élément modifié' } } }, delete: { summary: 'Supprimer un élément', responses: { 200: { description: 'Élément supprimé' } } } },
-    '/api/rooms/{roomId}/board': { put: { summary: 'Modifier les paramètres du board', responses: { 200: { description: 'Salle mise à jour' } } } },
+    '/api/auth/login': { post: { summary: 'Ouvrir une session (login + mot de passe)', responses: { 200: { description: 'Jeton de session et profil' } } } },
+    '/api/auth/logout': { post: { summary: 'Fermer la session', responses: { 200: { description: 'Session fermée' } } } },
+    '/api/auth/me': { get: { summary: 'Profil et campagnes accessibles', responses: { 200: { description: 'Utilisateur courant' } } } },
+    '/api/rooms/{roomId}': { get: { summary: 'Lire la campagne et le board de la scène courante (?scene=<id> pour une autre scène)', responses: { 200: { description: 'Projection filtrée de la campagne' } } } },
+    '/api/rooms/{roomId}/scenes': { get: { summary: 'Lister les scènes visibles', responses: { 200: { description: 'Scènes accessibles' } } }, post: { summary: 'Créer une scène (administrateur)', responses: { 201: { description: 'Scène créée' } } } },
+    '/api/rooms/{roomId}/scenes/{sceneId}': { patch: { summary: 'Modifier le nom, le chapitre ou la visibilité (administrateur)', responses: { 200: { description: 'Scène modifiée' } } } },
+    '/api/rooms/{roomId}/scenes/{sceneId}/activate': { post: { summary: 'Activer une scène publique et déplacer tous les joueurs (administrateur)', responses: { 200: { description: 'Scène activée' } } } },
+    '/api/rooms/{roomId}/elements': { post: { summary: 'Ajouter un élément à la scène', responses: { 201: { description: 'Élément créé' } } }, put: { summary: 'Remplacer les éléments de la scène', responses: { 200: { description: 'Scène mise à jour' } } } },
+    '/api/rooms/{roomId}/elements/{elementId}': { patch: { summary: 'Modifier un élément de la scène', responses: { 200: { description: 'Élément modifié' } } }, delete: { summary: 'Supprimer un élément de la scène', responses: { 200: { description: 'Élément supprimé' } } } },
+    '/api/rooms/{roomId}/board': { put: { summary: 'Modifier le board de la scène', responses: { 200: { description: 'Scène mise à jour' } } } },
     '/api/rooms/{roomId}/rolls': { get: { summary: 'Historique des jets', responses: { 200: { description: 'Liste des jets' } } }, post: { summary: 'Lancer les dés', responses: { 201: { description: 'Résultat du jet' } } } },
     '/api/rooms/{roomId}/messages': { post: { summary: 'Publier un message de chat', responses: { 201: { description: 'Message créé' } } } },
     '/api/rooms/{roomId}/characters/{characterId}': { patch: { summary: 'Modifier une feuille de personnage', responses: { 200: { description: 'Personnage modifié' } } } },
+    '/api/rooms/{roomId}/notes': { post: { summary: 'Créer un bloc-note collaboratif du journal', responses: { 201: { description: 'Note créée' } } } },
+    '/api/rooms/{roomId}/notes/{noteId}': { patch: { summary: 'Modifier un bloc-note du journal', responses: { 200: { description: 'Note modifiée' } } }, delete: { summary: 'Supprimer un bloc-note du journal', responses: { 200: { description: 'Note supprimée' } } } },
   },
 }));
-app.get('/api/docs', (req, res) => res.type('html').send(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>API Hugginn</title><style>body{background:#11131a;color:#eee;font:15px system-ui;max-width:900px;margin:50px auto;padding:0 24px;line-height:1.6}code,pre{background:#222633;color:#d7b46a;padding:3px 7px;border-radius:5px}pre{padding:18px;overflow:auto}a{color:#b99cff}</style></head><body><h1>Hugginn API</h1><p>API REST pour lire et modifier une table. La salle de démonstration est <code>aldor</code>.</p><h2>Exemples</h2><pre>GET    /api/rooms/aldor\nPOST   /api/rooms/aldor/elements\nPATCH  /api/rooms/aldor/elements/{id}\nDELETE /api/rooms/aldor/elements/{id}\nPUT    /api/rooms/aldor/board\nPOST   /api/rooms/aldor/rolls\nPOST   /api/rooms/aldor/messages\nPATCH  /api/rooms/aldor/characters/{id}</pre><p>Spécification OpenAPI : <a href="/api/openapi.json">/api/openapi.json</a></p><p>Si <code>API_KEY</code> est configuré côté serveur, envoyez-la dans l’en-tête <code>x-api-key</code>.</p></body></html>`));
+app.get('/api/docs', (req, res) => res.type('html').send(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>API Hugginn</title><style>body{background:#11131a;color:#eee;font:15px system-ui;max-width:900px;margin:50px auto;padding:0 24px;line-height:1.6}code,pre{background:#222633;color:#d7b46a;padding:3px 7px;border-radius:5px}pre{padding:18px;overflow:auto}a{color:#b99cff}</style></head><body><h1>Hugginn API</h1><p>API REST pour lire et modifier une table. La salle de démonstration est <code>aldor</code>.</p><h2>Authentification</h2><pre>POST /api/auth/login   { "login": "...", "password": "..." }\nGET  /api/auth/me      (en-tête Authorization: Bearer &lt;jeton&gt;)</pre><p>Les routes <code>/api/rooms/*</code> exigent une session ayant accès à la campagne, ou la clé <code>x-api-key</code>. Les scènes privées ne sont projetées que pour leur administrateur créateur.</p><h2>Scènes</h2><pre>GET   /api/rooms/aldor/scenes\nPOST  /api/rooms/aldor/scenes\nPATCH /api/rooms/aldor/scenes/{id}\nPOST  /api/rooms/aldor/scenes/{id}/activate\nGET   /api/rooms/aldor?scene={id}</pre><p>Spécification OpenAPI : <a href="/api/openapi.json">/api/openapi.json</a></p></body></html>`));
 
 app.use((error, req, res, next) => {
   console.error(error);
   res.status(error.status || 500).json({ error: error.message || 'Erreur interne du serveur' });
 });
 
+// --- WebSocket authentifié ---------------------------------------------------
+
 server.on('upgrade', (request, socket, head) => {
   const url = new URL(request.url, `http://${request.headers.host}`);
   if (url.pathname !== '/ws') { socket.destroy(); return; }
+
+  const room = url.searchParams.get('room') || DEFAULT_ROOM_ID;
+  const token = url.searchParams.get('token') || '';
+  const user = userFromToken(token);
+  const apiKeyOk = Boolean(apiKey) && url.searchParams.get('key') === apiKey;
+  const roomValid = /^[a-zA-Z0-9_-]{1,64}$/.test(room);
+  if (!roomValid || (!apiKeyOk && (!user || !userCanAccessCampaign(user, room)))) {
+    socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+
+  const sceneId = url.searchParams.get('scene') || null;
+  try {
+    const projection = getRoomForUser(room, user, { sceneId, fullAccess: apiKeyOk, allowFallback: !sceneId });
+    request.wsSceneId = projection.sceneId;
+  } catch {
+    socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+  request.wsUser = user;
+  request.wsFullAccess = apiKeyOk;
   wss.handleUpgrade(request, socket, head, (ws) => wss.emit('connection', ws, request));
 });
 
 wss.on('connection', (ws, request) => {
   const url = new URL(request.url, `http://${request.headers.host}`);
   const room = url.searchParams.get('room') || DEFAULT_ROOM_ID;
-  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(room)) { ws.close(1008, 'Salle invalide'); return; }
+  const user = request.wsUser;
   const id = crypto.randomUUID();
-  const user = {
+  ws.room = room;
+  ws.user = user;
+  ws.fullAccess = request.wsFullAccess;
+  ws.sceneId = request.wsSceneId;
+
+  const presence = {
     id,
-    name: cleanText(url.searchParams.get('name'), 60) || 'Aventurier',
-    role: cleanText(url.searchParams.get('role'), 40) || 'Joueur',
+    name: cleanText(url.searchParams.get('name'), 60) || user?.displayName || 'Outil externe',
+    role: cleanText(url.searchParams.get('role'), 40) || (user?.role === 'admin' ? 'Maître du jeu' : user ? 'Joueur' : 'API'),
     avatar: cleanText(url.searchParams.get('avatar'), 500) || '/avatars/lyra.svg',
     color: colors[Math.floor(Math.random() * colors.length)],
     cursor: null,
+    sceneId: ws.sceneId,
   };
-  ws.room = room;
   if (!roomClients.has(room)) roomClients.set(room, new Map());
-  roomClients.get(room).set(ws, user);
-  send(ws, { type: 'init', state: getRoom(room), self: user, presence: presenceFor(room) });
+  roomClients.get(room).set(ws, presence);
+
+  const initial = getRoomForUser(room, user, { sceneId: ws.sceneId, fullAccess: Boolean(ws.fullAccess), allowFallback: true });
+  ws.sceneId = initial.sceneId;
+  presence.sceneId = initial.sceneId;
+  send(ws, { type: 'init', state: initial, self: presence, presence: presenceFor(room, ws.sceneId) });
   broadcastPresence(room);
 
   ws.on('message', (raw) => {
@@ -143,31 +395,62 @@ wss.on('connection', (ws, request) => {
     try {
       switch (message.type) {
         case 'ping': send(ws, { type: 'pong', time: Date.now() }); break;
-        case 'cursor': {
-          const current = roomClients.get(room).get(ws);
-          current.cursor = message.cursor && { x: Number(message.cursor.x), y: Number(message.cursor.y) };
-          broadcast(room, { type: 'cursor', id, cursor: current.cursor }, ws);
+        case 'scene:join': joinClientScene(ws, message.sceneId); break;
+        case 'scene:activate': {
+          if (!ws.user || ws.user.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+          const scene = sceneForSocket(ws, message.sceneId);
+          if (!canManageScene(ws.user, scene)) throw httpError(404, 'Scène introuvable');
+          activateScene(room, scene.id);
+          moveAllClientsToScene(room, scene.id, presence.name);
           break;
         }
-        case 'element:add': addElement(room, message.element || {}); broadcastState(room); break;
-        case 'element:update': updateElement(room, message.id, message.patch || {}); broadcastState(room); break;
-        case 'element:delete': deleteElement(room, message.id); broadcastState(room); break;
-        case 'board:update': updateBoard(room, message.patch || {}); broadcastState(room); break;
-        case 'elements:replace': replaceElements(room, message.elements); broadcastState(room); break;
+        case 'cursor': {
+          if (!ws.sceneId) break;
+          const current = roomClients.get(room).get(ws);
+          current.cursor = message.cursor && { x: Number(message.cursor.x), y: Number(message.cursor.y) };
+          broadcastScene(room, ws.sceneId, { type: 'cursor', id, cursor: current.cursor }, ws);
+          break;
+        }
+        case 'element:add': {
+          const scene = sceneForSocket(ws, message.sceneId);
+          addElement(room, message.element || {}, scene.id); broadcastState(room, scene.id); break;
+        }
+        case 'element:update': {
+          const scene = sceneForSocket(ws, message.sceneId);
+          updateElement(room, message.id, message.patch || {}, scene.id); broadcastState(room, scene.id); break;
+        }
+        case 'element:delete': {
+          const scene = sceneForSocket(ws, message.sceneId);
+          deleteElement(room, message.id, scene.id); broadcastState(room, scene.id); break;
+        }
+        case 'board:update': {
+          const scene = sceneForSocket(ws, message.sceneId);
+          updateBoard(room, message.patch || {}, scene.id); broadcastState(room, scene.id); break;
+        }
+        case 'elements:replace': {
+          const scene = sceneForSocket(ws, message.sceneId);
+          replaceElements(room, message.elements, scene.id); broadcastState(room, scene.id); break;
+        }
         case 'message:add': {
           const text = cleanText(message.text);
           if (!text) break;
           const author = roomClients.get(room).get(ws);
           addMessage(room, { author: author.name, avatar: author.avatar, color: author.color, text });
-          broadcastState(room); break;
+          broadcastCampaignState(room); break;
         }
         case 'roll': {
           const author = roomClients.get(room).get(ws);
           const result = rollDice(message.formula);
           addRoll(room, { ...result, author: author.name, avatar: author.avatar, color: author.color });
-          broadcastState(room); break;
+          broadcastCampaignState(room); break;
         }
-        case 'character:update': updateCharacter(room, message.id, message.patch || {}); broadcastState(room); break;
+        case 'character:update': updateCharacter(room, message.id, message.patch || {}); broadcastCampaignState(room); break;
+        case 'note:upsert': {
+          const author = roomClients.get(room).get(ws);
+          upsertNote(room, message.note || {}, author?.name);
+          broadcastCampaignState(room); break;
+        }
+        case 'note:delete': deleteNote(room, message.id); broadcastCampaignState(room); break;
         default: send(ws, { type: 'error', error: 'Type de message inconnu' });
       }
     } catch (error) { send(ws, { type: 'error', error: error.message }); }
@@ -183,6 +466,6 @@ wss.on('connection', (ws, request) => {
 
 server.listen(port, '0.0.0.0', () => console.log(`Hugginn API prête sur http://0.0.0.0:${port} — stockage: ${DATA_DIR}`));
 
-function shutdown() { flush(); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 1500).unref(); }
+function shutdown() { flush(); flushAuth(); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 1500).unref(); }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

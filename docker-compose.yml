@@ -8,6 +8,8 @@ services:
       PORT: 3001
       DATA_DIR: /data
       API_KEY: ${API_KEY:-}
+      ADMIN_LOGIN: ${ADMIN_LOGIN:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     volumes:
       - hugginn-data:/data
     ports:

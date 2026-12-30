@@ -1,39 +1,127 @@
-import type { BoardElement, RoomState } from './types';
+import type { AdminOverview, BoardElement, Campaign, CharacterTemplate, JournalNote, RoomState, SceneSummary, SceneVisibility, User } from './types';
 
 const API_ROOT = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
-const API_KEY = import.meta.env.VITE_API_KEY || '';
+const TOKEN_KEY = 'hugginn.session';
+
+export function getStoredToken(): string {
+  return localStorage.getItem(TOKEN_KEY) || '';
+}
+
+export function storeToken(token: string) {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
 
 export async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const token = getStoredToken();
   const response = await fetch(`${API_ROOT}${path}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
-      ...(API_KEY ? { 'x-api-key': API_KEY } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options.headers || {}),
     },
   });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || `Erreur API (${response.status})`);
+  if (!response.ok) {
+    // Session expirée ou révoquée : on déconnecte pour revenir à la connexion.
+    if (response.status === 401 && !path.includes('/auth/login')) {
+      storeToken('');
+      window.dispatchEvent(new Event('hugginn:session-expired'));
+    }
+    const error = new Error(body.error || `Erreur API (${response.status})`) as Error & { status?: number };
+    error.status = response.status;
+    throw error;
+  }
   return body as T;
 }
 
-export const getRoom = (roomId: string) => apiRequest<RoomState>(`/api/rooms/${encodeURIComponent(roomId)}`);
-export const createElement = (roomId: string, element: Partial<BoardElement>) => apiRequest<BoardElement>(`/api/rooms/${roomId}/elements`, { method: 'POST', body: JSON.stringify(element) });
-export const updateElementRequest = (roomId: string, id: string, patch: Partial<BoardElement>) => apiRequest<BoardElement>(`/api/rooms/${roomId}/elements/${id}`, { method: 'PATCH', body: JSON.stringify(patch) });
-export const deleteElementRequest = (roomId: string, id: string) => apiRequest<{ id: string }>(`/api/rooms/${roomId}/elements/${id}`, { method: 'DELETE' });
+// --- Salles et scènes ---
+
+const withScene = (path: string, sceneId?: string | null) => sceneId ? `${path}?scene=${encodeURIComponent(sceneId)}` : path;
+
+export const getRoom = (roomId: string, sceneId?: string | null) => apiRequest<RoomState>(withScene(`/api/rooms/${encodeURIComponent(roomId)}`, sceneId));
+export const createElement = (roomId: string, element: Partial<BoardElement>, sceneId?: string | null) => apiRequest<BoardElement>(withScene(`/api/rooms/${roomId}/elements`, sceneId), { method: 'POST', body: JSON.stringify(element) });
+export const updateElementRequest = (roomId: string, id: string, patch: Partial<BoardElement>, sceneId?: string | null) => apiRequest<BoardElement>(withScene(`/api/rooms/${roomId}/elements/${id}`, sceneId), { method: 'PATCH', body: JSON.stringify(patch) });
+export const deleteElementRequest = (roomId: string, id: string, sceneId?: string | null) => apiRequest<{ id: string }>(withScene(`/api/rooms/${roomId}/elements/${id}`, sceneId), { method: 'DELETE' });
+export const replaceElementsRequest = (roomId: string, elements: BoardElement[], sceneId?: string | null) => apiRequest<RoomState>(withScene(`/api/rooms/${roomId}/elements`, sceneId), { method: 'PUT', body: JSON.stringify({ elements }) });
+export const updateBoardRequest = (roomId: string, patch: Partial<RoomState['board']>, sceneId?: string | null) => apiRequest<RoomState>(withScene(`/api/rooms/${roomId}/board`, sceneId), { method: 'PUT', body: JSON.stringify(patch) });
 export const rollRequest = (roomId: string, formula: string, author: string) => apiRequest(`/api/rooms/${roomId}/rolls`, { method: 'POST', body: JSON.stringify({ formula, author }) });
 
-export function socketUrl(roomId: string, name: string) {
+// --- Blocs-notes collaboratifs du journal ---
+
+export interface NotePayload {
+  id?: string;
+  title: string;
+  content: string;
+}
+
+export const saveNoteRequest = (roomId: string, note: NotePayload, author: string) => note.id
+  ? apiRequest<JournalNote>(`/api/rooms/${roomId}/notes/${encodeURIComponent(note.id)}`, { method: 'PATCH', body: JSON.stringify({ title: note.title, content: note.content, author }) })
+  : apiRequest<JournalNote>(`/api/rooms/${roomId}/notes`, { method: 'POST', body: JSON.stringify({ title: note.title, content: note.content, author }) });
+export const deleteNoteRequest = (roomId: string, id: string) => apiRequest<{ id: string }>(`/api/rooms/${roomId}/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+export interface ScenePayload {
+  name: string;
+  chapter?: string;
+  visibility: SceneVisibility;
+}
+
+export const createSceneRequest = (roomId: string, payload: ScenePayload) =>
+  apiRequest<SceneSummary>(`/api/rooms/${roomId}/scenes`, { method: 'POST', body: JSON.stringify(payload) });
+export const updateSceneRequest = (roomId: string, sceneId: string, patch: Partial<ScenePayload>) =>
+  apiRequest<SceneSummary>(`/api/rooms/${roomId}/scenes/${sceneId}`, { method: 'PATCH', body: JSON.stringify(patch) });
+export const activateSceneRequest = (roomId: string, sceneId: string) =>
+  apiRequest<RoomState>(`/api/rooms/${roomId}/scenes/${sceneId}/activate`, { method: 'POST' });
+
+// --- Authentification ---
+
+export interface LoginResponse {
+  token: string;
+  user: User;
+  campaigns: Campaign[];
+}
+
+export const loginRequest = (login: string, password: string) =>
+  apiRequest<LoginResponse>('/api/auth/login', { method: 'POST', body: JSON.stringify({ login, password }) });
+export const logoutRequest = () => apiRequest<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
+export const meRequest = () => apiRequest<{ user: User; campaigns: Campaign[] }>('/api/auth/me');
+
+// --- Administration ---
+
+export const adminOverview = () => apiRequest<AdminOverview>('/api/admin/overview');
+export const adminCreateUser = (payload: { displayName: string; login?: string; password?: string }) =>
+  apiRequest<{ user: User; generatedPassword: string | null }>('/api/admin/users', { method: 'POST', body: JSON.stringify(payload) });
+export const adminUpdateUser = (userId: string, patch: { login?: string; displayName?: string; resetPassword?: boolean }) =>
+  apiRequest<{ user: User; generatedPassword: string | null }>(`/api/admin/users/${userId}`, { method: 'PATCH', body: JSON.stringify(patch) });
+export const adminDeleteUser = (userId: string) => apiRequest<{ id: string }>(`/api/admin/users/${userId}`, { method: 'DELETE' });
+export const adminCreateCampaign = (payload: { id: string; name: string }) =>
+  apiRequest<Campaign>('/api/admin/campaigns', { method: 'POST', body: JSON.stringify(payload) });
+export const adminUpdateCampaign = (campaignId: string, patch: { name?: string }) =>
+  apiRequest<Campaign>(`/api/admin/campaigns/${campaignId}`, { method: 'PATCH', body: JSON.stringify(patch) });
+export const adminDeleteCampaign = (campaignId: string) => apiRequest<{ id: string }>(`/api/admin/campaigns/${campaignId}`, { method: 'DELETE' });
+export const adminSetCampaignMembers = (campaignId: string, userIds: string[]) =>
+  apiRequest<User[]>(`/api/admin/campaigns/${campaignId}/members`, { method: 'PUT', body: JSON.stringify({ userIds }) });
+export const adminCreateTemplate = (payload: { name: string; schema: Record<string, unknown> }) =>
+  apiRequest<CharacterTemplate>('/api/admin/templates', { method: 'POST', body: JSON.stringify(payload) });
+export const adminDeleteTemplate = (templateId: string) => apiRequest<{ id: string }>(`/api/admin/templates/${templateId}`, { method: 'DELETE' });
+
+// --- WebSocket ---
+
+export function socketUrl(roomId: string, name: string, sceneId?: string | null) {
+  const token = getStoredToken();
   const configured = import.meta.env.VITE_WS_URL as string | undefined;
   if (configured) {
     const url = new URL(configured);
     url.searchParams.set('room', roomId);
     url.searchParams.set('name', name);
-    url.searchParams.set('role', 'Maître du jeu');
-    url.searchParams.set('avatar', '/avatars/lyra.svg');
+    if (sceneId) url.searchParams.set('scene', sceneId);
+    if (token) url.searchParams.set('token', token);
     return url.toString();
   }
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const params = new URLSearchParams({ room: roomId, name, role: 'Maître du jeu', avatar: '/avatars/lyra.svg' });
+  const params = new URLSearchParams({ room: roomId, name });
+  if (sceneId) params.set('scene', sceneId);
+  if (token) params.set('token', token);
   return `${protocol}//${window.location.host}/ws?${params}`;
 }

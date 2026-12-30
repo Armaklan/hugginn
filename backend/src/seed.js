@@ -1,5 +1,33 @@
 export const DEFAULT_ROOM_ID = 'aldor';
 
+/** Salle vide pour une nouvelle campagne créée depuis l'interface d'administration. */
+export function createEmptyRoom(roomId, name = roomId) {
+  const now = new Date().toISOString();
+  return {
+    id: roomId,
+    name,
+    scene: 'Première scène',
+    chapter: 'Chapitre 1',
+    revision: 1,
+    createdAt: now,
+    updatedAt: now,
+    board: {
+      width: 1600,
+      height: 1000,
+      bounds: { minX: 0, minY: 0, maxX: 1600, maxY: 1000 },
+      background: '',
+      gridSize: 50,
+      gridVisible: true,
+      backgroundColor: '#171b22',
+    },
+    elements: [],
+    characters: [],
+    messages: [],
+    rolls: [],
+    notes: [],
+  };
+}
+
 export function createSeedRoom(roomId = DEFAULT_ROOM_ID) {
   const now = new Date().toISOString();
   return {
@@ -73,6 +101,9 @@ export function createSeedRoom(roomId = DEFAULT_ROOM_ID) {
     ],
     rolls: [
       { id: 'roll-welcome', author: 'Léa', avatar: '/avatars/nyx.svg', color: '#9b87b8', formula: '1d20 + 5', results: [16], modifier: 5, total: 21, createdAt: now },
+    ],
+    notes: [
+      { id: 'note-seed-runes', title: 'Les trois runes', content: 'La porte est scellée par trois runes.\nÀ trouver avant que la lune ne se lève.', author: 'MJ', createdAt: now, updatedAt: now },
     ],
   };
 }

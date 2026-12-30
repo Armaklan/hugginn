@@ -1,0 +1,206 @@
+import { expandBoardForElements, normalizeBoard } from './geometry.js';
+
+export const DEFAULT_SCENE_ID = 'main';
+
+export function httpError(status, message) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+export function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+export function createEmptyBoard() {
+  return {
+    width: 1600,
+    height: 1000,
+    bounds: { minX: 0, minY: 0, maxX: 1600, maxY: 1000 },
+    background: '',
+    gridSize: 50,
+    gridVisible: true,
+    backgroundColor: '#171b22',
+  };
+}
+
+function cleanText(value, fallback, max = 80) {
+  const text = String(value ?? '').trim().slice(0, max);
+  return text || fallback;
+}
+
+function safeSceneId(value, index) {
+  const id = String(value || '');
+  return /^[a-zA-Z0-9_-]{1,64}$/.test(id) ? id : `scene-${index + 1}`;
+}
+
+export function normalizeScene(scene, index = 0) {
+  const now = new Date().toISOString();
+  const elements = Array.isArray(scene.elements) ? scene.elements : [];
+  return {
+    id: safeSceneId(scene.id, index),
+    name: cleanText(scene.name, `Scène ${index + 1}`),
+    chapter: cleanText(scene.chapter, '', 120),
+    visibility: scene.visibility === 'private' ? 'private' : 'public',
+    ownerId: scene.ownerId ? String(scene.ownerId) : null,
+    board: expandBoardForElements(normalizeBoard(scene.board || createEmptyBoard()), elements, 0),
+    elements,
+    createdAt: scene.createdAt || now,
+    updatedAt: scene.updatedAt || now,
+  };
+}
+
+/**
+ * Migre les anciennes salles (board/elements à la racine) vers une scène
+ * publique initiale, puis normalise chaque tableau blanc indépendamment.
+ */
+export function normalizeRoom(state) {
+  const now = new Date().toISOString();
+  state.createdAt = state.createdAt || now;
+  state.updatedAt = state.updatedAt || now;
+  state.revision = state.revision || 1;
+  state.characters = Array.isArray(state.characters) ? state.characters : [];
+  state.messages = Array.isArray(state.messages) ? state.messages : [];
+  state.rolls = Array.isArray(state.rolls) ? state.rolls : [];
+  state.notes = Array.isArray(state.notes) ? state.notes : [];
+
+  if (!Array.isArray(state.scenes) || state.scenes.length === 0) {
+    state.scenes = [{
+      id: DEFAULT_SCENE_ID,
+      name: cleanText(state.scene, 'Première scène'),
+      chapter: cleanText(state.chapter, '', 120),
+      visibility: 'public',
+      ownerId: null,
+      board: state.board || createEmptyBoard(),
+      elements: Array.isArray(state.elements) ? state.elements : [],
+      createdAt: state.createdAt,
+      updatedAt: state.updatedAt,
+    }];
+  }
+
+  const usedIds = new Set();
+  state.scenes = state.scenes.map((scene, index) => {
+    const normalized = normalizeScene(scene, index);
+    const base = normalized.id;
+    let suffix = 1;
+    while (usedIds.has(normalized.id)) {
+      suffix += 1;
+      normalized.id = `${base.slice(0, 55)}-${suffix}`;
+    }
+    usedIds.add(normalized.id);
+    return normalized;
+  });
+
+  if (state.activeSceneId === undefined || (state.activeSceneId !== null && !state.scenes.some((scene) => scene.id === state.activeSceneId))) {
+    state.activeSceneId = state.scenes[0].id;
+  }
+
+  // Les champs racine ne sont plus une source de vérité : ils sont projetés
+  // pour la scène courante dans les réponses API.
+  delete state.board;
+  delete state.elements;
+  delete state.scene;
+  delete state.chapter;
+  return state;
+}
+
+export function findScene(state, sceneId) {
+  return state.scenes.find((scene) => scene.id === sceneId) || null;
+}
+
+export function getScene(state, sceneId) {
+  const id = sceneId || state.activeSceneId || state.scenes[0]?.id;
+  const scene = findScene(state, id);
+  if (!scene) throw httpError(404, 'Scène introuvable');
+  return scene;
+}
+
+/** Les scènes publiques sont visibles dans la campagne ; une scène privée
+ * n’est visible que par l’administrateur qui l’a créée. */
+export function canAccessScene(user, scene, fullAccess = false) {
+  if (!scene) return false;
+  // Une clé API identifie un outil externe, pas un administrateur : elle peut
+  // lire les scènes publiques, mais ne donne jamais accès aux scènes privées.
+  if (scene.visibility === 'public') return Boolean(user) || fullAccess;
+  return Boolean(user && user.role === 'admin' && scene.ownerId === user.id);
+}
+
+export function canManageScene(user, scene, fullAccess = false) {
+  return user?.role === 'admin' && canAccessScene(user, scene, fullAccess);
+}
+
+export function sceneSummary(scene) {
+  return {
+    id: scene.id,
+    name: scene.name,
+    chapter: scene.chapter,
+    visibility: scene.visibility,
+    createdAt: scene.createdAt,
+    updatedAt: scene.updatedAt,
+  };
+}
+
+/**
+ * Projette une salle pour un utilisateur donné. Seules les scènes accessibles
+ * sont listées et seul le tableau blanc de la scène courante est exposé.
+ * allowFallback est utilisé par le temps réel lorsqu’une scène devient privée.
+ */
+export function projectRoom(state, user, { sceneId = null, fullAccess = false, allowFallback = false } = {}) {
+  const accessibleScenes = state.scenes.filter((scene) => canAccessScene(user, scene, fullAccess));
+  let current = null;
+
+  if (sceneId) {
+    const requested = findScene(state, sceneId);
+    if (!requested) {
+      if (!allowFallback) throw httpError(404, 'Scène introuvable');
+    } else if (canAccessScene(user, requested, fullAccess)) {
+      current = requested;
+    } else if (!allowFallback) {
+      // Ne pas confirmer l’existence d’une scène privée à un autre utilisateur.
+      throw httpError(404, 'Scène introuvable');
+    }
+  }
+
+  if (!current) {
+    const active = findScene(state, state.activeSceneId);
+    current = active && canAccessScene(user, active, fullAccess) ? active : accessibleScenes[0] || null;
+  }
+
+  const active = findScene(state, state.activeSceneId);
+  const activeSceneId = active && canAccessScene(user, active, fullAccess) ? active.id : null;
+  const base = {
+    id: state.id,
+    name: state.name,
+    revision: state.revision,
+    createdAt: state.createdAt,
+    updatedAt: state.updatedAt,
+    activeSceneId,
+    scenes: accessibleScenes.map(sceneSummary),
+    characters: clone(state.characters),
+    messages: clone(state.messages),
+    rolls: clone(state.rolls),
+    notes: clone(state.notes),
+  };
+
+  if (!current) {
+    return {
+      ...base,
+      sceneId: null,
+      scene: 'Aucune scène visible',
+      chapter: '',
+      sceneVisibility: null,
+      board: createEmptyBoard(),
+      elements: [],
+    };
+  }
+
+  return {
+    ...base,
+    sceneId: current.id,
+    scene: current.name,
+    chapter: current.chapter,
+    sceneVisibility: current.visibility,
+    board: clone(current.board),
+    elements: clone(current.elements),
+  };
+}
