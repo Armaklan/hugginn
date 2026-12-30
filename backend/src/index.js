@@ -10,7 +10,7 @@ import {
 import { canAccessScene, canManageScene, getScene, httpError } from './roomModel.js';
 import { rollDice } from './dice.js';
 import { DEFAULT_ROOM_ID, createSeedRoom } from './seed.js';
-import { bootstrapAdmin, registerCampaign, listCampaigns, flushAuth, userCanAccessCampaign } from './auth.js';
+import { bootstrapAdmin, registerCampaign, listCampaigns, flushAuth, userCanAccessCampaign, isValidDiceColor, setUserDiceColor } from './auth.js';
 import { authRouter, adminRouter, requireCampaignAccess, userFromToken } from './authRoutes.js';
 
 const app = express();
@@ -20,6 +20,37 @@ const port = Number(process.env.PORT || 3001);
 const apiKey = process.env.API_KEY || '';
 const roomClients = new Map();
 const colors = ['#d7b46a', '#7f9fb2', '#9b87b8', '#7dbb9b', '#d47b6d', '#c58ab5'];
+const GM_DICE_COLOR = '#d7b46a';
+// Palette des couleurs de dés : l'index 0 est réservé au Maître du jeu.
+const DICE_COLORS = ['#d7b46a', '#7f9fb2', '#9b87b8', '#7dbb9b', '#d47b6d', '#c58ab5', '#5b8dd9', '#4fb3a9', '#c96f4a', '#8fbf6f'];
+
+// Petit hash de string (FNV-1a 32 bits) pour le repli déterministe de couleur.
+function hashSimple(text) {
+  let hash = 0x811c9dc5;
+  for (const char of String(text ?? '')) {
+    hash ^= char.charCodeAt(0);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash;
+}
+
+// Couleur de dés assignée à la connexion, AVANT l'ajout de la présence à la
+// room : les couleurs « utilisées » ne comptent que les présences existantes.
+// (a) préférence persistée valide, (b) couleur réservée au MJ,
+// (c) première teinte de palette libre (index 0 sauté), (d) repli par hash.
+function assignDiceColor(room, user, fallbackId) {
+  if (user && isValidDiceColor(user.diceColor)) return user.diceColor.toLowerCase();
+  if (!user) {
+    // Accès par clé API : aucun compte à persister, teinte de palette aléatoire.
+    return DICE_COLORS[1 + Math.floor(Math.random() * (DICE_COLORS.length - 1))];
+  }
+  if (user.role === 'admin') return GM_DICE_COLOR;
+  const used = new Set();
+  for (const existing of roomClients.get(room)?.values() || []) used.add(existing.diceColor);
+  const available = DICE_COLORS.slice(1).find((color) => !used.has(color));
+  if (available) return available;
+  return DICE_COLORS[1 + (Number(Math.abs(hashSimple(user.id || fallbackId))) % (DICE_COLORS.length - 1))];
+}
 
 // --- Bootstrap de l'authentification ---------------------------------------
 
@@ -76,7 +107,7 @@ function requireSceneManager(req, scene) {
 function presenceFor(room, sceneId) {
   return [...(roomClients.get(room)?.entries() || [])]
     .filter(([client]) => client.sceneId === sceneId)
-    .map(([, { id, name, role, avatar, color, cursor }]) => ({ id, name, role, avatar, color, cursor, sceneId }));
+    .map(([, { id, userId, name, role, avatar, color, diceColor, cursor }]) => ({ id, userId, name, role, avatar, color, diceColor, cursor, sceneId }));
 }
 
 function send(ws, message) {
@@ -267,7 +298,10 @@ app.post('/api/rooms/:roomId/rolls', (req, res, next) => {
   try {
     const result = rollDice(req.body?.formula);
     const user = req.body || {};
-    const roll = addRoll(roomId(req), { ...result, author: cleanText(user.author, 60) || 'Aventurier', avatar: cleanText(user.avatar, 500), color: cleanText(user.color, 30) });
+    const diceColor = isValidDiceColor(req.body?.diceColor)
+      ? String(req.body.diceColor).toLowerCase()
+      : (req.user?.diceColor && isValidDiceColor(req.user.diceColor) ? req.user.diceColor : GM_DICE_COLOR);
+    const roll = addRoll(roomId(req), { ...result, author: cleanText(user.author, 60) || 'Aventurier', avatar: cleanText(user.avatar, 500), color: cleanText(user.color, 30), diceColor });
     broadcastCampaignState(roomId(req)); res.status(201).json(roll);
   } catch (error) { next(error); }
 });
@@ -371,15 +405,22 @@ wss.on('connection', (ws, request) => {
   ws.fullAccess = request.wsFullAccess;
   ws.sceneId = request.wsSceneId;
 
+  const hadValidDiceColor = Boolean(user && isValidDiceColor(user.diceColor));
+  const diceColor = assignDiceColor(room, user, id);
   const presence = {
     id,
+    userId: user?.id || null,
     name: cleanText(url.searchParams.get('name'), 60) || user?.displayName || 'Outil externe',
     role: cleanText(url.searchParams.get('role'), 40) || (user?.role === 'admin' ? 'Maître du jeu' : user ? 'Joueur' : 'API'),
     avatar: cleanText(url.searchParams.get('avatar'), 500) || '/avatars/lyra.svg',
     color: colors[Math.floor(Math.random() * colors.length)],
+    diceColor,
     cursor: null,
     sceneId: ws.sceneId,
   };
+  // Sans préférence valide, la couleur assignée est persistée pour survivre
+  // aux reconnexions (jamais pour un accès par clé API, sans compte).
+  if (user && !hadValidDiceColor) setUserDiceColor(user.id, diceColor);
   if (!roomClients.has(room)) roomClients.set(room, new Map());
   roomClients.get(room).set(ws, presence);
 
@@ -438,10 +479,35 @@ wss.on('connection', (ws, request) => {
           addMessage(room, { author: author.name, avatar: author.avatar, color: author.color, text });
           broadcastCampaignState(room); break;
         }
+        case 'presence:diceColor': {
+          const color = cleanText(message.color, 10);
+          if (!isValidDiceColor(color)) throw httpError(400, 'Couleur de dés invalide (format #rrggbb attendu)');
+          const clients = roomClients.get(room);
+          // Mode cible : un autre utilisateur est visé — réservé au MJ.
+          // Mode soi : message.userId absent ou égal à l'utilisateur courant.
+          const targetingOther = typeof message.userId === 'string' && message.userId && message.userId !== ws.user?.id;
+          let targetUserId = null;
+          if (targetingOther) {
+            if (ws.user?.role !== 'admin') throw httpError(403, 'Réservé au Maître du jeu');
+            targetUserId = message.userId;
+            for (const other of clients.values()) {
+              if (other.userId === targetUserId) other.diceColor = color.toLowerCase();
+            }
+          } else {
+            targetUserId = ws.user?.id || null;
+            const own = clients.get(ws);
+            if (own) own.diceColor = color.toLowerCase();
+          }
+          // Persistance : en mode cible, le MJ change ainsi la couleur d'un
+          // joueur même s'il a plusieurs connexions.
+          if (targetUserId) setUserDiceColor(targetUserId, color);
+          broadcastPresence(room);
+          break;
+        }
         case 'roll': {
           const author = roomClients.get(room).get(ws);
           const result = rollDice(message.formula);
-          addRoll(room, { ...result, author: author.name, avatar: author.avatar, color: author.color });
+          addRoll(room, { ...result, author: author.name, avatar: author.avatar, color: author.color, diceColor: author.diceColor || author.color });
           broadcastCampaignState(room); break;
         }
         case 'character:update': updateCharacter(room, message.id, message.patch || {}); broadcastCampaignState(room); break;

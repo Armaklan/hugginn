@@ -46,7 +46,11 @@ export const updateElementRequest = (roomId: string, id: string, patch: Partial<
 export const deleteElementRequest = (roomId: string, id: string, sceneId?: string | null) => apiRequest<{ id: string }>(withScene(`/api/rooms/${roomId}/elements/${id}`, sceneId), { method: 'DELETE' });
 export const replaceElementsRequest = (roomId: string, elements: BoardElement[], sceneId?: string | null) => apiRequest<RoomState>(withScene(`/api/rooms/${roomId}/elements`, sceneId), { method: 'PUT', body: JSON.stringify({ elements }) });
 export const updateBoardRequest = (roomId: string, patch: Partial<RoomState['board']>, sceneId?: string | null) => apiRequest<RoomState>(withScene(`/api/rooms/${roomId}/board`, sceneId), { method: 'PUT', body: JSON.stringify(patch) });
-export const rollRequest = (roomId: string, formula: string, author: string) => apiRequest(`/api/rooms/${roomId}/rolls`, { method: 'POST', body: JSON.stringify({ formula, author }) });
+export const rollRequest = (roomId: string, formula: string, author: string, diceColor?: string) => apiRequest(`/api/rooms/${roomId}/rolls`, { method: 'POST', body: JSON.stringify({ formula, author, ...(diceColor ? { diceColor } : {}) }) });
+
+/** Repli HTTP quand le WebSocket est coupé : persiste la couleur de dés du compte. */
+export const updateDiceColorRequest = (color: string) =>
+  apiRequest<{ user: User }>('/api/auth/me/dice-color', { method: 'PATCH', body: JSON.stringify({ color }) });
 
 // --- Blocs-notes collaboratifs du journal ---
 

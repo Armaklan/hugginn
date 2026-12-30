@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { BookOpen, Dices, History, LogOut, Map, MessageSquare, RotateCcw, Search, Send, Shield, Sparkles, UserPlus, Users, UsersRound, X, ChevronRight } from 'lucide-react';
-import type { Character, Presence, RoomState, User } from '../types';
+import type { Character, DiceRoll, Presence, RoomState, User } from '../types';
 import type { NotePayload } from '../api';
+import { contrastTextColor, DICE_COLORS, GM_DICE_COLOR } from '../diceColors';
 import { clampPanelRect, loadPanelLayouts, movePanelRect, resizePanelRect, savePanelLayouts, type PanelId, type PanelLayoutMap, type PanelRect } from '../panelLayout';
 import ScenePanel from './ScenePanel';
 import JournalPanel from './JournalPanel';
@@ -26,9 +27,12 @@ interface GameRailProps {
   presence: Presence[];
   self: Presence | null;
   connected: boolean;
+  unreadRolls: number;
+  unreadMessages: number;
   activePanel: RailPanel | null;
   onPanel: (panel: RailPanel | null) => void;
   onRoll: (formula: string) => void;
+  onDiceColor: (targetUserId: string | null, color: string) => void;
   onSendMessage: (text: string) => void;
   onOpenCharacter: (id: string) => void;
   onInvite: () => void;
@@ -46,6 +50,18 @@ interface GameRailProps {
 
 const dice = [4, 6, 8, 10, 12, 20, 100];
 const time = (value: string) => new Date(value).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+
+function rollDetail(roll: DiceRoll): string {
+  if (roll.groups?.length) {
+    const parts = roll.groups.map((group, index) => {
+      const sign = group.sign < 0 ? '− ' : index > 0 ? '+ ' : '';
+      return `${sign}${group.count}d${group.sides} [${group.results.join(', ')}]`;
+    });
+    if (roll.modifier) parts.push(`${roll.modifier > 0 ? '+ ' : '− '}${Math.abs(roll.modifier)}`);
+    return parts.join(' ');
+  }
+  return `[${roll.results.join(', ')}]${roll.modifier ? ` ${roll.modifier > 0 ? '+' : ''}${roll.modifier}` : ''}`;
+}
 
 const tabs: { id: RailPanel; label: string; icon: LucideIcon }[] = [
   { id: 'chat', label: 'Chat', icon: MessageSquare },
@@ -68,7 +84,7 @@ function ChatPanel({ room, onSendMessage }: { room: RoomState; onSendMessage: (t
   const [message, setMessage] = useState('');
   const submitMessage = (event: FormEvent) => { event.preventDefault(); if (!message.trim()) return; onSendMessage(message.trim()); setMessage(''); };
   return <div className="chat-panel">
-    <div className="chat-messages">{room.messages.map((item) => <div className="chat-message" key={item.id}><img src={item.avatar || '/avatars/lyra.svg'} alt="" /><div><div className="chat-message-meta"><strong style={{ color: item.color }}>{item.author}</strong><time>{time(item.createdAt)}</time></div><p>{item.text}</p></div></div>)}{room.rolls.slice(-3).reverse().map((roll) => <div className="chat-roll" key={roll.id}><Dices size={15} /><span><strong>{roll.author}</strong> a lancé <b>{roll.formula}</b></span><strong className="chat-roll-total">{roll.total}</strong></div>)}</div>
+    <div className="chat-messages">{room.messages.map((item) => <div className="chat-message" key={item.id}><img src={item.avatar || '/avatars/lyra.svg'} alt="" /><div><div className="chat-message-meta"><strong style={{ color: item.color }}>{item.author}</strong><time>{time(item.createdAt)}</time></div><p>{item.text}</p></div></div>)}</div>
     <form className="chat-composer" onSubmit={submitMessage}><textarea value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); submitMessage(event); } }} placeholder="Écrire un message…" rows={2} /><div><span>Entrée pour envoyer</span><button type="submit" disabled={!message.trim()}><Send size={15} /></button></div></form>
   </div>;
 }
@@ -76,16 +92,22 @@ function ChatPanel({ room, onSendMessage }: { room: RoomState; onSendMessage: (t
 function DicePanel({ room, onRoll }: { room: RoomState; onRoll: (formula: string) => void }) {
   const [formula, setFormula] = useState('1d20 + 5');
   const [showHistory, setShowHistory] = useState(false);
-  const lastRoll = room.rolls[room.rolls.length - 1];
+  // Par défaut, les 5 derniers jets (tous joueurs confondus) : le dernier en grand,
+  // puis les 4 précédents. Le bouton historique en affiche davantage.
+  const recentRolls = room.rolls.slice().reverse();
+  const lastRoll = recentRolls[0];
+  const previousRolls = recentRolls.slice(1, 5);
   const submitRoll = (event?: FormEvent) => { event?.preventDefault(); if (formula.trim()) onRoll(formula.trim()); };
+  const renderRollRow = (roll: DiceRoll) => <div className="roll-history-row" key={roll.id}><img src={roll.avatar} alt="" /><div><strong>{roll.author}</strong><span>{roll.formula}</span></div><b>{roll.total}</b></div>;
   return <div className="right-panel-scroll">
     <section className="panel-section dice-section">
       <div className="panel-heading"><span><Dices size={14} /> LANCEUR DE DÉS</span><button className={`icon-button tiny ${showHistory ? 'active' : ''}`} title="Historique des jets" onClick={() => setShowHistory(!showHistory)}><History size={15} /></button></div>
       <div className="dice-quick-grid">{dice.map((value) => <button key={value} onClick={() => { setFormula(`1d${value}`); onRoll(`1d${value}`); }} className={value === 20 ? 'd20' : ''}><span className={`die-shape die-${value}`}>{value === 20 ? '⬡' : value === 100 ? '⬢' : '◇'}</span><span>d{value}</span></button>)}</div>
       <form className="dice-form" onSubmit={submitRoll}><input value={formula} onChange={(event) => setFormula(event.target.value)} aria-label="Formule de dés" spellCheck={false} /><button type="submit" className="roll-button"><Dices size={16} />Lancer</button></form>
-      <div className="dice-form-hint">Ex. <button type="button" onClick={() => setFormula('2d6 + 3')}>2d6 + 3</button> · <button type="button" onClick={() => setFormula('1d20 + 5')}>1d20 + 5</button></div>
-      {lastRoll && !showHistory && <div className="last-roll" key={lastRoll.id}><div className="last-roll-top"><span>DERNIER JET</span><span>{lastRoll.author}</span></div><div className="last-roll-result"><strong>{lastRoll.total}</strong><div><span>{lastRoll.formula}</span><small>[{lastRoll.results.join(', ')}]{lastRoll.modifier ? ` ${lastRoll.modifier > 0 ? '+' : ''}${lastRoll.modifier}` : ''}</small></div><Sparkles size={17} /></div></div>}
-      {showHistory && <div className="roll-history">{room.rolls.slice().reverse().slice(0, 12).map((roll) => <div className="roll-history-row" key={roll.id}><img src={roll.avatar} alt="" /><div><strong>{roll.author}</strong><span>{roll.formula}</span></div><b>{roll.total}</b></div>)}{room.rolls.length === 0 && <p className="empty-copy">Aucun jet pour le moment.</p>}</div>}
+      <div className="dice-form-hint">Ex. <button type="button" onClick={() => setFormula('2d6 + 3')}>2d6 + 3</button> · <button type="button" onClick={() => setFormula('1d20 + 5')}>1d20 + 5</button> · <button type="button" onClick={() => setFormula('1d10 + 1d8')}>1d10 + 1d8</button></div>
+      {lastRoll && !showHistory && <div className="last-roll" key={lastRoll.id}><div className="last-roll-top"><span>DERNIER JET</span><span>{lastRoll.author}</span></div><div className="last-roll-result"><strong>{lastRoll.total}</strong><div><span>{lastRoll.formula}</span><small>{rollDetail(lastRoll)}</small></div><Sparkles size={17} /></div></div>}
+      {!showHistory && previousRolls.length > 0 && <div className="roll-history roll-history-recent">{previousRolls.map(renderRollRow)}</div>}
+      {showHistory && <div className="roll-history">{recentRolls.slice(0, 12).map(renderRollRow)}{room.rolls.length === 0 && <p className="empty-copy">Aucun jet pour le moment.</p>}</div>}
     </section>
     <div className="panel-footnote"><span className="status-dot online" />Les jets sont visibles par toute la table</div>
   </div>;
@@ -102,17 +124,44 @@ function CharactersPanel({ room, connected, presence, onOpenCharacter }: { room:
   </div>;
 }
 
-function PlayersPanel({ room, presence, self, connected, onInvite }: { room: RoomState; presence: Presence[]; self: Presence | null; connected: boolean; onInvite: () => void }) {
+function PlayersPanel({ room, presence, self, connected, user, onInvite, onDiceColor }: { room: RoomState; presence: Presence[]; self: Presence | null; connected: boolean; user: User; onInvite: () => void; onDiceColor: (targetUserId: string | null, color: string) => void }) {
+  const [pickerId, setPickerId] = useState<string | null>(null);
   return <div className="right-panel-scroll">
     <section className="panel-section">
       <div className="panel-heading"><span>JOUEURS CONNECTÉS <b>{presence.length}</b></span></div>
       <div className="presence-summary"><span><i className={`status-dot ${connected ? 'online' : ''}`} />{connected ? 'En direct' : 'Hors ligne'}</span></div>
       <div className="players-list">
-        {presence.map((player) => <div className="player-row" key={player.id}>
-          <img src={player.avatar} alt="" style={{ borderColor: player.color }} />
-          <div><strong>{player.name}{self && player.id === self.id ? ' (vous)' : ''}</strong><span>{player.role}</span></div>
-          <i className="status-dot online" />
-        </div>)}
+        {presence.map((player) => {
+          const isSelf = Boolean(self && player.id === self.id);
+          // Chacun modifie sa couleur ; le MJ peut modifier celle de n'importe quel joueur de compte.
+          const canEdit = isSelf || (user.role === 'admin' && Boolean(player.userId));
+          const diceColor = player.diceColor || GM_DICE_COLOR;
+          const pickerOpen = pickerId === player.id && canEdit;
+          const target = isSelf ? null : player.userId ?? null;
+          const pick = (color: string, close = true) => { onDiceColor(target, color); if (close) setPickerId(null); };
+          return <div className="player-entry" key={player.id}>
+            <div className="player-row">
+              <img src={player.avatar} alt="" style={{ borderColor: player.color }} />
+              <div><strong>{player.name}{isSelf ? ' (vous)' : ''}</strong><span>{player.role}</span></div>
+              <button type="button" className="dice-color-swatch" style={{ background: diceColor, color: contrastTextColor(diceColor) }}
+                title={canEdit ? `Couleur de dés de ${player.name} — cliquer pour modifier` : `Couleur de dés de ${player.name}`}
+                aria-label={`Couleur de dés de ${player.name}`} aria-pressed={pickerOpen} disabled={!canEdit}
+                onClick={() => setPickerId(pickerOpen ? null : player.id)}>
+                <Dices size={12} />
+              </button>
+              <i className="status-dot online" />
+            </div>
+            {pickerOpen && <div className="dice-color-options">
+              {DICE_COLORS.map((color) => <button key={color} type="button" title={color} aria-label={`Couleur de dés ${color}`}
+                className={'dice-color-option' + (color.toLowerCase() === diceColor.toLowerCase() ? ' active' : '')}
+                style={{ background: color }} onClick={() => pick(color)} />)}
+              <label className="dice-color-custom" title="Couleur personnalisée">+
+                <input type="color" value={diceColor} aria-label="Couleur de dés personnalisée"
+                  onChange={(event) => pick(event.target.value, false)} />
+              </label>
+            </div>}
+          </div>;
+        })}
         {presence.length === 0 && <p className="empty-copy">Personne d'autre n'est connecté pour le moment.</p>}
       </div>
       <button className="primary-button players-invite" onClick={onInvite}><UserPlus size={15} />Inviter des joueurs</button>
@@ -121,7 +170,7 @@ function PlayersPanel({ room, presence, self, connected, onInvite }: { room: Roo
   </div>;
 }
 
-export default function GameRail({ room, user, presence, self, connected, activePanel, onPanel, onRoll, onSendMessage, onOpenCharacter, onInvite, onSaveNote, onDeleteNote, onJoinScene, onCreateScene, onEditScene, onActivateScene, onSceneSettings, onSearch, onExit, onAdmin }: GameRailProps) {
+export default function GameRail({ room, user, presence, self, connected, unreadRolls, unreadMessages, activePanel, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onInvite, onSaveNote, onDeleteNote, onJoinScene, onCreateScene, onEditScene, onActivateScene, onSceneSettings, onSearch, onExit, onAdmin }: GameRailProps) {
   const activeTab = tabs.find((tab) => tab.id === activePanel) || null;
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
@@ -235,7 +284,7 @@ export default function GameRail({ room, user, presence, self, connected, active
         {activeTab.id === 'characters' && <CharactersPanel room={room} connected={connected} presence={presence} onOpenCharacter={onOpenCharacter} />}
         {activeTab.id === 'journal' && <JournalPanel notes={room.notes ?? []} onSave={onSaveNote} onDelete={onDeleteNote} />}
         {activeTab.id === 'scenes' && <ScenePanel room={room} user={user} presence={presence} onJoinScene={onJoinScene} onCreateScene={onCreateScene} onEditScene={onEditScene} onActivateScene={onActivateScene} onSceneSettings={onSceneSettings} />}
-        {activeTab.id === 'players' && <PlayersPanel room={room} presence={presence} self={self} connected={connected} onInvite={onInvite} />}
+        {activeTab.id === 'players' && <PlayersPanel room={room} presence={presence} self={self} connected={connected} user={user} onInvite={onInvite} onDiceColor={onDiceColor} />}
       </div>
       <div
         className="game-panel-resize"
@@ -253,7 +302,8 @@ export default function GameRail({ room, user, presence, self, connected, active
         onClick={() => onPanel(activePanel === tab.id ? null : tab.id)}
       >
         <tab.icon size={19} strokeWidth={1.8} />
-        {tab.id === 'chat' && room.messages.length > 0 && <span className="game-rail-badge">{room.messages.length}</span>}
+        {tab.id === 'chat' && unreadMessages > 0 && <span className="game-rail-badge">{unreadMessages > 99 ? '99+' : unreadMessages}</span>}
+        {tab.id === 'dice' && unreadRolls > 0 && <span className="game-rail-badge">{unreadRolls > 99 ? '99+' : unreadRolls}</span>}
       </button>)}
       <span className="game-rail-divider" />
       <button className="game-rail-button" title="Rechercher (Ctrl+Espace)" aria-label="Rechercher" onClick={onSearch}><Search size={18} strokeWidth={1.8} /></button>

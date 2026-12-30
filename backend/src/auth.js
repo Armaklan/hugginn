@@ -212,6 +212,28 @@ export function deleteUser(userId) {
 }
 
 // ---------------------------------------------------------------------------
+// Couleur de dés (préférence persistée par utilisateur)
+// ---------------------------------------------------------------------------
+
+export function isValidDiceColor(color) {
+  return typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color);
+}
+
+export function setUserDiceColor(userId, color) {
+  const user = state.users.find((u) => u.id === userId);
+  if (!user) { const error = new Error('Utilisateur introuvable'); error.status = 404; throw error; }
+  if (!isValidDiceColor(color)) {
+    const error = new Error('Couleur de dés invalide (format #rrggbb attendu)');
+    error.status = 400;
+    throw error;
+  }
+  user.diceColor = color.toLowerCase();
+  scheduleSave();
+  // publicUser expose diceColor automatiquement (copie par spread sans passwordHash).
+  return publicUser(user);
+}
+
+// ---------------------------------------------------------------------------
 // Campagnes
 // ---------------------------------------------------------------------------
 

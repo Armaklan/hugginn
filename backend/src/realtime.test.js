@@ -56,6 +56,31 @@ function nextState(ws, predicate = () => true) {
   });
 }
 
+async function api(port, path, { method = 'GET', token, body } = {}) {
+  const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: response.status, body: await response.json().catch(() => ({})) };
+}
+
+function nextMessage(ws, predicate, description = 'Message WebSocket non reçu') {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { ws.off('message', handler); reject(new Error(description)); }, 4000);
+    function handler(raw) {
+      const message = JSON.parse(raw.toString());
+      if (predicate(message)) {
+        clearTimeout(timer); ws.off('message', handler); resolve(message);
+      }
+    }
+    ws.on('message', handler);
+  });
+}
+
 test('deux joueurs recoivent les mutations REST et WebSocket, puis le JSON est écrit', { timeout: 15000 }, async (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hugginn-realtime-'));
   const port = 39000 + Math.floor(Math.random() * 1000);
@@ -122,4 +147,88 @@ test('deux joueurs recoivent les mutations REST et WebSocket, puis le JSON est �
   assert.equal(editedElement.data.color, '#123456');
   assert.equal(editedElement.width, 420);
   assert.equal(editedElement.height, 240);
+});
+
+test('couleur de dés : présence enrichie, changement temps réel, droits MJ et jets', { timeout: 20000 }, async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hugginn-dice-realtime-'));
+  const port = 37000 + Math.floor(Math.random() * 1000);
+  const child = spawn(process.execPath, ['src/index.js'], { cwd: backendRoot, env: { ...process.env, PORT: String(port), DATA_DIR: directory, ADMIN_LOGIN: 'admin', ADMIN_PASSWORD: 'mot-de-passe-test' }, stdio: 'ignore' });
+  let admin;
+  let player;
+  t.after(async () => {
+    admin?.ws.close(); player?.ws.close();
+    if (child.exitCode === null) { child.kill('SIGTERM'); await once(child, 'exit').catch(() => undefined); }
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  await waitForHealth(port);
+  const adminToken = await login(port, 'admin', 'mot-de-passe-test');
+  const adminId = (await api(port, '/api/auth/me', { token: adminToken })).body.user.id;
+
+  // Campagne dédiée + joueur membre (requis pour ouvrir le WebSocket).
+  assert.equal((await api(port, '/api/admin/campaigns', { method: 'POST', token: adminToken, body: { id: 'integration', name: 'Intégration' } })).status, 201);
+  const created = await api(port, '/api/admin/users', { method: 'POST', token: adminToken, body: { displayName: 'Bob' } });
+  assert.equal(created.status, 201);
+  const playerId = created.body.user.id;
+  const playerToken = await login(port, created.body.user.login, created.body.generatedPassword);
+  assert.equal((await api(port, '/api/admin/campaigns/integration/members', { method: 'PUT', token: adminToken, body: { userIds: [playerId] } })).status, 200);
+
+  admin = await connect(port, 'Alice', adminToken);
+  player = await connect(port, 'Bob', playerToken);
+
+  // (a) init expose self.userId et self.diceColor, aussi dans presence[].
+  assert.equal(admin.initial.self.userId, adminId);
+  assert.equal(admin.initial.self.diceColor, '#d7b46a'); // couleur réservée au MJ
+  assert.equal(player.initial.self.userId, playerId);
+  assert.equal(player.initial.self.diceColor, '#7f9fb2'); // première teinte libre (index 0 réservé MJ)
+  assert.match(player.initial.self.diceColor, /^#[0-9a-f]{6}$/);
+  assert.equal(player.initial.presence.find((p) => p.userId === adminId).diceColor, '#d7b46a');
+  assert.equal(player.initial.presence.find((p) => p.userId === playerId).diceColor, '#7f9fb2');
+  // La couleur assignée à la connexion est persistée pour les reconnexions.
+  assert.equal((await api(port, '/api/auth/me', { token: playerToken })).body.user.diceColor, '#7f9fb2');
+
+  // (b) le joueur change sa couleur : broadcast 'presence' pour tout le monde.
+  const seenByAdmin = nextMessage(admin.ws, (m) => m.type === 'presence' && m.presence.some((p) => p.userId === playerId && p.diceColor === '#123456'), 'Présence du joueur non reçue par le MJ');
+  const seenByPlayer = nextMessage(player.ws, (m) => m.type === 'presence' && m.presence.some((p) => p.userId === playerId && p.diceColor === '#123456'), 'Présence du joueur non reçue par lui-même');
+  player.ws.send(JSON.stringify({ type: 'presence:diceColor', color: '#123456' }));
+  await seenByAdmin;
+  const presenceMessage = await seenByPlayer;
+  // La couleur de chat (presence.color) reste indépendante et inchangée.
+  assert.equal(presenceMessage.presence.find((p) => p.userId === playerId).color, player.initial.self.color);
+  assert.equal((await api(port, '/api/auth/me', { token: playerToken })).body.user.diceColor, '#123456');
+
+  // Couleur invalide : erreur explicite, format #rrggbb attendu.
+  const invalidColor = nextMessage(player.ws, (m) => m.type === 'error' && /Couleur de dés invalide \(format #rrggbb attendu\)/.test(m.error), 'Erreur de couleur invalide non reçue');
+  player.ws.send(JSON.stringify({ type: 'presence:diceColor', color: 'rouge' }));
+  await invalidColor;
+
+  // (c) un non-admin ne peut pas cibler un autre utilisateur.
+  const forbidden = nextMessage(player.ws, (m) => m.type === 'error' && m.error === 'Réservé au Maître du jeu', 'Erreur « Réservé au Maître du jeu » non reçue');
+  player.ws.send(JSON.stringify({ type: 'presence:diceColor', color: '#654321', userId: adminId }));
+  assert.equal((await forbidden).error, 'Réservé au Maître du jeu');
+
+  // Le MJ peut, lui, changer la couleur d'un joueur (persistance comprise).
+  const adminChange = nextMessage(player.ws, (m) => m.type === 'presence'
+    && m.presence.some((p) => p.userId === playerId && p.diceColor === '#abcdef')
+    && m.presence.some((p) => p.userId === adminId && p.diceColor === '#d7b46a'), 'Changement de couleur par le MJ non reçu');
+  admin.ws.send(JSON.stringify({ type: 'presence:diceColor', color: '#ABCDEF', userId: playerId }));
+  await adminChange;
+  assert.equal((await api(port, '/api/auth/me', { token: playerToken })).body.user.diceColor, '#abcdef');
+
+  // (d) le jet WebSocket porte la diceColor de la présence.
+  const rollSeen = nextState(player.ws, (state) => state.rolls.some((roll) => roll.author === 'Bob' && roll.diceColor === '#abcdef'), 'Jet avec diceColor non reçu');
+  player.ws.send(JSON.stringify({ type: 'roll', formula: '1d20' }));
+  const stateWithRoll = await rollSeen;
+  const roll = stateWithRoll.rolls.find((entry) => entry.author === 'Bob');
+  assert.equal(roll.diceColor, '#abcdef');
+  assert.equal(roll.color, player.initial.self.color); // couleur de chat inchangée
+  assert.equal(roll.formula, '1d20');
+  assert.ok(Array.isArray(roll.results));
+
+  // Jets HTTP : diceColor du body prioritaire, sinon préférence persistée du compte.
+  const httpRoll = await api(port, '/api/rooms/integration/rolls', { method: 'POST', token: playerToken, body: { formula: '2d6+3', author: 'Bob', diceColor: '#0A0B0C' } });
+  assert.equal(httpRoll.status, 201);
+  assert.equal(httpRoll.body.diceColor, '#0a0b0c');
+  const httpRollDefault = await api(port, '/api/rooms/integration/rolls', { method: 'POST', token: playerToken, body: { formula: '1d20', author: 'Bob' } });
+  assert.equal(httpRollDefault.status, 201);
+  assert.equal(httpRollDefault.body.diceColor, '#abcdef');
 });

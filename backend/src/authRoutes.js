@@ -6,6 +6,7 @@ import {
   listCampaigns, createCampaign, updateCampaign, deleteCampaign,
   setCampaignMembers, campaignsForUser, userCanAccessCampaign,
   listTemplates, createTemplate, deleteTemplate,
+  setUserDiceColor,
 } from './auth.js';
 
 export const authRouter = Router();
@@ -58,6 +59,15 @@ authRouter.get('/me', requireAuth, (req, res) => {
 
 authRouter.get('/campaigns', requireAuth, (req, res) => {
   res.json(campaignsForUser(req.user));
+});
+
+// Repli HTTP quand le WebSocket est coupé : le frontend appelle
+// PATCH /api/auth/me/dice-color avec le body { "color": "#rrggbb" }.
+authRouter.patch('/me/dice-color', requireAuth, (req, res, next) => {
+  try {
+    const user = setUserDiceColor(req.user.id, req.body?.color);
+    res.json({ user });
+  } catch (error) { next(error); }
 });
 
 // ---------------------------------------------------------------------------

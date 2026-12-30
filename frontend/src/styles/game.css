@@ -3,7 +3,7 @@
 
 .game-shell{display:block}
 .game-main{position:relative}
-.game-board-column{height:100%;padding:10px 12px}
+.game-board-column{position:relative;height:100%;padding:10px 12px}
 .game-panel .nav-label{padding:0 2px}
 .game-panel .scene-list{max-height:none}
 

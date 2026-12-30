@@ -73,16 +73,26 @@ export interface ChatMessage {
   createdAt: string;
 }
 
+export interface DiceRollGroup {
+  count: number;
+  sides: number;
+  sign: number;
+  results: number[];
+}
+
 export interface DiceRoll {
   id: string;
   author: string;
   avatar: string;
   color: string;
   formula: string;
+  groups?: DiceRollGroup[];
   results: number[];
   modifier: number;
   total: number;
   createdAt: string;
+  /** Couleur des dés 3D du lanceur au moment du jet. */
+  diceColor?: string;
 }
 
 export interface JournalNote {
@@ -134,6 +144,10 @@ export interface Presence {
   role: string;
   avatar: string;
   color: string;
+  /** Couleur des dés 3D de ce joueur (persistée sur son compte). */
+  diceColor: string;
+  /** Identifiant du compte utilisateur (null pour les clients anonymes/API). */
+  userId?: string | null;
   cursor?: { x: number; y: number } | null;
   sceneId?: string | null;
 }
@@ -161,6 +175,7 @@ export interface User {
   role: UserRole;
   campaignIds: string[];
   createdAt: string;
+  diceColor?: string;
 }
 
 export interface Campaign {

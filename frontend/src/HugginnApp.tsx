@@ -2,16 +2,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { AlertCircle, Check, Dices, Grid3X3, Hand, Image, Maximize2, Minus, MousePointer2, Pencil, Plus, Redo2, Square, StickyNote, Trash2, Type, Undo2, X } from 'lucide-react';
 import Board from './components/Board';
+import DiceOverlay from './components/DiceOverlay';
 import GameRail, { type RailPanel } from './components/GameRail';
 import SearchPalette, { type SearchResult } from './components/SearchPalette';
 import { CharacterModal, ElementModal, InviteModal, LibraryModal, type LibraryAsset } from './components/Modals';
 import SceneModal from './components/SceneModal';
-import { activateSceneRequest, apiRequest, createElement, createSceneRequest, deleteElementRequest, deleteNoteRequest, getRoom, replaceElementsRequest, rollRequest, saveNoteRequest, socketUrl, updateBoardRequest, updateElementRequest, updateSceneRequest, type NotePayload } from './api';
+import { activateSceneRequest, apiRequest, createElement, createSceneRequest, deleteElementRequest, deleteNoteRequest, getRoom, replaceElementsRequest, rollRequest, saveNoteRequest, socketUrl, updateBoardRequest, updateDiceColorRequest, updateElementRequest, updateSceneRequest, type NotePayload } from './api';
 import type { ScenePayload } from './api';
+import { isValidDiceColor } from './diceColors';
 import { createDemoRoom } from './demo';
 import { resolveInit } from './sceneSync';
 import { expandBoardForElement, expandBoardForElements } from './boardGeometry';
-import type { BoardElement, Camera, Character, DiceRoll, JournalNote, Presence, RoomState, Tool, ToastMessage, User } from './types';
+import type { BoardElement, Camera, Character, ChatMessage, DiceRoll, JournalNote, Presence, RoomState, Tool, ToastMessage, User } from './types';
 import './styles.css';
 
 type ModalType = 'invite' | 'library' | 'character' | 'element' | null;
@@ -49,6 +51,9 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const [camera, setCamera] = useState<Camera>({ x: 30, y: 25, scale: 0.65 });
   const [fitSignal, setFitSignal] = useState(0);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [throwQueue, setThrowQueue] = useState<DiceRoll[]>([]);
+  const [unreadRolls, setUnreadRolls] = useState(0);
+  const [unreadMessages, setUnreadMessages] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
@@ -58,12 +63,29 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const pastRef = useRef<BoardElement[][]>([]);
   const futureRef = useRef<BoardElement[][]>([]);
   const lastRollIdRef = useRef<string | null>(null);
+  const lastMessageIdRef = useRef<string | null>(null);
+  const activePanelRef = useRef<RailPanel | null>(null);
+  activePanelRef.current = activePanel;
+  const selfRef = useRef<Presence | null>(null);
+  selfRef.current = self;
   const cursorLastRef = useRef(0);
 
   const notify = useCallback((text: string, kind: 'success' | 'info' | 'error' = 'info') => {
     const id = Date.now() + Math.random();
     setToasts((current) => [...current.slice(-3), { id, text, kind }]);
     window.setTimeout(() => setToasts((current) => current.filter((toast) => toast.id !== id)), 3600);
+  }, []);
+
+  // File des jets à animer en 3D au-dessus de la scène (un à la fois, max 5 en attente).
+  const enqueueThrow = useCallback((diceRoll: DiceRoll) => {
+    setThrowQueue((current) => [...current.slice(-4), diceRoll]);
+  }, []);
+
+  // Ouvrir un panel marque ses notifications comme lues.
+  const handlePanel = useCallback((panel: RailPanel | null) => {
+    setActivePanel(panel);
+    if (panel === 'dice') setUnreadRolls(0);
+    if (panel === 'chat') setUnreadMessages(0);
   }, []);
 
   const send = useCallback((payload: Record<string, unknown>) => {
@@ -128,18 +150,43 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
           }
           receiveRoom(payload.state); setPresence(payload.presence || []); setConnected(true);
           lastRollIdRef.current = payload.state.rolls?.[payload.state.rolls.length - 1]?.id || null;
+          lastMessageIdRef.current = payload.state.messages?.[payload.state.messages.length - 1]?.id || null;
         } else if (payload.type === 'state') {
           const latestRoll = payload.state.rolls?.[payload.state.rolls.length - 1] as DiceRoll | undefined;
           if (latestRoll && latestRoll.id !== lastRollIdRef.current) {
             lastRollIdRef.current = latestRoll.id;
-            if (roomRef.current) notify(latestRoll.author + ' a obtenu ' + latestRoll.total + ' · ' + latestRoll.formula, 'success');
+            if (roomRef.current) {
+              notify(latestRoll.author + ' a obtenu ' + latestRoll.total + ' · ' + latestRoll.formula, 'success');
+              enqueueThrow(latestRoll);
+              // Badge « non lu » sur l'icône dés : panel fermé et jet d'un autre joueur.
+              if (activePanelRef.current !== 'dice' && latestRoll.author !== (selfRef.current?.name || user.displayName)) {
+                setUnreadRolls((count) => count + 1);
+              }
+            }
+          }
+          const latestMessage = payload.state.messages?.[payload.state.messages.length - 1] as ChatMessage | undefined;
+          if (latestMessage && latestMessage.id !== lastMessageIdRef.current) {
+            lastMessageIdRef.current = latestMessage.id;
+            // Badge « non lu » sur l'icône chat : panel fermé et message d'un autre.
+            if (roomRef.current && activePanelRef.current !== 'chat' && latestMessage.author !== (selfRef.current?.name || user.displayName)) {
+              setUnreadMessages((count) => count + 1);
+            }
           }
           receiveRoom(payload.state);
         } else if (payload.type === 'scene:activated') {
           notify(`${payload.by || 'Le MJ'} a activé « ${payload.sceneName} ». Tous les joueurs sont déplacés.`, 'info');
         } else if (payload.type === 'scene:changed') {
           if (payload.reason === 'visibility') notify(`Cette scène n’est plus accessible. Retour à « ${payload.sceneName} ».`, 'info');
-        } else if (payload.type === 'presence') setPresence(payload.presence || []);
+        } else if (payload.type === 'presence') {
+          const nextPresence = (payload.presence || []) as Presence[];
+          setPresence(nextPresence);
+          // Garde « self » aligné sur la présence diffusée (couleur de dés, nom, rôle…).
+          setSelf((current) => {
+            if (!current) return current;
+            const me = nextPresence.find((player) => player.id === current.id);
+            return me ? { ...current, name: me.name, role: me.role, avatar: me.avatar, color: me.color, diceColor: me.diceColor, userId: me.userId } : current;
+          });
+        }
         else if (payload.type === 'cursor') setPresence((current) => current.map((player) => player.id === payload.id ? { ...player, cursor: payload.cursor } : player));
         else if (payload.type === 'error') notify(payload.error || 'Erreur de synchronisation', 'error');
       };
@@ -151,7 +198,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     };
     connect();
     return () => { disposed = true; socketGenerationRef.current += 1; if (reconnectTimer) window.clearTimeout(reconnectTimer); wsRef.current?.close(); wsRef.current = null; };
-  }, [notify, roomId, user.displayName, receiveRoom]);
+  }, [notify, roomId, user.displayName, receiveRoom, enqueueThrow]);
 
   const remember = useCallback(() => {
     const current = roomRef.current;
@@ -278,14 +325,28 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
 
   const roll = useCallback((formula: string) => {
     if (!send({ type: 'roll', formula })) {
-      rollRequest(roomId, formula, self?.name || user.displayName).then((result) => {
+      rollRequest(roomId, formula, self?.name || user.displayName, self?.diceColor).then((result) => {
         const diceRoll = result as DiceRoll;
         lastRollIdRef.current = diceRoll.id;
         setRoom((current) => current ? { ...current, rolls: [...current.rolls, diceRoll] } : current);
         notify(diceRoll.author + ' a obtenu ' + diceRoll.total + ' · ' + diceRoll.formula, 'success');
+        enqueueThrow(diceRoll);
       }).catch((error) => notify(error.message, 'error'));
     }
-  }, [send, self, notify, user.displayName, roomId]);
+  }, [send, self, notify, user.displayName, roomId, enqueueThrow]);
+
+  // Couleur de dés : soi-même, ou n'importe quel joueur pour le MJ (admin).
+  const changeDiceColor = useCallback((targetUserId: string | null, color: string) => {
+    if (!isValidDiceColor(color)) return;
+    const normalized = color.toLowerCase();
+    setPresence((current) => current.map((player) => (targetUserId ? player.userId === targetUserId : player.id === self?.id) ? { ...player, diceColor: normalized } : player));
+    setSelf((current) => current && !targetUserId ? { ...current, diceColor: normalized } : current);
+    if (send({ type: 'presence:diceColor', color: normalized, ...(targetUserId ? { userId: targetUserId } : {}) })) return;
+    // Repli HTTP : persiste la couleur du compte (appliquée à la reconnexion).
+    updateDiceColorRequest(normalized)
+      .then(() => notify('Couleur de dés enregistrée — appliquée à la reconnexion.', 'success'))
+      .catch((error) => notify(error.message, 'error'));
+  }, [self, send, notify]);
 
   const sendChat = useCallback((text: string) => {
     const optimistic = { id: makeId(), author: self?.name || user.displayName, avatar: self?.avatar || '/avatars/lyra.svg', color: self?.color || '#d7b46a', text, createdAt: new Date().toISOString() };
@@ -430,6 +491,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       <section className="board-column game-board-column">
         <div className="board-toolbar"><div className="tool-group"><ToolButton icon={MousePointer2} label="Sélection (V)" active={tool === 'select'} onClick={() => setTool('select')} /><ToolButton icon={Hand} label="Déplacer la vue (H)" active={tool === 'pan'} onClick={() => setTool('pan')} /><span className="toolbar-divider" /><ToolButton icon={Pencil} label="Dessiner (D)" active={tool === 'draw'} onClick={() => setTool('draw')} /><ToolButton icon={Square} label="Forme (R)" active={tool === 'shape'} onClick={() => setTool('shape')} /><ToolButton icon={StickyNote} label="Note (N)" active={tool === 'note'} onClick={() => setTool('note')} /><ToolButton icon={Type} label="Texte (T)" active={tool === 'text'} onClick={() => setTool('text')} /><ToolButton icon={Image} label="Image / bibliothèque (I)" active={tool === 'image'} onClick={() => { setTool('image'); setModal('library'); }} /><span className="toolbar-divider" /><ToolButton icon={Trash2} label="Supprimer la sélection (Suppr)" disabled={!selectedId} onClick={() => selectedId && deleteElement(selectedId)} /></div><div className="tool-group toolbar-right"><ToolButton icon={Undo2} label="Annuler (Ctrl+Z)" onClick={undo} /><ToolButton icon={Redo2} label="Rétablir (Ctrl+Maj+Z)" onClick={redo} /><span className="toolbar-divider" /><ToolButton icon={Grid3X3} label="Afficher ou masquer la grille" active={room.board.gridVisible} onClick={() => updateBoard({ gridVisible: !room.board.gridVisible })} /><ToolButton icon={Maximize2} label="Ajuster la carte à l’écran" onClick={() => setFitSignal((value) => value + 1)} /></div></div>
         <Board key={room.sceneId || 'no-scene'} room={room} tool={tool} onToolChange={setTool} selectedId={selectedId} onSelect={setSelectedId} camera={camera} onCameraChange={setCamera} fitSignal={fitSignal} presence={presence} self={self} onAddElement={addElement} onUpdateElement={updateElement} onEditElement={openElement} onOpenLibrary={() => setModal('library')} onDropFiles={handleFiles} onDropAsset={(asset, point) => addAsset({ id: makeId(), name: asset.label || 'Élément importé', src: asset.src, kind: asset.kind === 'token' || asset.type === 'token' ? 'token' : 'image', label: asset.label, color: asset.color }, point)} onCursor={handleCursor} onNotify={notify} />
+        {throwQueue.length > 0 && <DiceOverlay key={throwQueue[0].id} roll={throwQueue[0]} onDone={() => setThrowQueue((current) => current.slice(1))} />}
         <div className="board-statusbar"><div><span className={'status-dot ' + (connected ? 'online' : '')} /><span>{connected ? 'Synchronisé en temps réel' : 'Mode hors ligne'}</span><i /><span>{room.elements.length} éléments</span><i /><span>Grille {room.board.gridSize} px</span><i /><span>{room.scene}</span></div><div className="zoom-controls"><button onClick={() => zoomBy(0.85)} title="Zoom arrière"><Minus size={14} /></button><button className="zoom-value" onClick={() => setFitSignal((value) => value + 1)}>{Math.round(camera.scale * 100)}%</button><button onClick={() => zoomBy(1.18)} title="Zoom avant"><Plus size={14} /></button><span className="toolbar-divider" /><button onClick={() => setFitSignal((value) => value + 1)} title="Ajuster"><Maximize2 size={14} /></button></div></div>
       </section>
 
@@ -444,8 +506,8 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
 
       <GameRail
         room={room} user={user} presence={presence} self={self} connected={connected}
-        activePanel={activePanel} onPanel={setActivePanel}
-        onRoll={roll} onSendMessage={sendChat} onOpenCharacter={openCharacter}
+        activePanel={activePanel} onPanel={handlePanel} unreadRolls={unreadRolls} unreadMessages={unreadMessages}
+        onRoll={roll} onDiceColor={changeDiceColor} onSendMessage={sendChat} onOpenCharacter={openCharacter}
         onInvite={() => setModal('invite')}
         onSaveNote={saveNote} onDeleteNote={deleteNote}
         onJoinScene={joinScene}

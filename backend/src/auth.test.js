@@ -176,3 +176,94 @@ test('WebSocket refuse les connexions sans jeton ou sans accès à la campagne',
   });
   adminWs.close();
 });
+
+test('setUserDiceColor : validation, minuscules, persistance et erreurs', { timeout: 20000 }, async (t) => {
+  // Import direct du module dans un DATA_DIR temporaire isolé (le fichier ne
+  // charge auth.js qu'ici, via import dynamique après avoir posé l'env).
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hugginn-dice-color-'));
+  const previousDataDir = process.env.DATA_DIR;
+  process.env.DATA_DIR = directory;
+  const auth = await import('./auth.js');
+  if (previousDataDir === undefined) delete process.env.DATA_DIR;
+  else process.env.DATA_DIR = previousDataDir;
+  t.after(() => {
+    auth.flushAuth();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+
+  // --- isValidDiceColor : format #rrggbb strict ---
+  assert.equal(auth.isValidDiceColor('#a1b2c3'), true);
+  assert.equal(auth.isValidDiceColor('#A1B2C3'), true);
+  assert.equal(auth.isValidDiceColor('a1b2c3'), false);
+  assert.equal(auth.isValidDiceColor('#a1b2c'), false);
+  assert.equal(auth.isValidDiceColor('#a1b2c34'), false);
+  assert.equal(auth.isValidDiceColor('#a1b2cg'), false);
+  assert.equal(auth.isValidDiceColor(123456), false);
+  assert.equal(auth.isValidDiceColor(null), false);
+  assert.equal(auth.isValidDiceColor(undefined), false);
+
+  // --- Mise à jour valide : retournée en minuscules, sans passwordHash ---
+  const { user } = auth.createUser({ displayName: 'Léa Dés', password: 'mot-de-passe-test' });
+  const updated = auth.setUserDiceColor(user.id, '#A1B2C3');
+  assert.equal(updated.id, user.id);
+  assert.equal(updated.diceColor, '#a1b2c3');
+  assert.equal(updated.passwordHash, undefined);
+  assert.equal(updated.login, user.login);
+
+  // Persistance réelle dans auth.json.
+  auth.flushAuth();
+  const saved = JSON.parse(fs.readFileSync(path.join(directory, 'auth.json'), 'utf8'));
+  assert.equal(saved.users.find((u) => u.id === user.id).diceColor, '#a1b2c3');
+
+  // --- Couleur invalide : erreur 400, aucune modification ---
+  for (const bad of ['rouge', '#12345', '#1234567', '', undefined, 42]) {
+    assert.throws(
+      () => auth.setUserDiceColor(user.id, bad),
+      (error) => {
+        assert.equal(error.status, 400);
+        assert.match(error.message, /Couleur de dés invalide \(format #rrggbb attendu\)/);
+        return true;
+      },
+    );
+  }
+  assert.equal(auth.listUsers().find((u) => u.id === user.id).diceColor, '#a1b2c3');
+
+  // --- Utilisateur inconnu : erreur 404 ---
+  assert.throws(
+    () => auth.setUserDiceColor('utilisateur-inconnu', '#123456'),
+    (error) => {
+      assert.equal(error.status, 404);
+      assert.equal(error.message, 'Utilisateur introuvable');
+      return true;
+    },
+  );
+});
+
+test('couleur de dés via la route de repli PATCH /api/auth/me/dice-color', { timeout: 20000 }, async (t) => {
+  const { port, directory } = await startServer(t);
+  const adminLogin = await login(port, 'chef', 'secret-admin');
+  const adminToken = adminLogin.body.token;
+  const adminId = adminLogin.body.user.id;
+
+  // Sans session : refusé.
+  assert.equal((await api(port, '/api/auth/me/dice-color', { method: 'PATCH', body: { color: '#123456' } })).status, 401);
+
+  // Couleur valide : retournée en minuscules, puis relue via /api/auth/me.
+  const updated = await api(port, '/api/auth/me/dice-color', { method: 'PATCH', token: adminToken, body: { color: '#A1B2C3' } });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.user.diceColor, '#a1b2c3');
+  assert.equal(updated.body.user.passwordHash, undefined);
+  const me = await api(port, '/api/auth/me', { token: adminToken });
+  assert.equal(me.body.user.diceColor, '#a1b2c3');
+
+  // Persistance disque (le serveur sauvegarde de façon différée).
+  await sleep(250);
+  const saved = JSON.parse(fs.readFileSync(path.join(directory, 'auth.json'), 'utf8'));
+  assert.equal(saved.users.find((u) => u.id === adminId).diceColor, '#a1b2c3');
+
+  // Couleur invalide : 400 explicite, ancienne valeur conservée.
+  const invalid = await api(port, '/api/auth/me/dice-color', { method: 'PATCH', token: adminToken, body: { color: 'rouge' } });
+  assert.equal(invalid.status, 400);
+  assert.match(invalid.body.error, /Couleur de dés invalide \(format #rrggbb attendu\)/);
+  assert.equal((await api(port, '/api/auth/me', { token: adminToken })).body.user.diceColor, '#a1b2c3');
+});
