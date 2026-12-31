@@ -33,6 +33,8 @@ Le rail latéral permet d’ouvrir **plusieurs panneaux simultanément** (chat, 
 
 Les touches **F1 à F8** basculent respectivement **Chat**, **Tour à dés**, **Personnages**, **Journal**, **Scène**, **Joueurs**, **Musique** et **Macro** (ce dernier réservé au MJ, masqué pour les joueurs). Ces panels peuvent aussi être ouverts ou fermés depuis la palette de recherche.
 
+Les raccourcis des outils du tableau (`V`, `H`, `D`, `N`, `T`, `R`, `G`, `C`, `L`) ne sont pris en compte que lorsque le focus est dans le tableau blanc. Cliquez dans sa zone pour les réactiver après avoir utilisé un panel ; ils ne modifient plus l’outil actif depuis une feuille de personnage ou un autre panel.
+
 La palette **Ctrl+Espace** recherche les panels, les personnages, les éléments de la scène consultée, les scènes, les notes du journal et les **musiques**. Sélectionner un élément, notamment une image, **centre le viewport sur cet élément sans modifier le zoom**. Une scène propose **Afficher** pour la consulter individuellement ; un administrateur dispose aussi de **Activer** pour la diffuser à toute la campagne (une scène privée doit d’abord être rendue publique). Une musique propose **Ouvrir le panel Musique** pour tous, et pour l’administrateur **Diffuser pour toute la table** — ou **Arrêter la diffusion** si la piste est déjà en cours — qui lance la lecture directement depuis la palette.
 
 Dans la palette, **↑ / ↓** parcourt les propositions en ignorant celles qui sont désactivées, avec bouclage aux deux extrémités. **Entrée** valide la proposition active et **Échap** ferme la palette. Le focus reste dans le champ de recherche : les caractères saisis après une navigation prolongent la requête.

@@ -157,3 +157,55 @@ test('simple clic sans mouvement : aucune synchro de position', async () => {
   assert.equal(calls.filter((call) => call.sync === true).length, 0, 'un clic ne déplace rien');
   await view.unmount();
 });
+
+test('le viewport est focusable et prend le focus au clic, puis le cède à un panel', async () => {
+  const view = await render(React.createElement(Board, boardProps(baseRoom)));
+  const viewport = view.container.querySelector('.board-viewport');
+  const panelButton = document.createElement('button');
+  panelButton.textContent = 'Fiche de personnage';
+  document.body.appendChild(panelButton);
+  try {
+    assert.equal(viewport.tabIndex, 0);
+    panelButton.focus();
+    assert.equal(document.activeElement, panelButton);
+
+    await act(async () => {
+      pointer(viewport, 'pointerdown', { x: 20, y: 20, id: 11 });
+      pointer(viewport, 'pointerup', { x: 20, y: 20, buttons: 0, id: 11 });
+    });
+    assert.equal(document.activeElement, viewport, 'un clic dans le board lui donne le focus');
+
+    panelButton.focus();
+    assert.equal(document.activeElement, panelButton);
+    assert.equal(viewport.contains(document.activeElement), false, 'le focus dans un panel sort du board');
+  } finally {
+    panelButton.remove();
+    await view.unmount();
+  }
+});
+
+test('Espace n’active le déplacement du board que lorsque le viewport a le focus', async () => {
+  const view = await render(React.createElement(Board, boardProps(baseRoom)));
+  const viewport = view.container.querySelector('.board-viewport');
+  const panelButton = document.createElement('button');
+  document.body.appendChild(panelButton);
+  const space = () => new window.KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true });
+  try {
+    panelButton.focus();
+    const outsideEvent = space();
+    await act(async () => { panelButton.dispatchEvent(outsideEvent); });
+    assert.equal(outsideEvent.defaultPrevented, false);
+    assert.equal(viewport.classList.contains('space-pressed'), false);
+
+    viewport.focus();
+    const boardEvent = space();
+    await act(async () => { viewport.dispatchEvent(boardEvent); });
+    assert.equal(boardEvent.defaultPrevented, true);
+    assert.equal(viewport.classList.contains('space-pressed'), true);
+    await act(async () => { viewport.dispatchEvent(new window.KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true })); });
+    assert.equal(viewport.classList.contains('space-pressed'), false);
+  } finally {
+    panelButton.remove();
+    await view.unmount();
+  }
+});

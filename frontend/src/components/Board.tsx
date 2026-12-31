@@ -10,6 +10,7 @@ import { createLinkElement } from '../elementLinks';
 import { cloneElement } from '../elementClipboard';
 import { SHAPE_DEFAULT_STROKE_WIDTH, shapePreset } from '../shapes';
 import { boardColorDefaults, normalizeBoardColors, type BoardColors } from '../boardColors';
+import { isBoardFocused } from '../boardShortcuts';
 import { gaugeFilledCount, gaugeSegmentCount, nextGaugeFilled } from '../gauge';
 import { notePreview } from '../journalPreview';
 import type { BoardBounds, BoardCenterRequest, BoardElement, Camera, ElementPatch, Presence, RoomState, Tool } from '../types';
@@ -100,6 +101,8 @@ export default function Board({ room, tool, onToolChange, shapePresetId, boardCo
   useEffect(() => { if (tool !== 'link') setLinkFrom(null); }, [tool]);
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
+      // Espace et Échap sont des raccourcis du board, pas des raccourcis globaux.
+      if (!isBoardFocused()) return;
       const target = event.target as HTMLElement;
       // Ne pas voler l'Espace aux zones de saisie, y compris les éditeurs
       // rich text en contenteditable (journal Crepe) : même garde-fou que
@@ -388,7 +391,7 @@ export default function Board({ room, tool, onToolChange, shapePresetId, boardCo
     height: Math.abs(rectDraft.current.y - rectDraft.start.y),
   } : null;
 
-  return <div ref={viewportRef} className={'board-viewport tool-' + tool + (spacePressed ? ' space-pressed' : '') + (dropActive ? ' is-dragging-file' : '')} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerUp} onPointerLeave={() => onCursor(null)} onWheel={handleWheel} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropActive(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropActive(false); }} onDrop={handleDrop}>
+  return <div ref={viewportRef} tabIndex={0} aria-label="Tableau blanc" className={'board-viewport tool-' + tool + (spacePressed ? ' space-pressed' : '') + (dropActive ? ' is-dragging-file' : '')} onPointerDownCapture={(event) => event.currentTarget.focus()} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerUp} onPointerLeave={() => onCursor(null)} onWheel={handleWheel} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropActive(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropActive(false); }} onDrop={handleDrop}>
     <div className="board-world" style={{ width: size.width, height: size.height, background: room.board.backgroundColor, transform: worldTransform }}>
       {room.board.background && <img className="board-background" src={authenticatedFileUrl(room.board.background)} alt={`Carte de ${room.scene}`} draggable={false} style={{ left: -origin.x, top: -origin.y, width: room.board.width, height: room.board.height }} />}
       {room.board.gridVisible && <div className="board-grid" style={{ backgroundSize: room.board.gridSize + 'px ' + room.board.gridSize + 'px', backgroundPosition: (-origin.x) + 'px ' + (-origin.y) + 'px' }} />}

@@ -19,6 +19,7 @@ import type { ScenePayload } from './api';
 import { isValidDiceColor } from './diceColors';
 import { clampVolume, loadMusicVolume, saveMusicVolume } from './musicUtils';
 import { loadBoardColors, saveBoardColors, type BoardColors } from './boardColors';
+import { getBoardToolShortcut } from './boardShortcuts';
 import { createDemoRoom } from './demo';
 import { resolveInit } from './sceneSync';
 import { expandBoardForElement, expandBoardForElements } from './boardGeometry';
@@ -1183,11 +1184,9 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       }
       if ((event.key === 'Delete' || event.key === 'Backspace') && selectedIds.length) { event.preventDefault(); deleteElements(selectedIds); return; }
       if (event.key === 'Escape') { if (!modal) { setSelectedIds([]); setEditingElementId(null); } return; }
-      // Les raccourcis d'outils à touche seule ignorent toute combinaison avec
-      // Ctrl/Cmd/Alt : sinon Ctrl+C déclenchait l'outil Carte au lieu de copier.
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
-      const shortcuts: Record<string, Tool> = { v: 'select', h: 'pan', d: 'draw', n: 'note', t: 'text', r: 'shape', g: 'gauge', c: 'card', l: 'link' };
-      const nextTool = shortcuts[event.key.toLowerCase()];
+      // Les outils ne réagissent que lorsque le viewport du tableau a le focus.
+      // Les combinaisons Ctrl/Cmd/Alt restent réservées aux autres actions.
+      const nextTool = getBoardToolShortcut(event);
       if (nextTool) setTool(nextTool);
     };
     window.addEventListener('keydown', handler); return () => window.removeEventListener('keydown', handler);
