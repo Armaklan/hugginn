@@ -133,7 +133,10 @@ function sendState(ws, notifySceneChange = false) {
   if (notifySceneChange && previousSceneId !== state.sceneId) {
     send(ws, { type: 'scene:changed', sceneId: state.sceneId, sceneName: state.scene, reason: 'visibility' });
   }
-  send(ws, { type: 'state', state });
+  // `ack` = dernière séquence de mutation (element:update / elements:patch) que
+  // CE client a fait traiter avec succès. Le client s'en sert pour ne pas laisser
+  // l'écho de ses propres envois écraser ses patchs optimistes pas encore confirmés.
+  send(ws, { type: 'state', state, ack: ws.lastSeq || 0 });
 }
 
 function broadcastState(room, sceneId = null, notifySceneChange = false) {
@@ -578,6 +581,8 @@ wss.on('connection', (ws, request) => {
   ws.user = user;
   ws.fullAccess = request.wsFullAccess;
   ws.sceneId = request.wsSceneId;
+  // Dernière séquence de mutation confirmée pour CETTE connexion (voir sendState).
+  ws.lastSeq = 0;
 
   const hadValidDiceColor = Boolean(user && isValidDiceColor(user.diceColor));
   const diceColor = assignDiceColor(room, user, id);
@@ -632,11 +637,17 @@ wss.on('connection', (ws, request) => {
         }
         case 'element:update': {
           const scene = sceneForSocket(ws, message.sceneId);
-          updateElement(room, message.id, message.patch || {}, scene.id); broadcastState(room, scene.id); break;
+          updateElement(room, message.id, message.patch || {}, scene.id);
+          // Séquence confirmée uniquement après succès : une mutation rejetée
+          // (élément verrouillé…) ne doit jamais être accusée réception.
+          if (Number.isFinite(message.seq) && message.seq > ws.lastSeq) ws.lastSeq = message.seq;
+          broadcastState(room, scene.id); break;
         }
         case 'elements:patch': {
           const scene = sceneForSocket(ws, message.sceneId);
-          patchElements(room, message.patches, scene.id); broadcastState(room, scene.id); break;
+          patchElements(room, message.patches, scene.id);
+          if (Number.isFinite(message.seq) && message.seq > ws.lastSeq) ws.lastSeq = message.seq;
+          broadcastState(room, scene.id); break;
         }
         case 'element:delete': {
           const scene = sceneForSocket(ws, message.sceneId);
@@ -725,7 +736,12 @@ wss.on('connection', (ws, request) => {
         }
         default: send(ws, { type: 'error', error: 'Type de message inconnu' });
       }
-    } catch (error) { send(ws, { type: 'error', error: error.message }); }
+    } catch (error) {
+      // L'erreur porte le `seq` de la mutation fautive : le client retire ses
+      // patchs optimistes correspondants et se resynchronise.
+      const seq = Number.isFinite(message?.seq) ? message.seq : undefined;
+      send(ws, { type: 'error', error: error.message, ...(seq !== undefined ? { seq } : {}) });
+    }
   });
 
   ws.on('close', () => {

@@ -21,7 +21,7 @@ import { clampVolume, loadMusicVolume, saveMusicVolume } from './musicUtils';
 import { createDemoRoom } from './demo';
 import { resolveInit } from './sceneSync';
 import { expandBoardForElement, expandBoardForElements } from './boardGeometry';
-import { applyElementPatches, applyTransientPatches, updateTransientPatches, type TransientPatches } from './roomPatches';
+import { applyElementPatches, applyPendingPatches, confirmPendingPatches, dropPendingSeq, recordPendingPatches, type PendingPatches } from './roomPatches';
 import { reorderElements, type ZOrderMode } from './elementOrders';
 import { expandIdsToGroups, groupPatches, ungroupPatches } from './elementGroups';
 import { createLinkElement, planCascadeDelete } from './elementLinks';
@@ -108,9 +108,13 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const selfRef = useRef<Presence | null>(null);
   selfRef.current = self;
   const cursorLastRef = useRef(0);
-  // Patchs d'un glisser/redimensionnement local en cours (non synchronisés) :
-  // réappliqués sur les états entrants jusqu'au relâchement (voir roomPatches).
-  const transientPatchesRef = useRef<TransientPatches>(new Map());
+  // Patchs optimistes en attente de confirmation serveur (seq = 0 : geste en
+  // cours non envoyé). Réappliqués sur les états entrants jusqu'à l'ack du
+  // serveur, pour que l'écho de nos propres envois ne fasse pas « reculer »
+  // l'élément (voir roomPatches.ts).
+  const pendingPatchesRef = useRef<PendingPatches>(new Map());
+  // Séquence de mutation courante, propre à la connexion WebSocket (reset à chaque connexion).
+  const mutationSeqRef = useRef(0);
 
   const notify = useCallback((text: string, kind: 'success' | 'info' | 'error' = 'info') => {
     const id = Date.now() + Math.random();
@@ -298,13 +302,13 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     openPanel(panel);
   }, [openPanel, user.role]);
 
-  const receiveRoom = useCallback((next: RoomState) => {
+  const receiveRoom = useCallback((next: RoomState, ack = 0) => {
     const previous = roomRef.current;
     if (previous && next.revision < previous.revision) return;
     const sceneChanged = Boolean(previous && previous.sceneId !== next.sceneId);
     if (sceneChanged) {
       // Un board est propre à sa scène : aucun état transitoire ne doit traverser.
-      transientPatchesRef.current.clear();
+      pendingPatchesRef.current.clear();
       pastRef.current = [];
       futureRef.current = [];
       setSelectedIds([]);
@@ -326,10 +330,12 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     });
     setActiveCardId((current) => current && !next.elements.some((element) => element.id === current) ? null : current);
     setEditingElementId((current) => current && !next.elements.some((element) => element.id === current) ? null : current);
-    // Un glisser local n'est synchronisé qu'au relâchement : une diffusion
-    // reçue pendant le geste (action d'un autre joueur) ne doit pas déplacer
-    // l'élément sous la souris — on réapplique les patchs en cours.
-    next = applyTransientPatches(next, transientPatchesRef.current);
+    // Les patchs confirmés par le serveur (ack) sont retirés ; les autres —
+    // geste en cours ou envois pas encore accusés réception — sont réappliqués
+    // par-dessus l'état entrant : l'écho de nos propres envois ne fait plus
+    // « reculer » l'élément, et les changements des autres joueurs passent.
+    confirmPendingPatches(pendingPatchesRef.current, ack);
+    next = applyPendingPatches(next, pendingPatchesRef.current);
     currentSceneIdRef.current = next.sceneId;
     setRoom((current) => !current || next.revision >= current.revision ? next : current);
   }, []);
@@ -353,6 +359,9 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       let socket: WebSocket;
       try { socket = new WebSocket(socketUrl(roomId, user.displayName, currentSceneIdRef.current)); } catch { reconnectTimer = window.setTimeout(connect, 2000); return; }
       wsRef.current = socket;
+      // Nouvelle connexion : le serveur repart de zéro sur les accusés de
+      // réception, la numérotation des mutations repart donc de zéro aussi.
+      mutationSeqRef.current = 0;
       socket.onopen = () => { if (!disposed) setConnected(true); };
       socket.onmessage = (event) => {
         if (disposed || generation !== socketGenerationRef.current) return;
@@ -367,6 +376,9 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
             socket.send(JSON.stringify({ type: 'scene:join', sceneId: resolution.sceneId }));
             return;
           }
+          // Init = resynchronisation autoritaire sur une connexion neuve :
+          // les patchs optimistes en attente ne survivent pas.
+          pendingPatchesRef.current.clear();
           receiveRoom(payload.state); setPresence(payload.presence || []); setConnected(true);
           lastRollIdRef.current = payload.state.rolls?.[payload.state.rolls.length - 1]?.id || null;
           lastMessageIdRef.current = payload.state.messages?.[payload.state.messages.length - 1]?.id || null;
@@ -391,7 +403,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
               setUnreadMessages((count) => count + 1);
             }
           }
-          receiveRoom(payload.state);
+          receiveRoom(payload.state, typeof payload.ack === 'number' ? payload.ack : 0);
         } else if (payload.type === 'scene:activated') {
           notify(`${payload.by || 'Le MJ'} a activé « ${payload.sceneName} ». Tous les joueurs sont déplacés.`, 'info');
         } else if (payload.type === 'scene:changed') {
@@ -407,7 +419,17 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
           });
         }
         else if (payload.type === 'cursor') setPresence((current) => current.map((player) => player.id === payload.id ? { ...player, cursor: payload.cursor } : player));
-        else if (payload.type === 'error') notify(payload.error || 'Erreur de synchronisation', 'error');
+        else if (payload.type === 'error') {
+          notify(payload.error || 'Erreur de synchronisation', 'error');
+          // Mutation rejetée (élément verrouillé, supprimé…) : on abandonne les
+          // patchs optimistes de cette séquence et on se resynchronise sur
+          // l'état autoritaire, sinon ils resteraient affichés indéfiniment.
+          if (typeof payload.seq === 'number' && payload.seq > 0) {
+            dropPendingSeq(pendingPatchesRef.current, payload.seq);
+            const sceneId = currentSceneIdRef.current;
+            getRoom(roomId, sceneId).then((state) => { if (!disposed) receiveRoom(state); }).catch(() => undefined);
+          }
+        }
       };
       socket.onclose = () => {
         if (disposed || generation !== socketGenerationRef.current) return;
@@ -498,8 +520,6 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const updateElement = useCallback((id: string, patch: Partial<BoardElement>, sync = true) => {
     const sceneId = roomRef.current?.sceneId;
     if (!sceneId) return;
-    // Geste local en cours (redimensionnement) : mémorisé jusqu'au relâchement.
-    updateTransientPatches(transientPatchesRef.current, [{ id, patch }], sync);
     if (sync && patch.data) remember();
     setRoom((current) => {
       if (!current || current.sceneId !== sceneId) return current;
@@ -511,7 +531,20 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       });
       return { ...current, elements, board: changed ? expandBoardForElement(current.board, changed) : current.board };
     });
-    if (sync && !send({ type: 'element:update', id, patch, sceneId })) updateElementRequest(roomId, id, patch, sceneId).catch((error) => notify(error.message, 'error'));
+    if (!sync) {
+      // Geste en cours (redimensionnement) : patch optimiste non envoyé (seq = 0).
+      recordPendingPatches(pendingPatchesRef.current, [{ id, patch }], 0);
+      return;
+    }
+    const seq = ++mutationSeqRef.current;
+    if (send({ type: 'element:update', id, patch, sceneId, seq })) {
+      recordPendingPatches(pendingPatchesRef.current, [{ id, patch }], seq);
+    } else {
+      // Repli HTTP : pas d'ack WebSocket, le patch reste en attente (seq = 0)
+      // jusqu'à la prochaine resynchronisation autoritaire.
+      recordPendingPatches(pendingPatchesRef.current, [{ id, patch }], 0);
+      updateElementRequest(roomId, id, patch, sceneId).catch((error) => notify(error.message, 'error'));
+    }
   }, [remember, send, notify, roomId]);
 
   // Les éditions discrètes attendent une confirmation HTTP ; les glissements restent en WebSocket.
@@ -573,17 +606,24 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   }, [remember, send, notify, roomId]);
 
   /** Patch groupé (glisser multi-éléments, z-order, groupes, verrou) : optimiste
-   *  local puis message elements:patch, avec repli HTTP unitaire. Pendant un
-   *  glisser (sync=false), rien ne part au serveur : le geste n'est synchronisé
-   *  qu'au relâchement, en une seule fois. */
+   *  local puis message elements:patch numéroté (seq), avec repli HTTP unitaire.
+   *  Pendant un glisser (sync=false), rien ne part au serveur : le geste n'est
+   *  synchronisé qu'au relâchement, en une seule fois. Le patch reste en attente
+   *  jusqu'à l'ack du serveur pour que l'écho ne fasse pas reculer l'élément. */
   const patchElements = useCallback((patches: ElementPatch[], sync = true, record = false) => {
     const sceneId = roomRef.current?.sceneId;
     if (!sceneId || !patches.length) return;
-    updateTransientPatches(transientPatchesRef.current, patches, sync);
     if (record || (sync && patches.some((entry) => entry.patch.data))) remember();
     setRoom((current) => (current ? applyElementPatches(current, sceneId, patches) : current));
-    if (!sync) return;
-    if (!send({ type: 'elements:patch', patches, sceneId })) {
+    if (!sync) {
+      recordPendingPatches(pendingPatchesRef.current, patches, 0);
+      return;
+    }
+    const seq = ++mutationSeqRef.current;
+    if (send({ type: 'elements:patch', patches, sceneId, seq })) {
+      recordPendingPatches(pendingPatchesRef.current, patches, seq);
+    } else {
+      recordPendingPatches(pendingPatchesRef.current, patches, 0);
       patchElementsRequest(roomId, patches, sceneId).catch((error) => notify(error.message, 'error'));
     }
   }, [remember, send, notify, roomId]);

@@ -17,26 +17,43 @@ export function applyElementPatches(current: RoomState, sceneId: string | null, 
 }
 
 /**
- * Patchs locaux d'un glisser ou redimensionnement en cours (non synchronisés).
- * Le geste n'est envoyé au serveur qu'au relâchement ; en attendant, ces
- * patchs sont réappliqués sur les états entrants pour que les diffusions des
- * autres joueurs ne déplacent pas l'élément sous la souris.
+ * Patchs optimistes en attente de confirmation serveur.
+ *
+ * Le client applique ses patchs localement dès le geste (glisser, redimensionnement,
+ * z-order…) puis les envoie au serveur avec un numéro de séquence `seq`. Tant que le
+ * serveur n'a pas accusé réception (champ `ack` des messages `state`), un état entrant
+ * peut être plus ancien que la position optimiste : les patchs en attente sont alors
+ * réappliqués par-dessus pour que l'élément ne « recule » pas sous l'effet de l'écho
+ * de ses propres envois. Les changements des autres joueurs, eux, sont toujours acceptés.
+ *
+ * `seq = 0` : geste en cours, pas encore envoyé (jamais confirmé automatiquement).
  */
-export type TransientPatches = Map<string, Partial<BoardElement>>;
+export interface PendingPatch { patch: Partial<BoardElement>; seq: number }
+export type PendingPatches = Map<string, PendingPatch>;
 
-/** Enregistre les patchs d'un geste local (sync=false) ou les purge lors de
- *  la synchronisation finale (sync=true). Les patchs d'un geste sont absolus
- *  (calculés depuis la position d'origine) : on remplace, on ne fusionne pas. */
-export function updateTransientPatches(transient: TransientPatches, patches: ElementPatch[], sync: boolean): void {
-  for (const entry of patches) {
-    if (sync) transient.delete(entry.id);
-    else transient.set(entry.id, entry.patch);
+/** Enregistre des patchs optimistes ; `seq = 0` pour un geste en cours non envoyé. */
+export function recordPendingPatches(pending: PendingPatches, patches: ElementPatch[], seq: number): void {
+  for (const entry of patches) pending.set(entry.id, { patch: entry.patch, seq });
+}
+
+/** Retire les patchs dont la mutation est confirmée par le serveur (`0 < seq <= ack`). */
+export function confirmPendingPatches(pending: PendingPatches, ack: number): void {
+  if (!Number.isFinite(ack) || ack <= 0) return;
+  for (const [id, entry] of pending) {
+    if (entry.seq > 0 && entry.seq <= ack) pending.delete(id);
   }
 }
 
-/** Réapplique les patchs de geste en cours sur un état entrant (même scène). */
-export function applyTransientPatches(room: RoomState, transient: TransientPatches): RoomState {
-  if (!transient.size) return room;
-  const patches: ElementPatch[] = [...transient.entries()].map(([id, patch]) => ({ id, patch }));
+/** Retire les patchs d'une mutation rejetée par le serveur (erreur portant son `seq`). */
+export function dropPendingSeq(pending: PendingPatches, seq: number): void {
+  for (const [id, entry] of pending) {
+    if (entry.seq === seq) pending.delete(id);
+  }
+}
+
+/** Réapplique les patchs en attente sur un état entrant (même scène). */
+export function applyPendingPatches(room: RoomState, pending: PendingPatches): RoomState {
+  if (!pending.size) return room;
+  const patches: ElementPatch[] = [...pending.entries()].map(([id, entry]) => ({ id, patch: entry.patch }));
   return applyElementPatches(room, room.sceneId, patches);
 }

@@ -15,7 +15,9 @@ async function loadTypeScriptModule(relativePath) {
   return import(`data:text/javascript;base64,${source}`);
 }
 
-const { applyElementPatches, updateTransientPatches, applyTransientPatches } = await loadTypeScriptModule('./roomPatches.ts');
+const {
+  applyElementPatches, recordPendingPatches, confirmPendingPatches, dropPendingSeq, applyPendingPatches,
+} = await loadTypeScriptModule('./roomPatches.ts');
 
 const now = new Date().toISOString();
 const makeRoom = (elements, over = {}) => ({
@@ -44,33 +46,73 @@ test('applyElementPatches étend les bornes du board pour la nouvelle position',
   assert.ok(patched.board.bounds.minY <= -2000);
 });
 
-test('updateTransientPatches enregistre un geste local puis le purge à la synchro', () => {
-  const transient = new Map();
-  updateTransientPatches(transient, [{ id: 'note-1', patch: { x: 150, y: 160 } }], false);
-  updateTransientPatches(transient, [{ id: 'note-1', patch: { x: 200, y: 210 } }], false);
-  assert.deepEqual(transient.get('note-1'), { x: 200, y: 210 }, 'le dernier patch absolu remplace le précédent');
-  updateTransientPatches(transient, [{ id: 'note-1', patch: { x: 200, y: 210 } }], true);
-  assert.equal(transient.size, 0, 'la synchronisation finale purge le geste');
+test('recordPendingPatches : le dernier patch absolu remplace le précédent', () => {
+  const pending = new Map();
+  recordPendingPatches(pending, [{ id: 'note-1', patch: { x: 150, y: 160 } }], 0);
+  recordPendingPatches(pending, [{ id: 'note-1', patch: { x: 200, y: 210 } }], 0);
+  assert.deepEqual(pending.get('note-1'), { patch: { x: 200, y: 210 }, seq: 0 });
 });
 
-test('applyTransientPatches superpose le geste en cours à un état entrant', () => {
-  const transient = new Map();
-  updateTransientPatches(transient, [{ id: 'note-1', patch: { x: 777, y: 888 } }], false);
-  // État entrant du serveur : l'élément est resté à sa position d'origine
-  // (le glisser n'est pas encore synchronisé) et un autre joueur a ajouté une note.
+test('confirmPendingPatches : seuls les patchs envoyés et accusés réception sont retirés', () => {
+  const pending = new Map();
+  recordPendingPatches(pending, [{ id: 'geste', patch: { x: 1 } }], 0); // geste en cours, jamais auto-confirmé
+  recordPendingPatches(pending, [{ id: 'envoye-3', patch: { x: 3 } }], 3);
+  recordPendingPatches(pending, [{ id: 'envoye-5', patch: { x: 5 } }], 5);
+
+  confirmPendingPatches(pending, 0);
+  assert.equal(pending.size, 3, 'ack absent : rien n’est confirmé');
+  confirmPendingPatches(pending, 4);
+  assert.deepEqual([...pending.keys()].sort(), ['envoye-5', 'geste'], 'seq 3 confirmé, seq 5 et geste en cours conservés');
+  confirmPendingPatches(pending, 5);
+  assert.deepEqual([...pending.keys()], ['geste'], 'seq 5 confirmé à son tour ; le geste en cours survit');
+});
+
+test('dropPendingSeq retire les patchs d’une mutation rejetée', () => {
+  const pending = new Map();
+  recordPendingPatches(pending, [{ id: 'a', patch: { x: 1 } }], 7);
+  recordPendingPatches(pending, [{ id: 'b', patch: { x: 2 } }], 8);
+  dropPendingSeq(pending, 7);
+  assert.deepEqual([...pending.keys()], ['b']);
+  dropPendingSeq(pending, 999);
+  assert.equal(pending.size, 1, 'séquence inconnue : sans effet');
+});
+
+test('applyPendingPatches superpose les patchs en attente à un état entrant', () => {
+  const pending = new Map();
+  recordPendingPatches(pending, [{ id: 'note-1', patch: { x: 777, y: 888 } }], 4);
+  // État entrant du serveur : position d'origine (mutation pas encore traitée)
+  // et une note ajoutée par un autre joueur.
   const incoming = makeRoom([note(), note({ id: 'note-2', x: 0, y: 0 })], { revision: 2 });
-  const merged = applyTransientPatches(incoming, transient);
-  assert.equal(merged.elements.find((element) => element.id === 'note-1').x, 777, 'l’élément glissé reste sous la souris');
+  const merged = applyPendingPatches(incoming, pending);
+  assert.equal(merged.elements.find((element) => element.id === 'note-1').x, 777, 'la position optimiste l’emporte sur l’écho ancien');
   assert.equal(merged.elements.find((element) => element.id === 'note-1').y, 888);
   assert.ok(merged.elements.some((element) => element.id === 'note-2'), 'les changements des autres joueurs sont conservés');
   assert.equal(merged.revision, 2);
-  assert.equal(applyTransientPatches(incoming, new Map()), incoming, 'sans geste en cours : état inchangé');
+  assert.equal(applyPendingPatches(incoming, new Map()), incoming, 'sans patch en attente : état inchangé');
 });
 
-test('applyTransientPatches ignore un élément supprimé entre-temps', () => {
-  const transient = new Map();
-  updateTransientPatches(transient, [{ id: 'note-1', patch: { x: 777, y: 888 } }], false);
+test('scénario « mouvements enchaînés » : l’écho ancien ne fait jamais reculer l’élément', () => {
+  const pending = new Map();
+  const room = makeRoom([note()]);
+  // Relâchement 1 : position P1 envoyée avec seq 1.
+  recordPendingPatches(pending, [{ id: 'note-1', patch: { x: 200, y: 200 } }], 1);
+  // Relâchement 2 (avant l'écho de 1) : position P2 envoyée avec seq 2.
+  recordPendingPatches(pending, [{ id: 'note-1', patch: { x: 400, y: 400 } }], 2);
+  // L'écho du relâchement 1 arrive (ack 1, état à P1) : P2 doit rester affichée.
+  const echo1 = makeRoom([note({ x: 200, y: 200 })], { revision: 2 });
+  confirmPendingPatches(pending, 1);
+  const merged1 = applyPendingPatches(echo1, pending);
+  assert.equal(merged1.elements[0].x, 400, 'l’écho ancien (P1) n’écrase pas la position optimiste P2');
+  // L'écho du relâchement 2 arrive (ack 2, état à P2) : plus rien en attente.
+  const echo2 = makeRoom([note({ x: 400, y: 400 })], { revision: 3 });
+  confirmPendingPatches(pending, 2);
+  assert.equal(pending.size, 0);
+  assert.equal(applyPendingPatches(echo2, pending).elements[0].x, 400);
+});
+
+test('applyPendingPatches ignore un élément supprimé entre-temps', () => {
+  const pending = new Map();
+  recordPendingPatches(pending, [{ id: 'note-1', patch: { x: 777, y: 888 } }], 0);
   const incoming = makeRoom([], { revision: 2 });
-  const merged = applyTransientPatches(incoming, transient);
-  assert.equal(merged.elements.length, 0, 'pas de résurrection d’un élément supprimé');
+  assert.equal(applyPendingPatches(incoming, pending).elements.length, 0, 'pas de résurrection d’un élément supprimé');
 });
