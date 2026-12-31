@@ -60,6 +60,7 @@ backend/src/
 ├── auth.js           # comptes, sessions scrypt, campagnes et templates
 ├── authRoutes.js     # routes /api/auth et /api/admin, middlewares d’accès
 ├── store.js          # état en mémoire, mutations et persistance JSON atomique
+├── uploads.js        # images du board sur disque, service et migration des data URL
 ├── roomModel.js      # normalisation, migrations et projections filtrées
 ├── journalCollab.js  # documents Yjs et synchronisation du journal
 ├── geometry.js       # bornes du monde et géométrie des éléments
@@ -130,6 +131,8 @@ Ces règles priment sur une simplification côté interface.
 ### Board et persistance
 
 - Le board est extensible dans les quatre directions, y compris en coordonnées négatives. Ses bornes ne rétrécissent pas lorsqu’un élément est déplacé ou supprimé ; la marge standard est de **80 unités**.
+- Un glisser ou redimensionnement n’est **synchronisé qu’au relâchement** : pendant le geste, le `Board` n’applique que des patchs locaux (`sync=false`) et `HugginnApp` les mémorise (`transientPatchesRef`, helpers de `roomPatches.ts`) pour les réappliquer sur les états entrants — les diffusions des autres joueurs ne doivent pas déplacer l’élément sous la souris. Ne pas réintroduire de synchronisation périodique pendant le geste.
+- Les images du board (éléments `image`/`token`, fond de carte) sont **stockées sur disque** dans `DATA_DIR/uploads/<salle>/` et référencées par l’URL standard `/api/rooms/<salle>/uploads/<fichier>` — jamais en data URL dans le JSON ni dans les diffusions. `backend/src/uploads.js` gère l’upload (`POST /api/rooms/:roomId/uploads`), le service (`GET .../uploads/:fichier`, jeton `?token=` accepté car une balise `<img>` ne pose pas d’en-tête, CSP sans script pour les SVG) et la **migration automatique** des data URL restantes, au chargement de la salle comme à chaque `mutateRoom`. Le frontend affiche ces URL via `authenticatedFileUrl` (`api.ts`), qui n’ajoute le jeton qu’aux chemins `/api/`.
 - `board.width` et `board.height` décrivent la carte d’origine, pas une limite du monde. La géométrie existe côté backend (`backend/src/geometry.js`) et frontend (`frontend/src/boardGeometry.ts`) : garder les deux implémentations cohérentes et testées.
 - Les liens (`type: 'link'`) sont des éléments comme les autres, reliés par `data.from`/`data.to` (ids d’éléments existants de la scène, jamais des liens). Leur géométrie (ancres, courbe, flèches, bornes) est **dérivée en permanence** des positions courantes via `shared/linkGeometry.js`, partagé backend/frontend : ne jamais la dupliquer. Supprimer un élément emporte ses liens en cascade (`deletedLinkIds`) ; `replaceElements` ramasse les liens orphelins.
 - Passer par `mutateRoom` pour les mutations : copie de travail, incrément de `revision`, mise à jour de `updatedAt`, puis sauvegarde différée. Ne pas modifier directement les fichiers JSON réels.

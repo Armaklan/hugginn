@@ -1,10 +1,12 @@
 import type { AdminOverview, BoardElement, Campaign, Character, CharacterTemplate, ElementPatch, JournalNote, MusicPlayback, MusicTrack, RoomState, SceneSummary, SceneVisibility, User } from './types';
+import { appendQueryParam, isApiResourceUrl } from './fileUrl';
 
-const API_ROOT = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+// import.meta.env est absent hors Vite (tests node / esbuild) : accès prudent.
+const API_ROOT = ((import.meta.env?.VITE_API_URL as string | undefined) || '').replace(/\/$/, '');
 const TOKEN_KEY = 'hugginn.session';
 
 export function getStoredToken(): string {
-  return localStorage.getItem(TOKEN_KEY) || '';
+  return typeof localStorage === 'undefined' ? '' : localStorage.getItem(TOKEN_KEY) || '';
 }
 
 export function storeToken(token: string) {
@@ -55,6 +57,35 @@ export const patchElementsRequest = async (roomId: string, patches: ElementPatch
   return updated;
 };
 export const updateBoardRequest = (roomId: string, patch: Partial<RoomState['board']>, sceneId?: string | null) => apiRequest<RoomState>(withScene(`/api/rooms/${roomId}/board`, sceneId), { method: 'PUT', body: JSON.stringify(patch) });
+
+// --- Images du board (uploads sur disque) ---
+
+export interface RoomUpload {
+  id: string;
+  url: string;
+  name: string;
+  mimeType: string;
+  size: number;
+}
+
+/** Envoie une image au serveur, qui l'enregistre sur disque ; retourne son URL
+ *  standard à référencer dans l'élément (plus de data URL dans le JSON). */
+export const uploadImageRequest = (roomId: string, payload: { name: string; dataUrl: string }) =>
+  apiRequest<RoomUpload>(`/api/rooms/${encodeURIComponent(roomId)}/uploads`, { method: 'POST', body: JSON.stringify(payload) });
+
+/**
+ * URL affichable d'un fichier protégé de l'API (image uploadée) : préfixe API
+ * puis jeton de session en query, car une balise <img> ne peut pas poser
+ * d'en-tête Authorization. Toute autre URL (data URL, chemin public, URL
+ * externe) est retournée telle quelle — le jeton ne lui est jamais divulgé.
+ * À utiliser uniquement pour l'affichage : ne jamais stocker le résultat.
+ */
+export function authenticatedFileUrl(path: string): string {
+  if (!isApiResourceUrl(path)) return path;
+  const url = `${API_ROOT}${path}`;
+  const token = getStoredToken();
+  return token ? appendQueryParam(url, 'token', token) : url;
+}
 export const rollRequest = (roomId: string, formula: string, author: string, diceColor?: string) => apiRequest(`/api/rooms/${roomId}/rolls`, { method: 'POST', body: JSON.stringify({ formula, author, ...(diceColor ? { diceColor } : {}) }) });
 
 // --- Feuilles de personnage dynamiques ---
@@ -182,7 +213,7 @@ export const adminDeleteTemplate = (templateId: string) => apiRequest<{ id: stri
 
 export function socketUrl(roomId: string, name: string, sceneId?: string | null) {
   const token = getStoredToken();
-  const configured = import.meta.env.VITE_WS_URL as string | undefined;
+  const configured = import.meta.env?.VITE_WS_URL as string | undefined;
   if (configured) {
     const url = new URL(configured);
     url.searchParams.set('room', roomId);

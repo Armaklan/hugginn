@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent, type DragEvent as ReactDragEvent } from 'react';
 import { Navigation, Upload, X } from 'lucide-react';
+import { authenticatedFileUrl } from '../api';
 import BoardElementView from './BoardElement';
 import BoardLinkView from './BoardLinkView';
 import { getDragPatch, getResizePatch, type ResizeHandle } from '../elementInteractions';
@@ -62,7 +63,6 @@ export default function Board({ room, tool, onToolChange, shapePresetId, selecte
   const drawRef = useRef<BoardElement | null>(null);
   const rectRef = useRef<RectState | null>(null);
   const spaceRef = useRef(false);
-  const lastSyncRef = useRef(0);
   const [draft, setDraft] = useState<BoardElement | null>(null);
   const [rectDraft, setRectDraft] = useState<{ start: Point; current: Point } | null>(null);
   const [dropActive, setDropActive] = useState(false);
@@ -217,6 +217,15 @@ export default function Board({ room, tool, onToolChange, shapePresetId, selecte
     viewportRef.current?.setPointerCapture(event.pointerId);
   };
 
+  /** Relâchement d'un glisser : une seule synchronisation, avec la position
+   *  finale. Pendant le geste, seuls des patchs locaux (sync=false) sont
+   *  appliqués — les autres joueurs ne voient le déplacement qu'au relâchement. */
+  const commitDrag = (drag: DragState) => {
+    if (!drag.moved || !drag.items.length) return;
+    const patches: ElementPatch[] = drag.items.map((item) => ({ id: item.id, patch: drag.lastPatches.get(item.id) || { x: item.element.x, y: item.element.y } }));
+    onPatchElements(patches, true);
+  };
+
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const point = pointFromEvent(event); onCursor(point);
     if (panRef.current) {
@@ -232,7 +241,10 @@ export default function Board({ room, tool, onToolChange, shapePresetId, selecte
     }
     if (dragRef.current) {
       const drag = dragRef.current;
-      if (event.buttons === 0) { dragRef.current = null; return; }
+      // Bouton relâché hors de la fenêtre (pointerup manqué) : le dernier
+      // mouvement connu devient le relâchement, sinon la position locale
+      // resterait jamais synchronisée.
+      if (event.buttons === 0) { commitDrag(drag); dragRef.current = null; return; }
       const distance = Math.hypot(event.clientX - drag.startClient.x, event.clientY - drag.startClient.y);
       if (!drag.moved && distance < CLICK_TOLERANCE_PX) return;
       if (!drag.moved) {
@@ -242,15 +254,15 @@ export default function Board({ room, tool, onToolChange, shapePresetId, selecte
       if (!drag.items.length) return;
       const patches: ElementPatch[] = drag.items.map((item) => ({ id: item.id, patch: getDragPatch(item.element, drag.start, point) }));
       drag.lastPatches = new Map(patches.map((entry) => [entry.id, entry.patch]));
+      // Local uniquement : aucune synchronisation pendant le glisser.
       onPatchElements(patches, false);
-      if (Date.now() - lastSyncRef.current > 45) { lastSyncRef.current = Date.now(); onPatchElements(patches, true); }
       return;
     }
     if (resizeRef.current) {
       const resize = resizeRef.current;
       const patch = getResizePatch(resize.element, resize.handle, resize.start, point);
+      // Local uniquement : la synchronisation part au relâchement (pointerup).
       resize.lastPatch = patch; onUpdateElement(resize.id, patch, false);
-      if (Date.now() - lastSyncRef.current > 45) { lastSyncRef.current = Date.now(); onUpdateElement(resize.id, patch, true); }
       return;
     }
     if (drawRef.current) {
@@ -298,10 +310,7 @@ export default function Board({ room, tool, onToolChange, shapePresetId, selecte
       const drag = dragRef.current;
       dragRef.current = null;
       if (drag.moved) {
-        if (drag.items.length) {
-          const patches: ElementPatch[] = drag.items.map((item) => ({ id: item.id, patch: drag.lastPatches.get(item.id) || { x: item.element.x, y: item.element.y } }));
-          onPatchElements(patches, true);
-        }
+        commitDrag(drag);
       } else {
         // Simple clic : réduire la sélection à l'unité pressée et ouvrir les cartes.
         const pressed = room.elements.find((element) => element.id === drag.pressedId);
@@ -384,7 +393,7 @@ export default function Board({ room, tool, onToolChange, shapePresetId, selecte
 
   return <div ref={viewportRef} className={'board-viewport tool-' + tool + (spacePressed ? ' space-pressed' : '') + (dropActive ? ' is-dragging-file' : '')} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerUp} onPointerLeave={() => onCursor(null)} onWheel={handleWheel} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropActive(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropActive(false); }} onDrop={handleDrop}>
     <div className="board-world" style={{ width: size.width, height: size.height, background: room.board.backgroundColor, transform: worldTransform }}>
-      {room.board.background && <img className="board-background" src={room.board.background} alt={`Carte de ${room.scene}`} draggable={false} style={{ left: -origin.x, top: -origin.y, width: room.board.width, height: room.board.height }} />}
+      {room.board.background && <img className="board-background" src={authenticatedFileUrl(room.board.background)} alt={`Carte de ${room.scene}`} draggable={false} style={{ left: -origin.x, top: -origin.y, width: room.board.width, height: room.board.height }} />}
       {room.board.gridVisible && <div className="board-grid" style={{ backgroundSize: room.board.gridSize + 'px ' + room.board.gridSize + 'px', backgroundPosition: (-origin.x) + 'px ' + (-origin.y) + 'px' }} />}
       {sortedElements.map((element) => element.type === 'link'
         ? <BoardLinkView key={element.id} element={element} origin={origin} selected={selectedIds.includes(element.id)} resolveEndpoint={endpointResolver} onPointerDown={handleElementPointerDown} onDoubleClick={onEditElement} />

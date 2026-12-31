@@ -14,13 +14,14 @@ import type { MacroDefinition } from './macroStorage';
 import { CharacterModal, ElementModal, InviteModal, LibraryModal, type LibraryAsset } from './components/Modals';
 import CharacterCreateModal from './components/CharacterCreateModal';
 import SceneModal from './components/SceneModal';
-import { activateSceneRequest, apiRequest, assignCharacterOwnerRequest, createCharacterRequest, createElement, createSceneRequest, deleteElementRequest, deleteMusicTrackRequest, deleteNoteRequest, fetchMusicAudioUrl, getCampaignMembers, getCharacterTemplates, getRoom, patchElementsRequest, renameMusicTrackRequest, replaceElementsRequest, rollRequest, saveNoteRequest, setMusicPlaybackRequest, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateSceneRequest, uploadMusicTrackRequest, type NotePayload } from './api';
+import { activateSceneRequest, apiRequest, assignCharacterOwnerRequest, createCharacterRequest, createElement, createSceneRequest, deleteElementRequest, deleteMusicTrackRequest, deleteNoteRequest, fetchMusicAudioUrl, getCampaignMembers, getCharacterTemplates, getRoom, patchElementsRequest, renameMusicTrackRequest, replaceElementsRequest, rollRequest, saveNoteRequest, setMusicPlaybackRequest, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateSceneRequest, uploadImageRequest, uploadMusicTrackRequest, type NotePayload } from './api';
 import type { ScenePayload } from './api';
 import { isValidDiceColor } from './diceColors';
 import { clampVolume, loadMusicVolume, saveMusicVolume } from './musicUtils';
 import { createDemoRoom } from './demo';
 import { resolveInit } from './sceneSync';
 import { expandBoardForElement, expandBoardForElements } from './boardGeometry';
+import { applyElementPatches, applyTransientPatches, updateTransientPatches, type TransientPatches } from './roomPatches';
 import { reorderElements, type ZOrderMode } from './elementOrders';
 import { expandIdsToGroups, groupPatches, ungroupPatches } from './elementGroups';
 import { createLinkElement, planCascadeDelete } from './elementLinks';
@@ -43,21 +44,6 @@ function fileToDataUrl(file: File): Promise<string> {
     reader.onerror = () => reject(new Error('Impossible de lire ce fichier'));
     reader.readAsDataURL(file);
   });
-}
-
-/** Applique des patchs unitaires à la salle courante (optimiste, avant synchronisation). */
-function applyElementPatches(current: RoomState, sceneId: string, patches: ElementPatch[]): RoomState {
-  if (current.sceneId !== sceneId) return current;
-  const patchMap = new Map(patches.map((entry) => [entry.id, entry.patch]));
-  let changed = false;
-  const elements = current.elements.map((item) => {
-    const patch = patchMap.get(item.id);
-    if (!patch) return item;
-    changed = true;
-    return { ...item, ...patch, id: item.id, data: { ...item.data, ...(patch.data || {}) } };
-  });
-  if (!changed) return current;
-  return { ...current, elements, board: expandBoardForElements(current.board, elements.filter((item) => patchMap.has(item.id))) };
 }
 
 function ToolButton({ icon: Icon, label, active, onClick, disabled = false }: { icon: LucideIcon; label: string; active?: boolean; onClick: () => void; disabled?: boolean }) {
@@ -122,6 +108,9 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const selfRef = useRef<Presence | null>(null);
   selfRef.current = self;
   const cursorLastRef = useRef(0);
+  // Patchs d'un glisser/redimensionnement local en cours (non synchronisés) :
+  // réappliqués sur les états entrants jusqu'au relâchement (voir roomPatches).
+  const transientPatchesRef = useRef<TransientPatches>(new Map());
 
   const notify = useCallback((text: string, kind: 'success' | 'info' | 'error' = 'info') => {
     const id = Date.now() + Math.random();
@@ -315,6 +304,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     const sceneChanged = Boolean(previous && previous.sceneId !== next.sceneId);
     if (sceneChanged) {
       // Un board est propre à sa scène : aucun état transitoire ne doit traverser.
+      transientPatchesRef.current.clear();
       pastRef.current = [];
       futureRef.current = [];
       setSelectedIds([]);
@@ -336,6 +326,10 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     });
     setActiveCardId((current) => current && !next.elements.some((element) => element.id === current) ? null : current);
     setEditingElementId((current) => current && !next.elements.some((element) => element.id === current) ? null : current);
+    // Un glisser local n'est synchronisé qu'au relâchement : une diffusion
+    // reçue pendant le geste (action d'un autre joueur) ne doit pas déplacer
+    // l'élément sous la souris — on réapplique les patchs en cours.
+    next = applyTransientPatches(next, transientPatchesRef.current);
     currentSceneIdRef.current = next.sceneId;
     setRoom((current) => !current || next.revision >= current.revision ? next : current);
   }, []);
@@ -504,6 +498,8 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const updateElement = useCallback((id: string, patch: Partial<BoardElement>, sync = true) => {
     const sceneId = roomRef.current?.sceneId;
     if (!sceneId) return;
+    // Geste local en cours (redimensionnement) : mémorisé jusqu'au relâchement.
+    updateTransientPatches(transientPatchesRef.current, [{ id, patch }], sync);
     if (sync && patch.data) remember();
     setRoom((current) => {
       if (!current || current.sceneId !== sceneId) return current;
@@ -577,10 +573,13 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   }, [remember, send, notify, roomId]);
 
   /** Patch groupé (glisser multi-éléments, z-order, groupes, verrou) : optimiste
-   *  local puis message elements:patch, avec repli HTTP unitaire. */
+   *  local puis message elements:patch, avec repli HTTP unitaire. Pendant un
+   *  glisser (sync=false), rien ne part au serveur : le geste n'est synchronisé
+   *  qu'au relâchement, en une seule fois. */
   const patchElements = useCallback((patches: ElementPatch[], sync = true, record = false) => {
     const sceneId = roomRef.current?.sceneId;
     if (!sceneId || !patches.length) return;
+    updateTransientPatches(transientPatchesRef.current, patches, sync);
     if (record || (sync && patches.some((entry) => entry.patch.data))) remember();
     setRoom((current) => (current ? applyElementPatches(current, sceneId, patches) : current));
     if (!sync) return;
@@ -728,17 +727,21 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       if (roomRef.current?.sceneId !== sceneId) { notify('Import interrompu : vous avez changé de scène.', 'error'); return; }
       if (file.size > 10 * 1024 * 1024) { notify(file.name + ' dépasse la limite de 10 Mo.', 'error'); continue; }
       try {
-        const src = await fileToDataUrl(file);
-        // La lecture est asynchrone : ne jamais ajouter le fichier à une scène
-        // différente de celle dans laquelle l’import a été demandé.
+        // L'image est enregistrée sur disque par le serveur : seule son URL
+        // standard rejoint le board (plus de data URL dans le JSON de la
+        // salle ni dans les diffusions temps réel).
+        const dataUrl = await fileToDataUrl(file);
+        const upload = await uploadImageRequest(roomId, { name: file.name, dataUrl });
+        // La lecture et l'envoi sont asynchrones : ne jamais ajouter le fichier
+        // à une scène différente de celle dans laquelle l’import a été demandé.
         if (roomRef.current?.sceneId !== sceneId) { notify('Import interrompu : vous avez changé de scène.', 'error'); return; }
-        addElement({ id: makeId(), type: 'image', x: point.x - 90 + index * 22, y: point.y - 90 + index * 22, width: 180, height: 180, rotation: 0, z: (roomRef.current?.elements.length || 0) + 1, data: { image: src, label: file.name.replace(/\.[^.]+$/, ''), color: '#d7b46a' } });
+        addElement({ id: makeId(), type: 'image', x: point.x - 90 + index * 22, y: point.y - 90 + index * 22, width: 180, height: 180, rotation: 0, z: (roomRef.current?.elements.length || 0) + 1, data: { image: upload.url, label: file.name.replace(/\.[^.]+$/, ''), color: '#d7b46a' } });
         added += 1;
-      } catch { notify('Impossible d’importer ' + file.name + '.', 'error'); }
+      } catch (error) { notify(error instanceof Error ? error.message : 'Impossible d’importer ' + file.name + '.', 'error'); }
     }
     setModal(null);
     if (added) notify(added + ' image' + (added > 1 ? 's' : '') + ' ajoutée' + (added > 1 ? 's' : '') + ' et partagée' + (added > 1 ? 's' : '') + '.', 'success');
-  }, [addElement, notify]);
+  }, [addElement, notify, roomId]);
 
   const roll = useCallback((formula: string) => {
     if (!send({ type: 'roll', formula })) {

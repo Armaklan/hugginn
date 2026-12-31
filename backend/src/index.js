@@ -14,6 +14,7 @@ import { DEFAULT_ROOM_ID, createSeedRoom } from './seed.js';
 import { bootstrapAdmin, registerCampaign, listCampaigns, flushAuth, userCanAccessCampaign, isValidDiceColor, setUserDiceColor, getCampaign, getCampaignTemplate, getCampaignMember, listCampaignMembers, listTemplates, findTemplate } from './auth.js';
 import { authRouter, adminRouter, requireCampaignAccess, userFromToken } from './authRoutes.js';
 import { handleJournalYjsUpgrade, destroyJournalDoc, flushJournalCollab } from './journalCollab.js';
+import { saveRoomUpload, getRoomUpload } from './uploads.js';
 
 const app = express();
 const server = http.createServer(app);
@@ -290,6 +291,34 @@ app.put('/api/rooms/:roomId/elements', (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+// --- Images du board (fichiers sur disque) -----------------------------------
+// Les images importées sont enregistrées sous DATA_DIR/uploads/<salle>/ et
+// référencées par une URL standard dans les éléments : le JSON de la salle et
+// les diffusions temps réel ne transportent plus les data URL volumineuses.
+// La route GET accepte le jeton en query (?token=) car une balise <img> ne
+// peut pas poser d'en-tête Authorization (voir extractToken).
+
+app.post('/api/rooms/:roomId/uploads', (req, res, next) => {
+  try {
+    res.status(201).json(saveRoomUpload(DATA_DIR, roomId(req), req.body || {}));
+  } catch (error) { next(error); }
+});
+
+app.get('/api/rooms/:roomId/uploads/:fileName', (req, res, next) => {
+  try {
+    const { filePath, mimeType } = getRoomUpload(DATA_DIR, roomId(req), req.params.fileName);
+    res.set({
+      'Content-Type': mimeType,
+      'Cache-Control': 'private, max-age=31536000, immutable',
+      'X-Content-Type-Options': 'nosniff',
+      // Un SVG peut embarquer du JavaScript : aucun script ne s'exécute, même
+      // si le fichier est ouvert directement dans le navigateur.
+      ...(mimeType === 'image/svg+xml' ? { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" } : {}),
+    });
+    res.sendFile(filePath);
+  } catch (error) { next(error); }
+});
+
 // --- Données partagées par toute la campagne ---------------------------------
 
 app.post('/api/rooms/:roomId/messages', (req, res, next) => {
@@ -466,6 +495,8 @@ app.get('/api/openapi.json', (req, res) => res.json({
     '/api/rooms/{roomId}/elements': { post: { summary: 'Ajouter un élément à la scène (jeton, note, forme, carte, dessin, cadran… ou lien : type "link" avec data.from/data.to désignant deux éléments existants)', responses: { 201: { description: 'Élément créé' } } }, put: { summary: 'Remplacer les éléments de la scène (les liens dont une extrémité disparaît sont supprimés)', responses: { 200: { description: 'Scène mise à jour' } } } },
     '/api/rooms/{roomId}/elements/{elementId}': { patch: { summary: 'Modifier un élément de la scène (pour un lien : label, color, curve, arrowFrom/arrowTo, dashed, strokeWidth, fontSize dans data)', responses: { 200: { description: 'Élément modifié' } } }, delete: { summary: 'Supprimer un élément de la scène (ses liens attachés sont supprimés en cascade)', responses: { 200: { description: 'Élément supprimé' } } } },
     '/api/rooms/{roomId}/board': { put: { summary: 'Modifier le board de la scène', responses: { 200: { description: 'Scène mise à jour' } } } },
+    '/api/rooms/{roomId}/uploads': { post: { summary: 'Enregistrer une image sur disque { name, dataUrl } — data URL image/* de 10 Mo max (PNG, JPEG, WebP, GIF, SVG) ; retourne son URL standard à référencer dans un élément', responses: { 201: { description: 'Image enregistrée, URL standard retournée' } } } },
+    '/api/rooms/{roomId}/uploads/{fileName}': { get: { summary: 'Servir une image uploadée (binaire, Content-Type image/*) — jeton accepté en query ?token= pour les balises <img>', responses: { 200: { description: 'Fichier image' } } } },
     '/api/rooms/{roomId}/rolls': { get: { summary: 'Historique des jets', responses: { 200: { description: 'Liste des jets' } } }, post: { summary: 'Lancer les dés', responses: { 201: { description: 'Résultat du jet' } } } },
     '/api/rooms/{roomId}/messages': { post: { summary: 'Publier un message de chat', responses: { 201: { description: 'Message créé' } } } },
     '/api/admin/campaigns/{campaignId}/templates': { put: { summary: 'Associer des templates à une campagne (administrateur)', responses: { 200: { description: 'Campagne et templateIds mis à jour' } } } },

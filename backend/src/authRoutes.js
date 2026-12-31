@@ -19,7 +19,10 @@ export const adminRouter = Router();
 export function extractToken(req) {
   const header = req.get('authorization') || '';
   if (header.startsWith('Bearer ')) return header.slice(7).trim();
-  return req.get('x-session-token') || '';
+  // Le query (?token=) sert aux balises <img> des images uploadées, qui ne
+  // peuvent pas poser d'en-tête Authorization. Le frontend ne l'utilise que
+  // pour ces URL de fichiers ; les appels fetch privilégient l'en-tête.
+  return req.get('x-session-token') || req.query.token || '';
 }
 
 export function requireAuth(req, res, next) {

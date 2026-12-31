@@ -16,6 +16,7 @@ import {
   clone, createEmptyBoard, getScene, httpError, musicTrackSummary, normalizeRoom, normalizeScene,
   projectRoom, sceneSummary,
 } from './roomModel.js';
+import { migrateImageDataUrls } from './uploads.js';
 import {
   createInitialValues, getHiddenElementIds, getSheetSummary, migrateSheetValues,
   normalizeActiveStates, validateSheetSchema, validateSheetValues,
@@ -76,8 +77,11 @@ export function getRoom(roomId = DEFAULT_ROOM_ID) {
     }
   }
   rooms.set(id, normalizeRoom(state));
+  // Migration des images data URL vers des fichiers disque (URL standard dans
+  // le JSON) : allège le fichier et les diffusions temps réel.
+  const imagesMigrated = migrateImageDataUrls(DATA_DIR, id, rooms.get(id)) > 0;
   migrateRoomCharacters(id); // persiste via mutateRoom si une fiche a migré
-  if (migrated) scheduleSave(id);
+  if (migrated || imagesMigrated) scheduleSave(id);
   return clone(rooms.get(id));
 }
 
@@ -111,6 +115,9 @@ export function mutateRoom(roomId, mutation) {
   const draft = clone(current);
   normalizeRoom(draft);
   const result = mutation(draft);
+  // Une data URL d'image qui entrerait par une mutation (ancien client, champ
+  // image collé) est extraite vers le disque : le JSON ne la conserve pas.
+  migrateImageDataUrls(DATA_DIR, id, draft);
   draft.revision = (draft.revision || 0) + 1;
   draft.updatedAt = new Date().toISOString();
   rooms.set(id, draft);

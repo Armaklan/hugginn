@@ -1,5 +1,6 @@
 import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { Lock } from 'lucide-react';
+import { authenticatedFileUrl } from '../api';
 import type { BoardElement as BoardElementModel, Tool } from '../types';
 import { gaugeBarSegmentRects, gaugeFilledCount, gaugeRoundSegmentPaths, gaugeSegmentColor, gaugeSegmentCount, gaugeShape } from '../gauge';
 import { SHAPE_DEFAULT_COLOR, shapeGeometry, shapeKind, shapeStrokeWidth, type ShapeData } from '../shapes';
@@ -140,8 +141,8 @@ export default function BoardElementView({ element, origin, selected, tool, card
   }
 
   return <div {...common}>
-    {element.type === 'token' && <><div className="token-circle" style={{ borderColor: data.ring || data.color || '#d7b46a', boxShadow: `0 0 0 4px ${data.color || '#d7b46a'}22, 0 8px 18px #0008` }}><img src={data.image || '/avatars/lyra.svg'} alt={data.label || 'Jeton'} draggable={false} /></div><span className="token-label" style={{ background: data.color || '#d7b46a' }}>{data.label}</span>{data.status === 'enemy' && <span className="enemy-marker">!</span>}</>}
-    {element.type === 'image' && <><img className="board-image" src={data.image} alt={data.label || 'Image'} draggable={false} />{data.label && <span className="image-label">{data.label}</span>}</>}
+    {element.type === 'token' && <><div className="token-circle" style={{ borderColor: data.ring || data.color || '#d7b46a', boxShadow: `0 0 0 4px ${data.color || '#d7b46a'}22, 0 8px 18px #0008` }}><img src={authenticatedFileUrl(data.image || '/avatars/lyra.svg')} alt={data.label || 'Jeton'} draggable={false} /></div><span className="token-label" style={{ background: data.color || '#d7b46a' }}>{data.label}</span>{data.status === 'enemy' && <span className="enemy-marker">!</span>}</>}
+    {element.type === 'image' && <><img className="board-image" src={authenticatedFileUrl(data.image)} alt={data.label || 'Image'} draggable={false} />{data.label && <span className="image-label">{data.label}</span>}</>}
     {element.type === 'note' && <>
       <div className="note-surface" style={{ background: data.color || '#e7c76d' }} />
       <button type="button" className="note-edit-button" aria-label="Modifier la note" title="Modifier la note" onPointerDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onDoubleClick(element.id); }}>✎</button>

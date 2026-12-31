@@ -10,14 +10,14 @@ Table de jeu de rôle collaborative en temps réel. Le projet contient un **fron
 - **Scènes multiples par campagne** : chaque scène possède son propre tableau blanc éditable. Les scènes publiques apparaissent dans la navigation des joueurs ; les scènes privées ne sont visibles que par leur administrateur créateur. L’admin peut activer une scène publique pour y déplacer tous les joueurs connectés, puis la réactiver pour les ramener.
 - Board de campagne **extensible sans limite fixe** avec carte, grille, zoom, déplacement de la vue et curseurs distants. Les bornes suivent les éléments dans les quatre directions, y compris en coordonnées négatives, sans rétrécir lorsqu’un élément revient dans la zone initiale.
 - Éléments partagés : jetons, images, notes, textes, formes, traits dessinés, **cartes** et **cadrans**. Les **formes** (outil Forme, touche R) se choisissent dans le sélecteur de la barre d’outils : rectangle, ovale, rond, triangle, losange, hexagone, étoile — avec **couleur de contour** et **couleur de fond** (ou fond transparent) éditables dans la fenêtre d’édition, qui permet aussi de changer le type de forme d’un élément existant.
-- Déplacement et **redimensionnement à huit poignées** des éléments, ou saisie précise de leur position et de leurs dimensions dans la fenêtre d’édition. Ajout d’images par **glisser-déposer** depuis l’ordinateur.
+- Déplacement et **redimensionnement à huit poignées** des éléments, ou saisie précise de leur position et de leurs dimensions dans la fenêtre d’édition. Pendant un glisser, seul l’écran local bouge : la position n’est **synchronisée qu’au relâchement**, en une seule fois (les autres joueurs voient l’élément sauter à sa place finale, sans animation intermédiaire). Ajout d’images par **glisser-déposer** depuis l’ordinateur : le fichier est **enregistré sur disque** par le serveur et référencé par une **URL standard** dans l’élément (plus de data URL dans le JSON de la salle).
 - **Sélection multiple** au Maj+clic ou par **rectangle** sur le fond, **groupes** (Ctrl+G / Ctrl+Maj+G) déplaçables ensemble, **verrouillage de position** (le serveur refuse toute modification géométrique d’un élément verrouillé) et **ordre d’affichage** : premier plan, dernier plan, avancer, reculer (Ctrl+[/], Ctrl+Maj+[/]).
 - **Copier / coller** des éléments (Ctrl+C, Ctrl+X, Ctrl+V — Cmd sur macOS) : la copie emporte les groupes complets et les liens dont les deux extrémités sont copiées ; le collage régénère les identifiants, décale les copies, conserve les groupes et recrée une **note neuve** pour chaque carte collée (contenu recopié, jamais partagé avec l’originale). Ces raccourcis sont ignorés dans les champs de saisie, où le copier/coller natif s’applique.
 - **Cartes façon Miro** (outil Carte, touche C) : nom, couleur de bordure gauche et tags sur le board ; un clic sur une carte ouvre son panel dédié avec un éditeur riche **identique à celui du journal** (Crepe/Milkdown + Yjs, collaboratif en direct). Ce panel n’a **pas de bouton dans le rail** : il ne s’ouvre que depuis une carte du tableau. Le contenu de chaque carte vit dans une note liée (`kind: "card"`), masquée dans le journal et la recherche, et supprimée avec la carte.
 - **Liens entre éléments** (outil Lien, touche L) : cliquez sur l’élément source puis sur la cible pour tracer une **courbe** (réglable, ou droite) avec **flèche à chaque bout** (départ, arrivée, les deux ou aucune) et un **libellé** à mi-courbe. Le lien **suit automatiquement** ses éléments lorsqu’ils sont déplacés ou redimensionnés — sa géométrie est recalculée en permanence depuis leurs positions. Double-clic sur le trait ou le libellé pour tout modifier ; supprimer un élément **emporte ses liens** en cascade. Avec exactement deux éléments sélectionnés, la barre de sélection propose aussi un bouton de création directe.
 - **Cadrans** (outil Cadran, touche G) : jauge **ronde** (anneau) ou en **barre**, découpée en un nombre configurable de **tronçons visibles** que l’on **remplit les uns après les autres** d’un clic (un clic sur le dernier tronçon rempli le vide) jusqu’à ce que le cadran soit plein. Libellé affiché en dessous, **couleur de fond** et **couleur des tronçons remplis** configurables par double-clic.
 - Post-it éditables par **double-clic**, par leur bouton crayon ou par toute la carte « Sélection ». Texte, couleur et dimensions (`120 × 90` minimum) sont enregistrés après confirmation de l’API ; une erreur laisse la fenêtre ouverte pour réessayer.
-- Bibliothèque d’images et import par URL ou par fichier.
+- Bibliothèque d’images et import par URL ou par fichier (stocké sur disque, servi par URL — voir [Persistance](#persistance)).
 - **Journal collaboratif enrichi** : les notes du panel Journal s’éditent avec **Crepe** (éditeur WYSIWYG Markdown de l’écosystème Milkdown). Plusieurs personnes peuvent éditer la même note **en même temps** — le contenu est synchronisé en direct via **Yjs** (canal WebSocket `/yjs/<noteId>`, authentifié comme `/ws`), curseurs distants compris, et l’état est persisté dans la salle. Le bouton **Détacher** ouvre un journal synchronisé dans une fenêtre déplaçable ou, avec Ctrl/Cmd+clic, dans un second onglet (`/campaign/<id>/journal/<noteId>`).
 - Présence des joueurs **dédoublonnée par compte** dans le panel Joueurs : plusieurs onglets ou popouts ne créent qu’une seule ligne. Le panel Personnages ne montre pas les connectés ; chat, lanceur de dés (`1d20`, `2d6+3`, etc.) et historique des jets restent disponibles.
 - Feuilles de personnage dynamiques définies par sections et éléments typés (texte, nombres, listes de valeurs, booléens, ressources calculées, tables), avec jets 3D liés aux attributs. Les sections peuvent être regroupées en **onglets** via le champ `tab` de chaque section — l'exemple Fabula les répartit en Principale, Capacité, Inventaire et Background, la barre de résumé des ressources restant au-dessus des onglets et les actions de jet à droite de l'avatar. Les actions de jet peuvent déclarer des **paramètres** saisis dans une modale intermédiaire (ex. « Test d'attribut » : Attribut 1, Attribut 2, Bonus/Malus → `1d{attr1} + 1d{attr2} + {bonus}`), et un template peut déclarer des **états** applicables sur un personnage (ex. Ralenti : Dextérité −2 faces ; Enragé : Dextérité et Intuition −2) dont les bonus/malus alimentent les formules, les jets et les résumés sans modifier les valeurs stockées. Les champs `longtext` utilisent l’éditeur rich text Crepe/Milkdown et conservent leur contenu en Markdown. Les tables acceptent des colonnes `detail: true`, repliées par défaut dans chaque ligne — par exemple la description des compétences ou des arcana de Fabula, dont le nom et le niveau restent visibles. Les formules des fiches acceptent comparaisons, `if(...)` et agrégats de tables (`tableCountIf`, `tableSumIf`, `tableMaxIf`), utilisés par Fabula pour calculer les défenses via l'armure équipée. **Mode lecture** avec ressources − / +, **mode édition** complet, et association `ownerId` : un joueur ne modifie que ses personnages, l'admin les gère tous. Les anciennes fiches numériques restent compatibles. Le bouton **Éditer**, placé dans l’en-tête de la fiche, ouvre le mode édition. Le bouton **Détacher** ouvre une fiche synchronisée dans une fenêtre déplaçable ou, avec Ctrl/Cmd+clic, dans un second onglet. Voir [`docs/character-sheets.md`](docs/character-sheets.md) et [`examples/fabula-ultima.json`](examples/fabula-ultima.json).
@@ -78,7 +78,7 @@ Puis :
    - **associer des utilisateurs à une campagne** via le bouton « Joueurs » de chaque campagne.
 3. Les joueurs se connectent avec leurs identifiants, **choisissent leur campagne**, puis arrivent sur la scène en cours. Le lien fixe **`/campaign/<identifiant>`** mène directement au cœur de la campagne une fois authentifié (et autorisé).
 
-Côté serveur, les routes `/api/rooms/*` et le WebSocket `/ws` exigent une session dont l’utilisateur a accès à la campagne demandée ; `/api/admin/*` est réservé au rôle `admin`. Les sessions sont des jetons `Bearer` (ou paramètre `token` pour le WebSocket), conservés 7 jours dans `data/auth.json`. Les mots de passe sont hachés en `scrypt` et ne sont jamais exposés par l’API.
+Côté serveur, les routes `/api/rooms/*` et le WebSocket `/ws` exigent une session dont l’utilisateur a accès à la campagne demandée ; `/api/admin/*` est réservé au rôle `admin`. Les sessions sont des jetons `Bearer` (ou paramètre `token` pour le WebSocket et pour les URL d’images uploadées, une balise `<img>` ne pouvant pas poser d’en-tête `Authorization` — le frontend ne l’utilise que pour ces fichiers), conservés 7 jours dans `data/auth.json`. Les mots de passe sont hachés en `scrypt` et ne sont jamais exposés par l’API.
 
 ## Scènes et déroulement de partie
 
@@ -246,6 +246,27 @@ curl -X PUT http://localhost:3001/api/rooms/aldor/music/playback \
 
 La bibliothèque (`musicTracks`) et la lecture (`musicPlayback`) sont propres à la **campagne**, comme les messages et les jets : elles apparaissent dans chaque projection de salle, mais **sans la data URL audio**, volumineuse, qui n'est servie que par la route `/audio`. Le volume sonore est un réglage **local à chaque client** (persisté dans le navigateur), jamais partagé.
 
+### Images du board (uploads sur disque)
+
+```bash
+# Enregistrer une image sur disque : data URL image/* de 10 Mo max
+# (PNG, JPEG, WebP, GIF, SVG) — tout membre de la campagne.
+# Réponse : { id, url, name, mimeType, size } avec url = /api/rooms/<salle>/uploads/<fichier>
+curl -X POST http://localhost:3001/api/rooms/aldor/uploads \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{ "name": "Donjon", "dataUrl": "data:image/png;base64,..." }'
+
+# Référencer l'image dans un élément : data.image = l'URL retournée
+curl -X POST http://localhost:3001/api/rooms/aldor/elements \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{ "type": "image", "x": 100, "y": 100, "width": 180, "height": 180, "rotation": 0, "data": { "image": "/api/rooms/aldor/uploads/FICHIER.png" } }'
+
+# Servir le fichier (binaire) : en-tête Bearer, ou ?token= pour une balise <img>
+curl "http://localhost:3001/api/rooms/aldor/uploads/FICHIER.png?token=$TOKEN" -o image.png
+```
+
+Une data URL d'image envoyée directement dans un élément (ancien client, champ collé) est **migrée automatiquement** côté serveur : la salle et les diffusions ne conservent que l'URL standard.
+
 ### Appels externes et clé API
 
 Les routes `/api/rooms/*` exigent par défaut une **session utilisateur** ayant accès à la campagne :
@@ -288,7 +309,7 @@ Le serveur envoie à chaque client une projection `state` filtrée pour sa scèn
 DATA_DIR=/tmp/hugginn-data PORT=3001 node backend/src/index.js
 ```
 
-Les images importées sont stockées en data URL dans l’élément, ce qui les rend immédiatement portables avec la salle. Pour une production à fort volume, les remplacer par un stockage objet (S3, MinIO…) et ne conserver que leur URL dans le JSON. Par sécurité, un fichier JSON existant mais illisible provoque une erreur et n’est jamais remplacé par une salle de démonstration : il faut le restaurer ou le corriger avant de relancer la campagne.
+Les images importées sur le board sont **enregistrées sur disque** dans `DATA_DIR/uploads/<salle>/` et référencées par une **URL standard** (`/api/rooms/<salle>/uploads/<fichier>`) dans l’élément : le JSON de la salle et les diffusions temps réel ne transportent plus les data URL volumineuses. À la lecture d’une salle comme à chaque mutation, les éventuelles data URL d’images restantes (anciennes salles, champ image collé) sont **migrées automatiquement** vers le disque. Les formats acceptés sont PNG, JPEG, WebP, GIF et SVG (10 Mo max) ; les SVG sont servis avec une CSP qui interdit tout script. La route `GET /api/rooms/:roomId/uploads/:fichier` exige une session ayant accès à la campagne (jeton `Bearer` ou `?token=` pour les balises `<img>`). Seules les images du board sont concernées : les musiques gardent leur data URL en salle (servie à part) et les avatars leur validation dédiée. Par sécurité, un fichier JSON existant mais illisible provoque une erreur et n’est jamais remplacé par une salle de démonstration : il faut le restaurer ou le corriger avant de relancer la campagne.
 
 ## Structure
 
@@ -299,6 +320,7 @@ Les images importées sont stockées en data URL dans l’élément, ce qui les 
 │   ├── src/authRoutes.js  # routes /api/auth et /api/admin, contrôle d’accès
 │   ├── src/roomModel.js   # scènes, migration et projections filtrées
 │   ├── src/store.js       # campagnes, tableaux blancs et persistance atomique
+│   ├── src/uploads.js     # images du board sur disque et migration des data URL
 │   ├── src/geometry.js    # bornes extensibles et limites des éléments
 │   ├── src/dice.js        # moteur de jets
 │   └── src/seed.js        # campagne de démonstration et salles vides
@@ -315,7 +337,7 @@ Les images importées sont stockées en data URL dans l’élément, ce qui les 
 ├── shared/                # fiches, formules et géométrie des liens partagées API/frontend
 ├── docs/                  # feuilles de personnage et API des macros
 ├── examples/              # template Fabula Ultima importable
-├── data/                  # persistance locale (ignorée par Git)
+├── data/                  # persistance locale (ignorée par Git), uploads/ inclus
 ├── docker-compose.yml
 └── package.json           # workspaces et commandes communes
 ```
