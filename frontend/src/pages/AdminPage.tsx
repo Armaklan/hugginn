@@ -4,8 +4,9 @@ import { useAuth } from '../auth';
 import { navigate } from '../router';
 import {
   adminCreateCampaign, adminCreateTemplate, adminCreateUser, adminDeleteCampaign,
-  adminDeleteTemplate, adminDeleteUser, adminOverview, adminSetCampaignMembers,
-  adminSetCampaignTemplates, adminUpdateCampaign, adminUpdateUser,
+  adminDeleteTemplate, adminDeleteUser, adminGetTemplate, adminOverview,
+  adminSetCampaignMembers, adminSetCampaignTemplates, adminUpdateCampaign,
+  adminUpdateTemplate, adminUpdateUser,
 } from '../api';
 import type { AdminOverview, Campaign, CharacterTemplate, User } from '../types';
 
@@ -315,7 +316,26 @@ function TemplatesTab({ overview, run }: { overview: AdminOverview; run: (action
   const [name, setName] = useState('');
   const [jsonText, setJsonText] = useState('');
   const [jsonError, setJsonError] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [loadingTemplate, setLoadingTemplate] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const resetForm = () => {
+    setName(''); setJsonText(''); setJsonError(''); setEditingId(null);
+  };
+
+  const startEdit = async (template: CharacterTemplate) => {
+    setLoadingTemplate(true);
+    setJsonError('');
+    try {
+      const full = await adminGetTemplate(template.id);
+      setEditingId(template.id);
+      setName(full.name);
+      setJsonText(JSON.stringify(full.schema, null, 2));
+    } catch (err) {
+      setJsonError(err instanceof Error ? err.message : 'Chargement impossible.');
+    } finally { setLoadingTemplate(false); }
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -330,11 +350,16 @@ function TemplatesTab({ overview, run }: { overview: AdminOverview; run: (action
     setJsonError('');
     try {
       const schemaName = typeof schema.name === 'string' ? schema.name : 'Template sans nom';
-      await adminCreateTemplate({ name: name.trim() || schemaName, schema });
-      await run(() => Promise.resolve(), 'Template importé. Associez-le à une campagne via Campagnes → Templates.');
-      setName(''); setJsonText('');
+      if (editingId) {
+        await adminUpdateTemplate(editingId, { name: name.trim() || schemaName, schema });
+        await run(() => Promise.resolve(), 'Template mis à jour. Les fiches existantes migreront à leur prochaine ouverture en conservant leurs valeurs compatibles.');
+      } else {
+        await adminCreateTemplate({ name: name.trim() || schemaName, schema });
+        await run(() => Promise.resolve(), 'Template importé. Associez-le à une campagne via Campagnes → Templates.');
+      }
+      resetForm();
     } catch (err) {
-      setJsonError(err instanceof Error ? err.message : 'Import impossible.');
+      setJsonError(err instanceof Error ? err.message : 'Enregistrement impossible.');
     }
   };
 
@@ -352,16 +377,19 @@ function TemplatesTab({ overview, run }: { overview: AdminOverview; run: (action
   return (
     <section>
       <form className="admin-create-form" onSubmit={submit}>
-        <h3><FileJson size={16} />Importer un template de feuille de personnage</h3>
+        <h3><FileJson size={16} />{editingId ? 'Modifier le template' : 'Importer un template de feuille de personnage'}</h3>
+        {editingId && <p className="admin-form-hint">Edition de <strong>{name}</strong>. Les fiches existantes migreront vers cette version à leur prochaine ouverture ou édition : leurs valeurs compatibles sont conservées, les autres retombent sur les défauts du nouveau template. <button type="button" className="text-button" onClick={resetForm}>Annuler l'édition</button></p>}
         <div className="admin-form-row">
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nom du template (ex. D&D 5e)" />
-          <button type="button" className="secondary-button compact" onClick={() => fileRef.current?.click()}><Plus size={15} />Fichier JSON…</button>
+          {!editingId && <button type="button" className="secondary-button compact" onClick={() => fileRef.current?.click()}><Plus size={15} />Fichier JSON…</button>}
           <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const file = e.target.files?.[0]; if (file) importFile(file); e.target.value = ''; }} />
         </div>
-        <textarea value={jsonText} onChange={(e) => setJsonText(e.target.value)} placeholder={'Collez un template « hugginn.character-sheet » version 1…\nExemple complet : examples/fabula-ultima.json'} rows={6} />
+        <textarea value={jsonText} onChange={(e) => setJsonText(e.target.value)} placeholder={'Collez un template « hugginn.character-sheet » version 1…\nExemple complet : examples/fabula-ultima.json'} rows={editingId ? 20 : 6} />
         <p className="admin-form-hint">Sections, éléments typés, listes de valeurs, formules et jets sont validés à l'import. Documentation : <code>docs/character-sheets.md</code>.</p>
         {jsonError && <p className="auth-error"><AlertCircle size={15} />{jsonError}</p>}
-        <button type="submit" className="primary-button compact" disabled={!jsonText.trim()}><FileJson size={15} />Importer le template</button>
+        <button type="submit" className="primary-button compact" disabled={!jsonText.trim() || loadingTemplate}>
+          {editingId ? <><Check size={15} />Enregistrer les modifications</> : <><FileJson size={15} />Importer le template</>}
+        </button>
       </form>
 
       <div className="admin-list">
@@ -369,9 +397,12 @@ function TemplatesTab({ overview, run }: { overview: AdminOverview; run: (action
           <div key={template.id} className="admin-list-item">
             <div className="admin-item-main">
               <strong>{template.name}</strong>
+              {template.schemaId && <code>{template.schemaId}</code>}
               <span className="admin-item-sub">importé le {new Date(template.createdAt).toLocaleDateString('fr-FR')}</span>
+              {template.valid === false && <span className="admin-item-sub" style={{ color: 'var(--danger, #e08080)' }}>invalide</span>}
             </div>
             <div className="admin-item-actions">
+              <button className="icon-button" title="Modifier" disabled={loadingTemplate} onClick={() => void startEdit(template)}><Pencil size={15} /></button>
               <button className="icon-button danger" title="Supprimer" onClick={() => { if (window.confirm(`Supprimer le template « ${template.name} » ?`)) run(() => adminDeleteTemplate(template.id), 'Template supprimé.'); }}><Trash2 size={15} /></button>
             </div>
           </div>

@@ -62,7 +62,9 @@ function common(raw, path) {
     wide: boolean(raw.wide, `${path}.wide`),
   };
   if (raw.description !== undefined) result.description = string(raw.description, `${path}.description`, { max: 500, allowEmpty: true });
-  if (raw.roll !== undefined) result.roll = string(raw.roll, `${path}.roll`, { max: 500 });
+  // Le roll d'une table est un objet { label, expression } : il est traité
+  // dans normalizeElement, pas ici.
+  if (raw.roll !== undefined && typeof raw.roll === 'string') result.roll = string(raw.roll, `${path}.roll`, { max: 500 });
   return result;
 }
 
@@ -82,6 +84,12 @@ function scalarValue(element, value, path, enforceRequired = false) {
   if (element.type === 'select') {
     if (!['string', 'number', 'boolean'].includes(typeof value) || (typeof value === 'number' && !Number.isFinite(value))) {
       fail(path, 'valeur scalaire attendue');
+    }
+    // optionsFrom pas encore résolu (options vides) : la validation contre les
+    // options est différée à resolveOptionsFrom. On exige une chaîne (id d'élément).
+    if (element.optionsFrom && element.options.length === 0) {
+      if (typeof value !== 'string') fail(path, 'chaîne attendue pour un select à optionsFrom');
+      return value;
     }
     if (!element.options.some((option) => option.value === value)) fail(path, 'cette valeur ne figure pas dans les options');
     return value;
@@ -109,6 +117,12 @@ function normalizeElement(input, path, column = false) {
   if (column && (!COLUMN_TYPES.has(base.type) || raw.gmOnly || raw.roll || raw.wide)) {
     fail(path, 'colonne invalide (text, longtext, number, select ou boolean uniquement)');
   }
+  if (raw.roll !== undefined && typeof raw.roll !== 'string' && base.type !== 'table') {
+    fail(`${path}.roll`, 'le roll objet { label, expression } est réservé aux tables');
+  }
+  if (raw.color !== undefined && base.type !== 'resource') {
+    fail(`${path}.color`, 'couleur réservée aux ressources');
+  }
   if (base.type === 'text' || base.type === 'longtext') {
     const maxLength = raw.maxLength === undefined ? (base.type === 'text' ? 500 : 20000) : integer(raw.maxLength, `${path}.maxLength`, 1, base.type === 'text' ? 5000 : 100000);
     const value = raw.default === undefined ? '' : raw.default;
@@ -130,6 +144,16 @@ function normalizeElement(input, path, column = false) {
     return element;
   }
   if (base.type === 'select') {
+    // optionsFrom : les options sont dérivées des éléments d'une section.
+    // La résolution en options concrètes a lieu dans validateSheetSchema,
+    // après l'analyse de toutes les sections. Si options est aussi présent
+    // (schéma déjà normalisé re-validé), optionsFrom prend precedence :
+    // les options seront reconstruites à l'identique par resolveOptionsFrom.
+    if (raw.optionsFrom !== undefined) {
+      const optionsFrom = identifier(raw.optionsFrom, `${path}.optionsFrom`);
+      const defaultValue = raw.default === undefined ? undefined : string(raw.default, `${path}.default`, { max: 200, allowEmpty: true });
+      return { ...base, optionsFrom, options: [], default: defaultValue ?? '' };
+    }
     if (!Array.isArray(raw.options) || raw.options.length < 1 || raw.options.length > 100) fail(`${path}.options`, 'entre 1 et 100 options attendues');
     const keys = new Set();
     const options = raw.options.map((option, index) => {
@@ -158,17 +182,27 @@ function normalizeElement(input, path, column = false) {
   }
   if (base.type === 'resource') {
     const min = raw.min === undefined ? 0 : finite(raw.min, `${path}.min`);
+    // max omis (ou null) : ressource sans maximum, affichée comme un simple
+    // score (jetons, points d'action…) — pas de jauge ni de plafond.
     let max;
-    if (typeof raw.max === 'number') max = finite(raw.max, `${path}.max`);
+    if (raw.max === undefined || raw.max === null) max = undefined;
+    else if (typeof raw.max === 'number') max = finite(raw.max, `${path}.max`);
     else if (isObject(raw.max)) max = { formula: string(raw.max.formula, `${path}.max.formula`, { max: 500 }) };
-    else fail(`${path}.max`, 'nombre ou { formula } attendu');
+    else fail(`${path}.max`, 'nombre, { formula } ou absent attendu');
     if (typeof max === 'number' && max < min) fail(`${path}.max`, 'max ne peut pas être inférieur à min');
-    const starts = raw.starts === undefined ? 'full' : string(raw.starts, `${path}.starts`, { max: 10 });
+    // Sans maximum, « full » n'a pas de sens : départ vide (min) par défaut.
+    const starts = raw.starts === undefined ? (max === undefined ? 'empty' : 'full') : string(raw.starts, `${path}.starts`, { max: 10 });
     if (!['full', 'empty'].includes(starts)) fail(`${path}.starts`, 'full ou empty attendu');
-    const element = { ...base, min, max, starts };
+    if (starts === 'full' && max === undefined) fail(`${path}.starts`, 'starts « full » nécessite un maximum');
+    const element = { ...base, min, ...(max !== undefined ? { max } : {}), starts };
+    if (raw.color !== undefined) {
+      const color = string(raw.color, `${path}.color`, { max: 9 });
+      if (!RESOURCE_COLOR_PATTERN.test(color)) fail(`${path}.color`, 'couleur hexadécimale attendue (#rgb ou #rrggbb)');
+      element.color = color;
+    }
     if (raw.default !== undefined) {
       element.default = finite(raw.default, `${path}.default`);
-      if (typeof max === 'number' && (element.default < min || element.default > max)) fail(`${path}.default`, 'valeur hors des limites de la ressource');
+      if (element.default < min || (typeof max === 'number' && element.default > max)) fail(`${path}.default`, 'valeur hors des limites de la ressource');
     }
     return element;
   }
@@ -183,7 +217,17 @@ function normalizeElement(input, path, column = false) {
     });
     const minRows = raw.minRows === undefined ? 0 : integer(raw.minRows, `${path}.minRows`, 0, 500);
     const maxRows = raw.maxRows === undefined ? 100 : integer(raw.maxRows, `${path}.maxRows`, minRows, 500);
-    const element = { ...base, columns, minRows, maxRows, default: [] };
+    // Jet de dés par ligne : bouton affiché en fin de ligne, expression résolue
+    // avec les valeurs de la ligne (les select à optionsFrom résolvent l'élément visé).
+    let tableRoll;
+    if (raw.roll !== undefined) {
+      const rollRaw = object(raw.roll, `${path}.roll`);
+      tableRoll = {
+        label: string(rollRaw.label, `${path}.roll.label`, { max: 120 }),
+        expression: string(rollRaw.expression, `${path}.roll.expression`, { max: 500 }),
+      };
+    }
+    const element = { ...base, columns, minRows, maxRows, default: [], ...(tableRoll ? { roll: tableRoll } : {}) };
     const rows = raw.default === undefined ? Array.from({ length: minRows }, () => ({})) : raw.default;
     if (!Array.isArray(rows)) fail(`${path}.default`, 'tableau de lignes attendu');
     if (rows.length < minRows || rows.length > maxRows) fail(`${path}.default`, `entre ${minRows} et ${maxRows} lignes attendues`);
@@ -195,6 +239,40 @@ function normalizeElement(input, path, column = false) {
 
 export function listSheetElements(schema) {
   return schema.sections.flatMap((section) => section.elements.map((element) => ({ section, element })));
+}
+
+/** Palette d'affectation automatique des couleurs de ressources (jauges). */
+export const RESOURCE_COLORS = ['#d7b46a', '#7f9fb2', '#9b87b8', '#7dbb9b', '#d47b6d', '#c58ab5', '#5b8dd9', '#4fb3a9', '#c96f4a', '#8fbf6f'];
+const RESOURCE_COLOR_PATTERN = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+
+/**
+ * Couleur de chaque ressource : celle du template si elle est définie, sinon
+ * affectation automatique dans l'ordre du schéma. L'automatique évite les
+ * couleurs déjà prises (explicites ou déjà attribuées) pour garder des jauges
+ * distinctes tant que la palette n'est pas épuisée. Couvre aussi les anciens
+ * snapshots de fiches sans couleurs.
+ */
+export function getResourceColors(schema) {
+  const colors = {};
+  const used = new Set();
+  for (const { element } of listSheetElements(schema)) {
+    if (element.type === 'resource' && element.color) used.add(element.color);
+  }
+  let autoIndex = 0;
+  for (const { element } of listSheetElements(schema)) {
+    if (element.type !== 'resource') continue;
+    if (element.color) { colors[element.id] = element.color; continue; }
+    let skips = 0;
+    while (used.has(RESOURCE_COLORS[autoIndex % RESOURCE_COLORS.length]) && skips < RESOURCE_COLORS.length) {
+      autoIndex += 1;
+      skips += 1;
+    }
+    const color = RESOURCE_COLORS[autoIndex % RESOURCE_COLORS.length];
+    colors[element.id] = color;
+    used.add(color);
+    autoIndex += 1;
+  }
+  return colors;
 }
 
 function formulaReferences(source) {
@@ -225,11 +303,55 @@ function validateDependencies(schema, elements) {
   for (const { element } of listSheetElements(schema)) {
     if (element.type === 'computed') check(element.formula, formulaReferences(element.formula), element.gmOnly, `Élément ${element.id}`);
     if (element.type === 'resource' && isObject(element.max)) check(element.max.formula, formulaReferences(element.max.formula), element.gmOnly, `Ressource ${element.id}`);
-    if (element.roll) check(element.roll, rollReferences(element.roll), element.gmOnly, `Jet ${element.id}`);
+    if (element.roll && typeof element.roll === 'string') check(element.roll, rollReferences(element.roll), element.gmOnly, `Jet ${element.id}`);
+    if (element.type === 'table' && element.roll) {
+      // Les références de colonnes sont validées contre les colonnes de la table,
+      // les autres contre les éléments de la fiche.
+      const columnIds = new Set(element.columns.map((column) => column.id));
+      for (const reference of rollReferences(element.roll.expression)) {
+        const id = reference.split('.')[0];
+        if (columnIds.has(id) && !reference.includes('.')) continue;
+        if (!elements.has(id)) fail(`Jet ${element.id}`, `référence inconnue « ${reference} »`);
+        if (hidden.has(id) && !element.gmOnly) fail(`Jet ${element.id}`, `un élément public ne peut pas dépendre du champ MJ « ${id} »`);
+      }
+    }
   }
   for (const action of schema.actions) check(action.expression, rollReferences(action.expression), action.gmOnly, `Action ${action.id}`);
   for (const [key, reference] of Object.entries(schema.summary || {})) {
-    if (hidden.has(reference)) fail(`summary.${key}`, 'un champ résumé ne peut pas être réservé au MJ');
+    if (typeof reference === 'string' && hidden.has(reference)) fail(`summary.${key}`, 'un champ résumé ne peut pas être réservé au MJ');
+  }
+  for (const reference of schema.summary?.resources || []) {
+    if (hidden.has(reference)) fail('summary.resources', 'une ressource de résumé ne peut pas être réservée au MJ');
+  }
+}
+
+// Résout les `optionsFrom` en listes d'options concrètes : chaque élément de la
+// section ciblée devient une option { value: element.id, label: element.label }.
+// Appelé après l'analyse de toutes les sections, avant createInitialValues.
+function resolveOptionsFrom(schema) {
+  const sectionMap = new Map(schema.sections.map((section) => [section.id, section]));
+  const resolveSelect = (element, path) => {
+    if (element.type !== 'select' || !element.optionsFrom) return;
+    const target = sectionMap.get(element.optionsFrom);
+    if (!target) fail(path, `section inconnue « ${element.optionsFrom} » dans optionsFrom`);
+    if (target.elements.length === 0) fail(path, `la section « ${element.optionsFrom} » ne contient aucun élément`);
+    // Une section MJ ne peut pas alimenter les options d'un champ public.
+    const targetHidden = target.gmOnly || target.elements.every((el) => el.gmOnly);
+    if (targetHidden && !element.gmOnly) fail(path, `optionsFrom « ${element.optionsFrom} » référence une section réservée au MJ`);
+    element.options = target.elements.map((el) => ({ value: el.id, label: el.label }));
+    if (!element.default) element.default = element.options[0].value;
+    scalarValue(element, element.default, `${path}.default`);
+  };
+  for (const { element } of listSheetElements(schema)) {
+    if (element.type === 'table') {
+      for (const column of element.columns) resolveSelect(column, `colonne ${column.id} de la table ${element.id}`);
+      // Re-valide les lignes par défaut maintenant que les options sont résolues.
+      if (element.default.length > 0) {
+        element.default = element.default.map((row, index) => tableRow(element, row, `table ${element.id}.default[${index}]`));
+      }
+    } else {
+      resolveSelect(element, `élément ${element.id}`);
+    }
   }
 }
 
@@ -255,6 +377,19 @@ export function validateSheetSchema(input) {
     schema.summary = {};
     for (const key of ['name', 'subtitle', 'level', 'hitPoints']) {
       if (raw.summary[key] !== undefined) schema.summary[key] = identifier(raw.summary[key], `summary.${key}`);
+    }
+    // Ressources affichées dans l'en-tête de la fiche (barre de résumé).
+    if (raw.summary.resources !== undefined) {
+      if (!Array.isArray(raw.summary.resources) || raw.summary.resources.length < 1 || raw.summary.resources.length > 20) {
+        fail('summary.resources', 'tableau de 1 à 20 identifiants de ressources attendu');
+      }
+      const seen = new Set();
+      schema.summary.resources = raw.summary.resources.map((reference, index) => {
+        const id = identifier(reference, `summary.resources[${index}]`);
+        if (seen.has(id)) fail(`summary.resources[${index}]`, `ressource dupliquée « ${id} »`);
+        seen.add(id);
+        return id;
+      });
     }
   }
   if (!Array.isArray(raw.sections) || raw.sections.length < 1 || raw.sections.length > 100) fail('sections', 'entre 1 et 100 sections attendues');
@@ -296,19 +431,32 @@ export function validateSheetSchema(input) {
     });
   }
   if (elementIds.size > 500) fail('sections', '500 éléments maximum dans un template');
+  // Résout les optionsFrom en options concrètes avant toute validation de valeurs.
+  resolveOptionsFrom(schema);
   const elements = new Map(listSheetElements(schema).map(({ element }) => [element.id, element]));
   for (const [key, reference] of Object.entries(schema.summary || {})) {
+    if (typeof reference !== 'string') continue; // resources : tableau traité ci-dessous
     const element = elements.get(reference);
     if (!element) fail(`summary.${key}`, `élément inconnu « ${reference} »`);
     if (key === 'hitPoints' && element.type !== 'resource') fail(`summary.${key}`, 'une ressource est attendue');
     if (key === 'level' && !['number', 'select', 'computed'].includes(element.type)) fail(`summary.${key}`, 'un élément numérique est attendu');
     if (['name', 'subtitle'].includes(key) && !['text', 'longtext', 'select'].includes(element.type)) fail(`summary.${key}`, 'un élément texte est attendu');
   }
+  for (const reference of schema.summary?.resources || []) {
+    const element = elements.get(reference);
+    if (!element) fail('summary.resources', `élément inconnu « ${reference} »`);
+    if (element.type !== 'resource') fail('summary.resources', `« ${reference} » n'est pas une ressource`);
+  }
   validateDependencies(schema, elements);
   // Valide aussi les formules, les références et les valeurs initiales à l'import.
   const initial = createInitialValues(schema);
   for (const { element } of listSheetElements(schema)) {
-    if (element.roll) resolveRollExpression(element.roll, schema, initial);
+    if (element.roll && typeof element.roll === 'string') resolveRollExpression(element.roll, schema, initial);
+    if (element.type === 'table' && element.roll) {
+      // Valide l'expression de jet de ligne avec une ligne remplie des défauts.
+      const sampleRow = Object.fromEntries(element.columns.map((column) => [column.id, column.default]));
+      resolveTableRowRoll(element.roll.expression, element, sampleRow, schema, initial);
+    }
   }
   for (const action of schema.actions) resolveRollExpression(action.expression, schema, initial);
   return schema;
@@ -346,11 +494,13 @@ function normalizeValues(schema, input, base, enforceRequired) {
   }
   // Les maximums peuvent dépendre d'autres champs. On les évalue avant de
   // borner les courants, puis on réévalue pour les formules qui utilisent pv.current.
+  // Sans maximum (max null), seul le minimum borne le courant.
   let evaluation = evaluateSheet(schema, values);
   for (const { element } of listSheetElements(schema)) {
     if (element.type !== 'resource') continue;
     const resource = evaluation.resources[element.id];
-    values[element.id].current = Math.min(resource.max, Math.max(element.min, values[element.id].current));
+    const bounded = Math.max(element.min, values[element.id].current);
+    values[element.id].current = resource.max === null ? bounded : Math.min(resource.max, bounded);
   }
   evaluation = evaluateSheet(schema, values);
   return values;
@@ -370,6 +520,51 @@ export function createInitialValues(schema) {
 export function validateSheetValues(schema, input, options = {}) {
   const base = options.base ? clone(options.base) : createInitialValues(schema);
   return normalizeValues(schema, input, base, options.enforceRequired !== false);
+}
+
+/**
+ * Migre des valeurs vers un nouveau schéma de template (mise à jour du
+ * catalogue). Conserve les valeurs dont l'élément existe toujours et reste
+ * valides, complète les nouveaux éléments avec leurs défauts et ignore les
+ * éléments retirés. Les cellules de table sont migrées colonne par colonne ;
+ * une valeur devenue invalide (option retirée, type changé, hors bornes)
+ * retombe sur le défaut de l'élément sans faire échouer toute la migration.
+ * Les champs requis ne sont pas imposés : une fiche migrée reste enregistrable.
+ */
+export function migrateSheetValues(values, schema) {
+  const base = createInitialValues(schema);
+  const source = isObject(values) ? values : {};
+  const candidate = {};
+  for (const { element } of listSheetElements(schema)) {
+    if (element.type === 'computed' || !hasOwn(source, element.id)) continue;
+    if (element.type === 'table' && Array.isArray(source[element.id])) {
+      candidate[element.id] = source[element.id].slice(0, element.maxRows).map((row) => {
+        if (!isObject(row)) return {};
+        const migrated = {};
+        for (const column of element.columns) {
+          if (!hasOwn(row, column.id)) continue;
+          try {
+            migrated[column.id] = scalarValue(column, row[column.id], `values.${element.id}.${column.id}`);
+          } catch { /* cellule incompatible : le défaut de colonne s'appliquera */ }
+        }
+        return migrated;
+      });
+    } else {
+      candidate[element.id] = clone(source[element.id]);
+    }
+  }
+  try {
+    return validateSheetValues(schema, candidate, { base, enforceRequired: false });
+  } catch {
+    // Repli champ par champ : seule la valeur fautive retourne au défaut.
+    const migrated = clone(base);
+    for (const [id, value] of Object.entries(candidate)) {
+      try {
+        migrated[id] = validateSheetValues(schema, { [id]: value }, { base, enforceRequired: false })[id];
+      } catch { /* conserve le défaut */ }
+    }
+    return validateSheetValues(schema, migrated, { base, enforceRequired: false });
+  }
 }
 
 export function evaluateSheet(schema, values) {
@@ -404,6 +599,11 @@ export function evaluateSheet(schema, values) {
         if (property === 'current' || property === 'value') {
           result = Number(values[id]?.current);
         } else {
+          if (element.max === undefined) {
+            const error = new Error(`La ressource « ${id} » n'a pas de maximum`);
+            error.status = 400;
+            throw error;
+          }
           result = typeof element.max === 'number' ? element.max : evaluateFormula(element.max.formula, resolve);
           if (!Number.isFinite(result) || result < element.min) {
             const error = new Error(`Maximum invalide pour la ressource ${id}`);
@@ -419,12 +619,17 @@ export function evaluateSheet(schema, values) {
         result = Number(values[id]);
       } else if (element.type === 'select' || element.type === 'boolean') {
         const value = values[id];
-        if (!['number', 'boolean'].includes(typeof value)) {
+        // Select à optionsFrom : la valeur stockée est l'id d'un élément de la
+        // fiche, résolu indirectement (ex. « dex » → valeur numérique de dex).
+        if (element.type === 'select' && element.optionsFrom && typeof value === 'string' && elements.has(value)) {
+          result = resolve(value);
+        } else if (!['number', 'boolean'].includes(typeof value)) {
           const error = new Error(`La référence ${id} n'est pas numérique`);
           error.status = 400;
           throw error;
+        } else {
+          result = Number(value);
         }
-        result = Number(value);
       } else {
         const error = new Error(`La référence ${id} n'est pas numérique`);
         error.status = 400;
@@ -447,7 +652,8 @@ export function evaluateSheet(schema, values) {
   for (const { element } of entries) {
     if (element.type === 'computed') computed[element.id] = resolve(element.id);
     if (element.type === 'resource') {
-      const max = resolve(`${element.id}.max`);
+      // max null = ressource sans maximum (score seul, sans jauge).
+      const max = element.max === undefined ? null : resolve(`${element.id}.max`);
       const current = resolve(`${element.id}.current`);
       resources[element.id] = { current, min: element.min, max };
     }
@@ -471,23 +677,86 @@ export function resolveRollExpression(expression, schema, values) {
   return resolved;
 }
 
+/**
+ * Résout l'expression de jet d'une ligne de table. Les références `{colonne}`
+ * lisent la valeur de la ligne : pour un select à `optionsFrom`, la valeur est
+ * l'identifiant d'un élément de la fiche, résolu indirectement (ex. « dex » → 8,
+ * d'où `1d{attribut1}` → `1d8`). Les autres références sont résolues au niveau
+ * de la fiche, comme pour resolveRollExpression.
+ */
+export function resolveTableRowRoll(expression, table, row, schema, values) {
+  const source = string(expression, 'expression', { max: 500 });
+  const evaluation = evaluateSheet(schema, values);
+  const columnMap = new Map(table.columns.map((column) => [column.id, column]));
+  const elementIds = new Set(listSheetElements(schema).map(({ element }) => element.id));
+
+  const resolveReference = (reference) => {
+    const [id, property] = reference.split('.');
+    if (!property && columnMap.has(id)) {
+      const column = columnMap.get(id);
+      const cellValue = row && hasOwn(row, id) ? row[id] : column.default;
+      // Select à optionsFrom : la valeur stockée est l'id d'un élément de la fiche.
+      if (column.type === 'select' && column.optionsFrom && typeof cellValue === 'string') {
+        if (!elementIds.has(cellValue)) {
+          const error = new Error(`Élément inconnu « ${cellValue} » référencé par la colonne « ${id} »`);
+          error.status = 400;
+          throw error;
+        }
+        return evaluation.resolve(cellValue);
+      }
+      if (typeof cellValue === 'number' && Number.isFinite(cellValue)) return cellValue;
+      if (typeof cellValue === 'boolean') return Number(cellValue);
+      const error = new Error(`Valeur non numérique pour la colonne « ${id} »`);
+      error.status = 400;
+      throw error;
+    }
+    return evaluation.resolve(reference);
+  };
+
+  let resolved = source.replace(/\{([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\}/g, (_, reference) => String(resolveReference(reference)));
+  if (/[{}]/.test(resolved)) {
+    const error = new Error('Expression de jet invalide : accolades ou référence mal formée');
+    error.status = 400;
+    throw error;
+  }
+  resolved = resolved.replace(/\s*\+\s*-\s*/g, ' - ').replace(/\s*-\s*-\s*/g, ' + ').trim();
+  return resolved;
+}
+
 export function getSheetSummary(schema, values) {
   const evaluation = evaluateSheet(schema, values);
   const summary = schema.summary || {};
   const rawName = summary.name ? values[summary.name] : undefined;
   const rawSubtitle = summary.subtitle ? values[summary.subtitle] : undefined;
-  const hitPoints = summary.hitPoints ? evaluation.resources[summary.hitPoints] : null;
+  // hitPoints reste la jauge des listes de personnages ; à défaut, la première
+  // ressource du résumé sert de jauge principale.
+  const hitPointsId = summary.hitPoints || summary.resources?.[0];
+  const hitPoints = hitPointsId ? evaluation.resources[hitPointsId] : null;
   const summaryText = (value, fallback) => {
     if (!['string', 'number', 'boolean'].includes(typeof value)) return fallback;
     const text = String(value).trim();
     return text ? text.slice(0, 80) : fallback;
   };
+  const elements = new Map(listSheetElements(schema).map(({ element }) => [element.id, element]));
+  const colors = getResourceColors(schema);
+  const resources = (summary.resources || []).map((id) => {
+    const resource = evaluation.resources[id];
+    return {
+      id,
+      label: elements.get(id)?.label || id,
+      color: colors[id] ?? RESOURCE_COLORS[0],
+      current: resource?.current ?? 0,
+      min: resource?.min ?? 0,
+      max: resource ? resource.max : null,
+    };
+  });
   return {
     name: summaryText(rawName, schema.name),
     subtitle: summaryText(rawSubtitle, schema.name),
     level: summary.level ? evaluation.resolve(summary.level) : 0,
     hp: hitPoints?.current ?? 0,
     maxHp: hitPoints?.max ?? 0,
+    resources,
   };
 }
 

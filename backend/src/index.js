@@ -5,12 +5,12 @@ import { WebSocketServer, WebSocket } from 'ws';
 import {
   getRoom, getRoomForUser, addElement, updateElement, deleteElement, updateBoard,
   replaceElements, patchElements, addMessage, addRoll, createCharacter, updateCharacter, assignCharacterOwner, upsertNote, deleteNote,
-  createScene, updateScene, activateScene, flush, DATA_DIR,
+  createScene, updateScene, activateScene, flush, setTemplateCatalogProvider, DATA_DIR,
 } from './store.js';
 import { canAccessScene, canManageScene, getScene, httpError, projectCharacter, projectTemplate } from './roomModel.js';
 import { rollDice } from './dice.js';
 import { DEFAULT_ROOM_ID, createSeedRoom } from './seed.js';
-import { bootstrapAdmin, registerCampaign, listCampaigns, flushAuth, userCanAccessCampaign, isValidDiceColor, setUserDiceColor, getCampaign, getCampaignTemplate, getCampaignMember, listCampaignMembers, listTemplates } from './auth.js';
+import { bootstrapAdmin, registerCampaign, listCampaigns, flushAuth, userCanAccessCampaign, isValidDiceColor, setUserDiceColor, getCampaign, getCampaignTemplate, getCampaignMember, listCampaignMembers, listTemplates, findTemplate } from './auth.js';
 import { authRouter, adminRouter, requireCampaignAccess, userFromToken } from './authRoutes.js';
 import { handleJournalYjsUpgrade, destroyJournalDoc, flushJournalCollab } from './journalCollab.js';
 
@@ -57,6 +57,9 @@ function assignDiceColor(room, user, fallbackId) {
 
 const { user: adminUser, generatedPassword } = bootstrapAdmin();
 registerCampaign({ id: DEFAULT_ROOM_ID, name: createSeedRoom(DEFAULT_ROOM_ID).name });
+// Migration des fiches vers la version courante de leur template (à la lecture
+// comme à l'édition) : le catalogue est injecté avant le préchargement des salles.
+setTemplateCatalogProvider(findTemplate);
 for (const campaign of listCampaigns()) getRoom(campaign.id);
 
 if (generatedPassword) {
@@ -401,6 +404,8 @@ app.get('/api/openapi.json', (req, res) => res.json({
     '/api/rooms/{roomId}/rolls': { get: { summary: 'Historique des jets', responses: { 200: { description: 'Liste des jets' } } }, post: { summary: 'Lancer les dés', responses: { 201: { description: 'Résultat du jet' } } } },
     '/api/rooms/{roomId}/messages': { post: { summary: 'Publier un message de chat', responses: { 201: { description: 'Message créé' } } } },
     '/api/admin/campaigns/{campaignId}/templates': { put: { summary: 'Associer des templates à une campagne (administrateur)', responses: { 200: { description: 'Campagne et templateIds mis à jour' } } } },
+    '/api/admin/templates': { get: { summary: 'Lister les templates importés (administrateur)', responses: { 200: { description: 'Templates avec validité et métadonnées' } } }, post: { summary: 'Importer un template (administrateur)', responses: { 201: { description: 'Template créé' } } } },
+    '/api/admin/templates/{templateId}': { get: { summary: 'Lire un template avec son schéma (administrateur)', responses: { 200: { description: 'Template complet avec schéma validé' } } }, put: { summary: 'Mettre à jour un template (administrateur)', responses: { 200: { description: 'Template mis à jour' } } }, delete: { summary: 'Supprimer un template (administrateur)', responses: { 200: { description: 'Template supprimé' } } } },
     '/api/rooms/{roomId}/members': { get: { summary: 'Lister les joueurs de la campagne (administrateur)', responses: { 200: { description: 'Membres associables aux personnages' } } } },
     '/api/rooms/{roomId}/character-templates': { get: { summary: 'Lister les templates associés à la campagne', responses: { 200: { description: 'Templates associés avec leur schéma projeté selon les droits' } } } },
     '/api/rooms/{roomId}/characters': { post: { summary: 'Créer un personnage depuis un template associé', responses: { 201: { description: 'Personnage créé et associé à son créateur joueur' } } } },

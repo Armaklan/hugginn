@@ -5,7 +5,7 @@ import {
   listUsers, createUser, updateUser, deleteUser,
   listCampaigns, createCampaign, updateCampaign, deleteCampaign,
   setCampaignMembers, setCampaignTemplates, campaignsForUser, userCanAccessCampaign,
-  listTemplates, createTemplate, deleteTemplate,
+  listTemplates, getTemplate, createTemplate, updateTemplate, deleteTemplate,
   setUserDiceColor,
 } from './auth.js';
 
@@ -139,8 +139,16 @@ adminRouter.put('/campaigns/:campaignId/templates', (req, res, next) => {
 
 adminRouter.get('/templates', (req, res) => res.json(listTemplates()));
 
+adminRouter.get('/templates/:templateId', (req, res, next) => {
+  try { res.json(getTemplate(req.params.templateId)); } catch (error) { next(error); }
+});
+
 adminRouter.post('/templates', (req, res, next) => {
   try { res.status(201).json(createTemplate(req.body || {})); } catch (error) { next(error); }
+});
+
+adminRouter.put('/templates/:templateId', (req, res, next) => {
+  try { res.json(updateTemplate(req.params.templateId, req.body || {})); } catch (error) { next(error); }
 });
 
 adminRouter.delete('/templates/:templateId', (req, res, next) => {

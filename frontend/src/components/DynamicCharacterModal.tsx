@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Dices, Plus, Trash2 } from 'lucide-react';
+import { Check, Dices, ImagePlus, Plus, Trash2 } from 'lucide-react';
 import {
-  evaluateSheet, resolveRollExpression, validateSheetValues,
+  evaluateSheet, getResourceColors, listSheetElements, resolveRollExpression, resolveTableRowRoll, validateSheetValues,
 } from '../../../shared/characterSheet.js';
 import type {
   CharacterSheet, SheetColumnElement, SheetElement, SheetRow,
   SheetScalar, SheetSection, SheetValues,
 } from '../types';
+import { readAvatarFile } from '../avatarImage';
 import type { CharacterSheetSharedProps } from './characterSheetShared';
 import { ModalShell } from './ModalShell';
 import CharacterOwnerSelect from './CharacterOwnerSelect';
@@ -50,13 +51,16 @@ function ScalarInput({ element, value, onChange, id, label, disabled = false }: 
   return <input id={id} aria-label={label} disabled={disabled} type="text" value={text} maxLength={element.maxLength} placeholder={element.placeholder} onChange={(event) => onChange(event.target.value)} />;
 }
 
-function TableEditor({ element, value, onChange, disabled = false }: {
+function TableEditor({ element, value, onChange, disabled = false, onRollRow }: {
   element: Extract<SheetElement, { type: 'table' }>;
   value: unknown;
   onChange: (rows: SheetRow[]) => void;
   disabled?: boolean;
+  /** Jet de dés par ligne : résout l'expression avec les valeurs de la ligne. */
+  onRollRow?: (row: SheetRow, rowIndex: number) => void;
 }) {
   const rows = Array.isArray(value) ? value as SheetRow[] : [];
+  const hasRoll = Boolean(element.roll && onRollRow);
   const updateCell = (rowIndex: number, columnId: string, cellValue: SheetScalar) => {
     if (disabled) return;
     const next = copy(rows);
@@ -74,10 +78,10 @@ function TableEditor({ element, value, onChange, disabled = false }: {
   };
   return <div className="dynamic-table-wrap">
     <div className="dynamic-table-scroll"><table className="dynamic-table">
-      <thead><tr>{element.columns.map((column) => <th key={column.id}>{column.label}{column.required ? ' *' : ''}</th>)}{!disabled && <th><span className="sr-only">Actions</span></th>}</tr></thead>
+      <thead><tr>{element.columns.map((column) => <th key={column.id}>{column.label}{column.required ? ' *' : ''}</th>)}{hasRoll && <th><span className="sr-only">Jet</span></th>}{!disabled && <th><span className="sr-only">Actions</span></th>}</tr></thead>
       <tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}>{element.columns.map((column) => <td key={column.id}>
         <ScalarInput element={column} disabled={disabled} value={row[column.id]} label={`${column.label}, ligne ${rowIndex + 1}`} onChange={(cellValue) => updateCell(rowIndex, column.id, cellValue)} />
-      </td>)}{!disabled && <td><button type="button" className="icon-button tiny danger" title="Supprimer la ligne" aria-label={`Supprimer la ligne ${rowIndex + 1}`} disabled={rows.length <= element.minRows} onClick={() => removeRow(rowIndex)}><Trash2 size={13} /></button></td>}</tr>)}</tbody>
+      </td>)}{hasRoll && <td><button type="button" className="icon-button tiny" title={`${element.roll!.label} : ${element.roll!.expression}`} aria-label={`${element.roll!.label}, ligne ${rowIndex + 1}`} onClick={() => onRollRow!(row, rowIndex)}><Dices size={14} /></button></td>}{!disabled && <td><button type="button" className="icon-button tiny danger" title="Supprimer la ligne" aria-label={`Supprimer la ligne ${rowIndex + 1}`} disabled={rows.length <= element.minRows} onClick={() => removeRow(rowIndex)}><Trash2 size={13} /></button></td>}</tr>)}</tbody>
     </table></div>
     {rows.length === 0 && <p className="dynamic-table-empty">Aucune ligne.</p>}
     {!disabled && <button type="button" className="secondary-button compact dynamic-table-add" disabled={rows.length >= element.maxRows} onClick={addRow}><Plus size={13} />Ajouter une ligne</button>}
@@ -91,21 +95,27 @@ export default function DynamicCharacterModal({
   roomId, onPopoutError,
 }: DynamicCharacterModalProps) {
   const [draft, setDraft] = useState<SheetValues>(() => copy(initialValues));
+  const [draftAvatar, setDraftAvatar] = useState(character.avatar);
   const [saving, setSaving] = useState(false);
   const [resourceSaving, setResourceSaving] = useState<string | null>(null);
+  const [avatarSaving, setAvatarSaving] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState('');
   const dirtyRef = useRef(false);
   const characterIdRef = useRef(character.id);
-  const busy = saving || resourceSaving !== null;
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const busy = saving || resourceSaving !== null || avatarSaving;
 
   useEffect(() => {
     if (characterIdRef.current !== character.id) {
       characterIdRef.current = character.id;
       dirtyRef.current = false;
       setDraft(copy(initialValues));
+      setDraftAvatar(character.avatar);
       setError('');
     } else if (!dirtyRef.current) {
       setDraft(copy(initialValues));
+      setDraftAvatar(character.avatar);
     }
   }, [character, initialValues]);
 
@@ -113,6 +123,7 @@ export default function DynamicCharacterModal({
     if (!canEdit && mode === 'read') {
       dirtyRef.current = false;
       setDraft(copy(initialValues));
+      setDraftAvatar(character.avatar);
     }
   }, [canEdit, mode, initialValues]);
 
@@ -137,6 +148,7 @@ export default function DynamicCharacterModal({
   const cancelEdit = () => {
     dirtyRef.current = false;
     setDraft(copy(initialValues));
+    setDraftAvatar(character.avatar);
     setError('');
     onExitEdit();
   };
@@ -147,7 +159,7 @@ export default function DynamicCharacterModal({
     setError('');
     try {
       const values = validateSheetValues(sheet, draft, { base: initialValues });
-      await onSave({ values });
+      await onSave({ values, ...(draftAvatar !== character.avatar ? { avatar: draftAvatar } : {}) });
       dirtyRef.current = false;
       setDraft(values);
       onExitEdit();
@@ -156,13 +168,45 @@ export default function DynamicCharacterModal({
     } finally { setSaving(false); }
   };
 
+  /** Avatar : en édition il rejoint le brouillon, en lecture il est sauvegardé aussitôt. */
+  const changeAvatar = async (file: File | undefined) => {
+    if (!file || !canEdit || busy) return;
+    setDragActive(false);
+    let dataUrl: string;
+    try {
+      dataUrl = await readAvatarFile(file);
+    } catch (cause) {
+      setError(errorMessage(cause));
+      return;
+    }
+    if (mode === 'edit') {
+      dirtyRef.current = true;
+      setDraftAvatar(dataUrl);
+      setError('');
+      return;
+    }
+    const previous = draftAvatar;
+    setAvatarSaving(true);
+    setError('');
+    setDraftAvatar(dataUrl);
+    try {
+      await onSave({ avatar: dataUrl });
+    } catch (cause) {
+      setDraftAvatar(previous);
+      setError(errorMessage(cause));
+    } finally { setAvatarSaving(false); }
+  };
+
   const stepResource = async (element: Extract<SheetElement, { type: 'resource' }>, delta: number) => {
     if (mode !== 'read' || !canEdit || resourceSaving) return;
     const resource = evaluation.result?.resources[element.id];
     if (!resource) return;
     const raw = draft[element.id];
     const current = typeof raw === 'object' && raw && 'current' in raw ? Number(raw.current) : resource.current;
-    const next = Math.min(resource.max, Math.max(resource.min, current + delta));
+    // Sans maximum (max null), seul le minimum borne le score.
+    const next = resource.max === null
+      ? Math.max(resource.min, current + delta)
+      : Math.min(resource.max, Math.max(resource.min, current + delta));
     if (next === current) return;
     const previousValue = copy(raw);
     const candidate = { ...draft, [element.id]: { current: next } };
@@ -188,53 +232,116 @@ export default function DynamicCharacterModal({
   const displayName = typeof draftName === 'string' && draftName.trim() ? draftName : character.name;
   const level = sheet.summary?.level && evaluation.result ? evaluation.result.resolve(sheet.summary.level) : character.level;
 
+  // Le nom se modifie dans le header de la popup ; les ressources du résumé
+  // s'affichent dans la barre d'en-tête. Ces éléments sont retirés des grilles.
+  const nameElement = useMemo(() => (nameId
+    ? listSheetElements(sheet).find(({ element }) => element.id === nameId)?.element
+    : undefined), [sheet, nameId]);
+  const summaryResources = useMemo(() => (sheet.summary?.resources || [])
+    .map((id) => listSheetElements(sheet).find(({ element }) => element.id === id)?.element)
+    .filter((element): element is Extract<SheetElement, { type: 'resource' }> => element?.type === 'resource'), [sheet]);
+  const hiddenElementIds = useMemo(() => new Set(
+    [nameId, ...(sheet.summary?.resources || [])].filter((id): id is string => Boolean(id)),
+  ), [nameId, sheet]);
+  // Couleur de chaque jauge : template ou affectation automatique.
+  const resourceColors = useMemo(() => getResourceColors(sheet), [sheet]);
+
+  // Nom éditable directement dans le header de la popup (mode édition).
+  const headerNameEditor = mode === 'edit' && canEdit && nameElement ? (
+    nameElement.type === 'select' ? <select className="modal-title-input" aria-label="Nom du personnage" disabled={saving}
+      value={Math.max(0, nameElement.options.findIndex((option) => option.value === draft[nameId!]))}
+      onChange={(event) => { const option = nameElement.options[Number(event.target.value)]; if (option) update(nameId!, option.value); }}>
+      {nameElement.options.map((option, index) => <option key={`${typeof option.value}:${String(option.value)}`} value={index}>{option.label}</option>)}
+    </select> : <input className="modal-title-input" aria-label="Nom du personnage" type="text" disabled={saving}
+      value={typeof draftName === 'string' ? draftName : ''}
+      maxLength={nameElement.type === 'text' || nameElement.type === 'longtext' ? nameElement.maxLength : 200}
+      onChange={(event) => update(nameId!, event.target.value)} />
+  ) : undefined;
+
+  const renderResourceControl = (element: Extract<SheetElement, { type: 'resource' }>, inputId: string) => {
+    const value = draft[element.id];
+    const resource = evaluation.result?.resources[element.id];
+    const current = resource && typeof value === 'object' && value && 'current' in value ? Number(value.current) : resource?.current ?? 0;
+    // max null = ressource sans maximum : score seul, sans jauge ni « / max ».
+    const max = resource ? resource.max : null;
+    const atMax = max !== null && current >= max;
+    return <div className="dynamic-resource">
+      <div className="dynamic-resource-inputs">
+        {mode === 'read' ? <>
+          {canEdit && <button type="button" className="resource-step-button resource-step-5" aria-label={`${element.label} moins 5`} disabled={resourceSaving !== null || current <= (resource?.min ?? 0)} onClick={() => void stepResource(element, -5)}>−5</button>}
+          {canEdit && <button type="button" className="resource-step-button" aria-label={`${element.label} moins 1`} disabled={resourceSaving !== null || current <= (resource?.min ?? 0)} onClick={() => void stepResource(element, -1)}>−</button>}
+          <output id={inputId} className="dynamic-resource-value" aria-label={`${element.label} actuels`}>{current}{max !== null && <span> / {max}</span>}</output>
+          {canEdit && <button type="button" className="resource-step-button" aria-label={`${element.label} plus 1`} disabled={resourceSaving !== null || atMax} onClick={() => void stepResource(element, 1)}>+</button>}
+          {canEdit && <button type="button" className="resource-step-button resource-step-5" aria-label={`${element.label} plus 5`} disabled={resourceSaving !== null || atMax} onClick={() => void stepResource(element, 5)}>+5</button>}
+        </> : <>
+          <input id={inputId} aria-label={`${element.label} actuels`} type="number" min={element.min} max={max ?? undefined} disabled={saving} value={current}
+            onChange={(event) => update(element.id, { current: event.target.value === '' ? 0 : Number(event.target.value) })} />
+          {max !== null && <span>/ {max}</span>}
+        </>}
+      </div>
+      {resource && max !== null && <div className="dynamic-resource-track"><span style={{ width: `${Math.max(0, Math.min(100, resource.current / Math.max(1, max) * 100))}%`, background: resourceColors[element.id] }} /></div>}
+    </div>;
+  };
+
   const renderElement = (element: SheetElement, section: SheetSection) => {
     const value = draft[element.id];
     const wide = element.wide || element.type === 'table' || element.type === 'longtext';
     const inputId = `sheet-${character.id}-${element.id}`;
-    const resource = element.type === 'resource' ? evaluation.result?.resources[element.id] : null;
-    const current = resource && typeof value === 'object' && value && 'current' in value ? Number(value.current) : resource?.current ?? 0;
     return <div key={element.id} className={`dynamic-field dynamic-field-${element.type}${wide ? ' dynamic-field-wide' : ''}`}>
       <div className="dynamic-field-label">
         <label htmlFor={inputId}>{element.label}{element.required ? ' *' : ''}</label>
         {element.gmOnly && <span className="dynamic-gm-badge">MJ</span>}
-        {element.roll && <button type="button" className="icon-button tiny" title={`Lancer : ${element.roll}`} aria-label={`Lancer ${element.label}`} onClick={() => runRoll(element.roll!)}><Dices size={14} /></button>}
+        {typeof element.roll === 'string' && <button type="button" className="icon-button tiny" title={`Lancer : ${element.roll}`} aria-label={`Lancer ${element.label}`} onClick={() => runRoll(element.roll as string)}><Dices size={14} /></button>}
       </div>
       {element.type === 'computed' ? <output className="dynamic-computed" aria-label={element.label}>{evaluation.result?.computed[element.id] ?? '—'}</output>
-        : element.type === 'resource' ? <div className="dynamic-resource">
-          <div className="dynamic-resource-inputs">
-            {mode === 'read' ? <>
-              {canEdit && <button type="button" className="resource-step-button" aria-label={`${element.label} moins 1`} disabled={resourceSaving !== null || current <= (resource?.min ?? 0)} onClick={() => void stepResource(element, -1)}>−</button>}
-              <output id={inputId} className="dynamic-resource-value" aria-label={`${element.label} actuels`}>{current} <span>/ {resource?.max ?? '—'}</span></output>
-              {canEdit && <button type="button" className="resource-step-button" aria-label={`${element.label} plus 1`} disabled={resourceSaving !== null || current >= (resource?.max ?? 0)} onClick={() => void stepResource(element, 1)}>+</button>}
-            </> : <>
-              <input id={inputId} aria-label={`${element.label} actuels`} type="number" min={element.min} max={resource?.max} disabled={saving} value={current}
-                onChange={(event) => update(element.id, { current: event.target.value === '' ? 0 : Number(event.target.value) })} />
-              <span>/ {resource?.max ?? '—'}</span>
-            </>}
-          </div>
-          {resource && <div className="dynamic-resource-track"><span style={{ width: `${Math.max(0, Math.min(100, resource.current / Math.max(1, resource.max) * 100))}%` }} /></div>}
-        </div>
-        : element.type === 'table' ? <TableEditor element={element} disabled={mode === 'read'} value={value} onChange={(rows) => update(element.id, rows)} />
+        : element.type === 'resource' ? renderResourceControl(element, inputId)
+        : element.type === 'table' ? <TableEditor element={element} disabled={mode === 'read'} value={value} onChange={(rows) => update(element.id, rows)}
+          onRollRow={element.roll ? (row) => {
+            try {
+              onRoll(resolveTableRowRoll(element.roll!.expression, element, row, sheet, draft));
+              setError('');
+            } catch (cause) { setError(errorMessage(cause)); }
+          } : undefined}
+        />
         : <ScalarInput id={inputId} element={element} disabled={mode === 'read' || saving} value={value} label={element.label} onChange={(next) => update(element.id, next)} />}
       {element.description && <small className="dynamic-field-description">{element.description}</small>}
     </div>;
   };
 
-  return <ModalShell title={displayName} eyebrow={character.templateName || sheet.name} onClose={busy ? () => undefined : onClose} wide
+  return <ModalShell title={displayName} titleContent={headerNameEditor} eyebrow={character.templateName || sheet.name} onClose={busy ? () => undefined : onClose} wide
     headerActions={<CharacterHeaderActions characterId={character.id} roomId={roomId} mode={mode} canEdit={canEdit} busy={busy} onStartEdit={onStartEdit} onPopoutError={onPopoutError} />}>
     <div className="character-sheet dynamic-character-sheet">
       <div className="sheet-hero dynamic-sheet-hero">
-        <img src={character.avatar} alt={displayName} />
-        <div><span className="eyebrow">FEUILLE DE PERSONNAGE DYNAMIQUE</span><h3>{displayName}</h3><p>{character.class} · Joué par {character.player}</p><div className="sheet-tags">{sheet.summary?.level && <span>Niveau {level}</span>}<span>{character.status}</span><span className="character-mode-badge">{mode === 'edit' ? 'Édition' : canEdit ? 'Lecture' : 'Lecture seule'}</span></div></div>
+        <div className={`dynamic-avatar${canEdit && !busy ? ' dynamic-avatar-editable' : ''}${dragActive ? ' dynamic-avatar-drag' : ''}`}
+          title={canEdit ? 'Cliquer ou déposer une image pour changer l’avatar' : undefined}
+          role={canEdit ? 'button' : undefined}
+          aria-label={canEdit ? 'Changer l’image du personnage' : undefined}
+          onClick={() => { if (canEdit && !busy) avatarInputRef.current?.click(); }}
+          onDragOver={(event) => { if (!canEdit || busy) return; event.preventDefault(); setDragActive(true); }}
+          onDragLeave={() => setDragActive(false)}
+          onDrop={(event) => { if (!canEdit || busy) return; event.preventDefault(); void changeAvatar(event.dataTransfer.files?.[0]); }}>
+          <img src={draftAvatar} alt={displayName} />
+          {canEdit && <span className="dynamic-avatar-overlay"><ImagePlus size={20} /><span>Déposer une image</span></span>}
+        </div>
+        <input ref={avatarInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden
+          onChange={(event) => { void changeAvatar(event.target.files?.[0]); event.target.value = ''; }} />
+        <div><p>{character.class} · Joué par {character.player}</p><div className="sheet-tags">{sheet.summary?.level && <span>Niveau {level}</span>}<span>{character.status}</span><span className="character-mode-badge">{mode === 'edit' ? 'Édition' : canEdit ? 'Lecture' : 'Lecture seule'}</span></div></div>
       </div>
+      {summaryResources.length > 0 && <div className="dynamic-summary-resources">{summaryResources.map((element) => <div key={element.id} className="dynamic-summary-resource">
+        <span className="dynamic-summary-resource-label">{element.label}</span>
+        {renderResourceControl(element, `sheet-${character.id}-summary-${element.id}`)}
+      </div>)}</div>}
       {canAssign && onAssignOwner && <CharacterOwnerSelect character={character} users={assignableUsers} loading={assignableUsersLoading} onAssign={onAssignOwner} />}
       {sheet.actions.length > 0 && <div className="dynamic-actions">{sheet.actions.map((action) => <button type="button" key={action.id} className="secondary-button compact" title={action.description || action.expression} onClick={() => runRoll(action.expression)}><Dices size={14} />{action.label}{action.gmOnly && <span className="dynamic-gm-badge">MJ</span>}</button>)}</div>}
       {evaluation.error && <p className="dynamic-sheet-error" role="alert">{evaluation.error}</p>}
-      <div className="dynamic-sections">{sheet.sections.map((section) => <section key={section.id} className="dynamic-sheet-section">
-        <h3>{section.title}{section.gmOnly && <span className="dynamic-gm-badge">MJ</span>}</h3>
-        <div className="dynamic-section-grid" style={{ gridTemplateColumns: `repeat(${section.columns}, minmax(0, 1fr))` }}>{section.elements.map((element) => renderElement(element, section))}</div>
-      </section>)}</div>
+      <div className="dynamic-sections">{sheet.sections.map((section) => {
+        const elements = section.elements.filter((element) => !hiddenElementIds.has(element.id));
+        if (elements.length === 0) return null;
+        return <section key={section.id} className="dynamic-sheet-section">
+          <h3>{section.title}{section.gmOnly && <span className="dynamic-gm-badge">MJ</span>}</h3>
+          <div className="dynamic-section-grid" style={{ gridTemplateColumns: `repeat(${section.columns}, minmax(0, 1fr))` }}>{elements.map((element) => renderElement(element, section))}</div>
+        </section>;
+      })}</div>
       {error && <p className="dynamic-sheet-error" role="alert">{error}</p>}
       {!canEdit && mode === 'read' && <div className="sheet-note"><p>Vous n’êtes pas associé à ce personnage : aucune modification n’est autorisée.</p></div>}
     </div>

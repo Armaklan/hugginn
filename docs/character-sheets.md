@@ -16,7 +16,7 @@ Personnage (instance du template)
   └── values : valeurs typées indexées par l'id des éléments
 ```
 
-La copie du template dans le personnage fige sa structure : supprimer un template du catalogue ne casse pas les fiches déjà créées. Les anciens personnages à `stats` numériques conservent leur ancienne fiche.
+La copie du template dans le personnage fige sa structure de départ. **Supprimer** un template du catalogue ne casse pas les fiches déjà créées : elles conservent leur snapshot. **Modifier** un template migre les fiches qui l'utilisent vers la nouvelle version, à leur prochaine ouverture ou édition (voir « Migration des fiches » ci-dessous). Les anciens personnages à `stats` numériques conservent leur ancienne fiche.
 
 ## Structure minimale
 
@@ -49,7 +49,9 @@ La copie du template dans le personnage fige sa structure : supprimer un templat
 - Les identifiants commencent par une lettre et acceptent ensuite lettres, chiffres, `_` et `-`.
 - Les identifiants d'éléments sont uniques dans tout le template : ils servent de clés dans `values`.
 - `columns` définit la grille de la section (1 à 6). Les tables et zones de texte long occupent toute la largeur ; `wide: true` force ce comportement pour un autre élément.
-- `summary` est facultatif. Il relie les informations utilisées dans la liste des personnages : `name`, `subtitle`, `level` et `hitPoints` (qui doit désigner une `resource`).
+- `summary` est facultatif. Il relie les informations utilisées dans la liste des personnages et dans l'en-tête de la fiche :
+  - `name`, `subtitle`, `level` et `hitPoints` (qui doit désigner une `resource`) pour la liste des personnages ; à défaut de `hitPoints`, la première ressource de `resources` sert de jauge ;
+  - `resources` : liste de 1 à 20 identifiants de `resource` affichés dans une **barre de résumé** en haut de la fiche (avec boutons −5 / − / + / +5 en lecture) **et dans la liste des personnages**, une ligne par ressource : **jauge** (barre + « 45 / 45 PV ») pour les ressources avec maximum, **score texte** (« 7 Jetons ») pour celles sans maximum. Ces éléments, comme celui désigné par `name`, ne sont **pas répétés** dans les grilles de sections : le nom se modifie dans le header de la popup, les ressources dans la barre.
 
 ## Attributs avec une liste de valeurs
 
@@ -88,6 +90,44 @@ Ici, le joueur voit **d6, d8, d10, d12**, tandis que la fiche enregistre `8`. Le
 
 Les options peuvent aussi être des scalaires simples (`"options": ["d6", "d8"]`), auquel cas la valeur et le libellé sont identiques. Les valeurs `string`, `number` et `boolean` sont acceptées, sans conversion implicite.
 
+### Options dérivées d'une section (`optionsFrom`)
+
+Un `select` peut dériver ses options des éléments d'une autre section grâce à `optionsFrom`, au lieu de les déclarer explicitement. Chaque élément de la section ciblée devient une option dont la **valeur est l'identifiant de l'élément** et le libellé son `label`. C'est le cas à utiliser pour choisir un attribut dans une liste (ex. les attributs de Fabula) :
+
+```json
+{
+  "id": "arme_attribut1",
+  "label": "Attribut 1",
+  "type": "select",
+  "optionsFrom": "attributs"
+}
+```
+
+Avec une section `attributs` contenant `dex`, `intu`, `pui`, `vol`, le joueur voit **DEX (Dextérité), INT (Intuition), …** et la fiche enregistre `"dex"`, `"intu"`, etc. `options` et `optionsFrom` sont mutuellement exclusifs. La résolution a lieu à la validation du template : les options sont figées dans le snapshot de chaque fiche.
+
+Quand la valeur stockée est l'identifiant d'un élément, les formules et les jets **résolvent l'élément visé** : avec `dex: 8`, une formule `favori + 2` où `favori` vaut `"dex"` donne `10`. Fonctionne aussi bien au niveau fiche que dans les colonnes de table.
+
+### Jet de dés par ligne de table
+
+Une `table` peut déclarer un `roll` objet qui affiche un bouton de jet en fin de chaque ligne :
+
+```json
+{
+  "id": "armes",
+  "label": "Armes",
+  "type": "table",
+  "roll": { "label": "Attaque", "expression": "1d{arme_attribut1} + 1d{arme_attribut2}" },
+  "columns": [
+    { "id": "arme_nom", "label": "Nom", "type": "text" },
+    { "id": "arme_attribut1", "label": "Attribut 1", "type": "select", "optionsFrom": "attributs" },
+    { "id": "arme_attribut2", "label": "Attribut 2", "type": "select", "optionsFrom": "attributs" },
+    { "id": "arme_degats", "label": "Dégâts", "type": "text" }
+  ]
+}
+```
+
+Les références `{colonne}` dans l'expression lisent la **valeur de la ligne** : pour un select à `optionsFrom`, la valeur est l'identifiant d'un élément, résolu indirectement (ex. `"dex"` → `8`, d'où `1d8`). Les colonnes numériques sont utilisées directement. Les autres références (`{element}`, `{resource.max}`) sont résolues au niveau de la fiche, comme pour les jets classiques. Le bouton est visible en lecture comme en édition et utilise les valeurs en cours de saisie.
+
 ## Types d'éléments
 
 | Type | Valeur dans `values` | Propriétés principales |
@@ -98,14 +138,24 @@ Les options peuvent aussi être des scalaires simples (`"options": ["d6", "d8"]`
 | `select` | string, number ou boolean | `options`, `default` |
 | `boolean` | boolean | `default` |
 | `computed` | non stockée | `formula`, affichage en lecture seule |
-| `resource` | `{ "current": number }` | `min`, `max`, `starts`, `default` |
-| `table` | tableau d'objets | `columns`, `minRows`, `maxRows`, `default` |
+| `resource` | `{ "current": number }` | `min`, `max` (optionnel), `starts`, `default` |
+| `table` | tableau d'objets | `columns`, `minRows`, `maxRows`, `default`, `roll` (objet `{ label, expression }`) |
 
-Toutes les colonnes de table acceptent `text`, `longtext`, `number`, `select` et `boolean`.
+Toutes les colonnes de table acceptent `text`, `longtext`, `number`, `select` et `boolean`. Les colonnes `select` acceptent aussi `optionsFrom`.
 
 ### Ressources et calculs
 
 `max` est soit un nombre, soit `{ "formula": "..." }`. `starts` vaut `full` ou `empty` ; une `default` numérique peut fixer une valeur initiale explicite. Le courant est automatiquement borné entre `min` et le maximum calculé.
+
+**Ressource sans maximum** : en omettant `max` (ou en le mettant à `null`), la ressource devient un simple **score** — pour des jetons, points d'action ou équivalent. Elle s'affiche sans jauge ni « / max » dans la fiche, la barre de résumé et la liste des personnages, et les boutons **+ / +5** ne sont plus plafonnés (seul `min` borne le score). Dans ce cas `starts` vaut `empty` par défaut, et `starts: "full"` est refusé (il nécessite un maximum). Référencer `{id}.max` dans une formule ou un jet sur une ressource sans maximum produit une erreur explicite.
+
+**Couleur de jauge** : chaque ressource peut définir `"color": "#rrggbb"` (ou `#rgb`). À défaut, une couleur est **affectée automatiquement** dans l'ordre du schéma depuis une palette de 10 couleurs distinctes, en **évitant les couleurs déjà choisies** dans le template — les jauges de la liste des personnages (à largeur identique, valeurs en 10 px) et les barres de la fiche sont ainsi différenciables. Seules les ressources acceptent `color`.
+
+```json
+{ "id": "jetons", "label": "Jetons", "type": "resource" },
+{ "id": "pv", "label": "Points de Vie (PV)", "type": "resource", "max": { "formula": "niveau + 5 * pui" }, "starts": "full", "color": "#d47b6d" },
+{ "id": "pm", "label": "Points de Magie (PM)", "type": "resource", "max": 30, "color": "#5b8dd9" }
+```
 
 Les formules acceptent les opérateurs `+`, `-`, `*`, `/`, `%`, les parenthèses et les fonctions `floor`, `ceil`, `round`, `abs`, `min`, `max` et `clamp`. Elles sont analysées sans `eval`.
 
@@ -138,8 +188,9 @@ Les références entre accolades sont résolues au moment du clic, y compris ave
 
 Chaque fiche s'ouvre en **mode lecture**. Le joueur associé et l'administrateur peuvent :
 
-- modifier les ressources avec les boutons **− / +**, sauvegardés immédiatement sans envoyer les autres champs ;
-- cliquer sur **Éditer** dans l’en-tête de la fiche pour passer en mode édition, puis enregistrer ou annuler.
+- modifier les ressources avec les boutons **−5 / − / + / +5**, sauvegardés immédiatement sans envoyer les autres champs ;
+- changer l'**image du personnage** en cliquant dessus ou en y déposant un fichier image (PNG, JPEG, WebP ou GIF, 2 Mo maximum, réduite à 256 px) : sauvegarde immédiate en lecture, ou avec le formulaire en édition ;
+- cliquer sur **Éditer** dans l’en-tête de la fiche pour passer en mode édition, puis enregistrer ou annuler. En édition, le **nom du personnage se modifie directement dans le header** de la popup (élément désigné par `summary.name`).
 
 Un joueur non associé voit la fiche en lecture seule, sans contrôles de modification. Le serveur applique la même règle à REST et WebSocket : seul `ownerId` correspondant au compte courant, ou un administrateur, peut modifier la fiche.
 
@@ -151,15 +202,41 @@ En mode lecture, le bouton **Détacher** ouvre `/campaign/:roomId/characters/:ch
 
 La vue détachée utilise la session same-origin existante, sans jeton dans l'URL, et possède sa propre connexion WebSocket. Les sauvegardes, ressources, jets 3D, associations et changements de droits restent synchronisés avec la table ; un changement de scène ne ferme pas la fiche. Les projections `gmOnly` et les interdictions du serveur restent identiques. Le bouton est masqué pendant une édition ou une sauvegarde pour ne pas ouvrir une copie avec des valeurs non enregistrées.
 
-## Import et utilisation
+## Migration des fiches après mise à jour d'un template
+
+Quand un template du catalogue est modifié (`PUT /api/admin/templates/:templateId`), les fiches créées avec ce template sont **migrées vers la nouvelle version** :
+
+- **à la lecture** : dès qu'une salle est relue (ouverture de la campagne, rechargement, connexion WebSocket), les fiches concernées sont migrées et persistées ;
+- **à l'édition** : en tous cas au prochain enregistrement d'une fiche, le patch est validé contre le nouveau schéma.
+
+Règles de migration des valeurs :
+
+- un élément inchangé **conserve sa valeur** si elle reste valide dans le nouveau schéma ;
+- une valeur devenue invalide (option de `select` retirée, type changé, hors bornes) **retombe sur le défaut** de l'élément, sans faire échouer le reste de la migration ;
+- les cellules des **tables** sont migrées colonne par colonne (une cellule invalide retourne au défaut de sa colonne sans perdre la ligne) ;
+- une **ressource** est bornée au nouveau maximum calculé ;
+- un élément **retiré** du template voit sa valeur supprimée ; un élément **ajouté** est initialisé à son défaut ;
+- le résumé (nom, niveau, PV) est recalculé et `templateName` est mis à jour.
+
+Un template **supprimé** ou devenu **invalide** ne déclenche aucune migration : les fiches conservent leur snapshot, comme avant. Un template rechargé à l'identique ne déclenche rien non plus (comparaison structurelle des schémas, pas seulement des dates).
+
+Limite connue : si un joueur a une fiche ouverte avec des modifications **non enregistrées** pendant qu'un autre migre le template, son enregistrement peut être refusé (valeurs validées contre l'ancien schéma). Il lui suffit de rouvrir la fiche pour repartir sur la version migrée.
+
+## Import, mise à jour et utilisation
 
 1. L'administrateur importe le JSON dans **Administration → Templates de personnages**. Le serveur valide la structure, les options, les valeurs par défaut, les formules et les références.
-2. Dans **Administration → Campagnes**, cliquer sur **Templates** pour la campagne concernée et cocher les templates autorisés. Un template importé mais non associé n'apparaît pas dans la campagne.
-3. Dans la campagne, ouvrir **Personnages → Nouveau personnage**, choisir précisément l'un des templates associés et saisir le nom. La liste est rechargée à chaque ouverture de la modale.
-4. La fiche dynamique est alors modifiable et synchronisée avec les autres membres de la campagne. Retirer une association ou supprimer un template n'affecte pas les fiches déjà créées.
+2. Pour **modifier un template existant**, cliquer sur l'icône crayon : le schéma est chargé dans le formulaire, modifiable puis réenregistré. Les fiches déjà créées migrent vers la nouvelle version à leur prochaine ouverture ou édition.
+3. Dans **Administration → Campagnes**, cliquer sur **Templates** pour la campagne concernée et cocher les templates autorisés. Un template importé mais non associé n'apparaît pas dans la campagne.
+4. Dans la campagne, ouvrir **Personnages → Nouveau personnage**, choisir précisément l'un des templates associés et saisir le nom. La liste est rechargée à chaque ouverture de la modale.
+5. La fiche dynamique est alors modifiable et synchronisée avec les autres membres de la campagne. Retirer une association ou supprimer un template n'affecte pas les fiches déjà créées.
 
 Routes ajoutées :
 
+- `GET /api/admin/templates` : liste des templates importés (administrateur) ;
+- `GET /api/admin/templates/:templateId` : template complet avec son schéma validé (administrateur) ;
+- `POST /api/admin/templates` : `{ "name": "...", "schema": { ... } }` pour importer un template (administrateur) ;
+- `PUT /api/admin/templates/:templateId` : `{ "name": "...", "schema": { ... } }` pour remplacer un template (administrateur) ;
+- `DELETE /api/admin/templates/:templateId` : supprimer un template du catalogue (administrateur) ;
 - `PUT /api/admin/campaigns/:campaignId/templates` : `{ "templateIds": ["..."] }` pour remplacer les associations d'une campagne (administrateur) ;
 - `GET /api/rooms/:roomId/character-templates` : templates associés accessibles aux membres de la campagne ;
 - `POST /api/rooms/:roomId/characters` : `{ "templateId": "...", "name": "..." }`, avec un template obligatoirement associé ; le joueur créateur devient `ownerId` ;

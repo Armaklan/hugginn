@@ -387,6 +387,21 @@ export function getTemplate(templateId) {
   return { ...template, schema: validateSheetSchema(template.schema) };
 }
 
+/**
+ * Accesseur non bloquant pour la migration des fiches : retourne le template
+ * avec son schéma validé, ou null s'il est absent du catalogue ou invalide
+ * (dans ce cas les fiches conservent leur snapshot).
+ */
+export function findTemplate(templateId) {
+  const template = state.templates.find((entry) => entry.id === templateId);
+  if (!template) return null;
+  try {
+    return { ...template, schema: validateSheetSchema(template.schema) };
+  } catch {
+    return null;
+  }
+}
+
 export function getCampaignTemplate(campaignId, templateId) {
   const campaign = getCampaign(campaignId);
   if (!campaign) { const error = new Error('Campagne introuvable'); error.status = 404; throw error; }
@@ -407,6 +422,17 @@ export function createTemplate({ name, schema }) {
     createdAt: new Date().toISOString(),
   };
   state.templates.push(template);
+  scheduleSave();
+  return { ...template, schema: JSON.parse(JSON.stringify(normalized)) };
+}
+
+export function updateTemplate(templateId, { name, schema }) {
+  const template = state.templates.find((entry) => entry.id === templateId);
+  if (!template) { const error = new Error('Template introuvable'); error.status = 404; throw error; }
+  const normalized = validateSheetSchema(schema);
+  template.name = String(name || normalized.name || template.name).trim().slice(0, 80);
+  template.schema = normalized;
+  template.updatedAt = new Date().toISOString();
   scheduleSave();
   return { ...template, schema: JSON.parse(JSON.stringify(normalized)) };
 }

@@ -139,8 +139,12 @@ export const adminSetCampaignMembers = (campaignId: string, userIds: string[]) =
   apiRequest<User[]>(`/api/admin/campaigns/${campaignId}/members`, { method: 'PUT', body: JSON.stringify({ userIds }) });
 export const adminSetCampaignTemplates = (campaignId: string, templateIds: string[]) =>
   apiRequest<Campaign>(`/api/admin/campaigns/${campaignId}/templates`, { method: 'PUT', body: JSON.stringify({ templateIds }) });
+export const adminGetTemplate = (templateId: string) =>
+  apiRequest<CharacterTemplate>(`/api/admin/templates/${templateId}`);
 export const adminCreateTemplate = (payload: { name: string; schema: Record<string, unknown> }) =>
   apiRequest<CharacterTemplate>('/api/admin/templates', { method: 'POST', body: JSON.stringify(payload) });
+export const adminUpdateTemplate = (templateId: string, payload: { name: string; schema: Record<string, unknown> }) =>
+  apiRequest<CharacterTemplate>(`/api/admin/templates/${templateId}`, { method: 'PUT', body: JSON.stringify(payload) });
 export const adminDeleteTemplate = (templateId: string) => apiRequest<{ id: string }>(`/api/admin/templates/${templateId}`, { method: 'DELETE' });
 
 // --- WebSocket ---

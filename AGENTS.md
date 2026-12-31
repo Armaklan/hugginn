@@ -133,7 +133,7 @@ Ces règles priment sur une simplification côté interface.
 
 ### Feuilles de personnage et journal
 
-- Une fiche dynamique conserve un **snapshot de son template** et stocke ses valeurs séparément dans `values`. Supprimer ou modifier un template du catalogue ne doit pas casser les fiches existantes.
+- Une fiche dynamique conserve un **snapshot de son template** et stocke ses valeurs séparément dans `values`. Supprimer un template du catalogue ne doit pas casser les fiches existantes (snapshot conservé). Modifier un template **migre** les fiches à la prochaine lecture de salle ou édition : `migrateSheetValues` (shared) conserve les valeurs compatibles, les autres retombent sur leurs défauts ; le catalogue est injecté dans `store.js` via `setTemplateCatalogProvider` (auth.js importe store.js, pas l'inverse).
 - Les fiches dynamiques et historiques partagent `CharacterHeaderActions` : le bouton **Éditer** reste dans le header en lecture, sans doublon dans le footer, et le détachement conserve ses conditions actuelles.
 - Les formules sont analysées sans `eval`. Préserver la validation des schémas, des références, des types, des ressources et des champs réservés au MJ.
 - Le journal utilise Crepe/Milkdown côté client et Yjs côté serveur. `yjsState` est un état binaire interne : ne pas l’exposer dans les projections REST/WebSocket de la salle.

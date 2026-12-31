@@ -8,7 +8,7 @@ import {
   projectRoom, sceneSummary,
 } from './roomModel.js';
 import {
-  createInitialValues, getHiddenElementIds, getSheetSummary,
+  createInitialValues, getHiddenElementIds, getSheetSummary, migrateSheetValues,
   validateSheetSchema, validateSheetValues,
 } from '../../shared/characterSheet.js';
 
@@ -17,6 +17,19 @@ export const DATA_DIR = path.resolve(process.env.DATA_DIR || DEFAULT_DATA_DIR);
 const rooms = new Map();
 const saveTimers = new Map();
 fs.mkdirSync(DATA_DIR, { recursive: true });
+
+// Catalogue de templates injecté par index.js : auth.js importe store.js (pour
+// DATA_DIR), donc store.js ne peut pas importer auth.js sans cycle. Le provider
+// retourne le template avec son schéma validé, ou null s'il est absent/invalide.
+let templateCatalogProvider = null;
+export function setTemplateCatalogProvider(provider) {
+  templateCatalogProvider = typeof provider === 'function' ? provider : null;
+}
+
+function getCatalogTemplate(templateId) {
+  if (!templateCatalogProvider || !templateId) return null;
+  try { return templateCatalogProvider(String(templateId)); } catch { return null; }
+}
 
 function safeRoomId(roomId = DEFAULT_ROOM_ID) {
   const id = String(roomId);
@@ -32,7 +45,11 @@ function roomFile(roomId) {
 
 export function getRoom(roomId = DEFAULT_ROOM_ID) {
   const id = safeRoomId(roomId);
-  if (rooms.has(id)) return clone(rooms.get(id));
+  if (rooms.has(id)) {
+    // Migre les fiches dont le template du catalogue a été mis à jour.
+    migrateRoomCharacters(id);
+    return clone(rooms.get(id));
+  }
   let state;
   let migrated = false;
   try {
@@ -50,6 +67,7 @@ export function getRoom(roomId = DEFAULT_ROOM_ID) {
     }
   }
   rooms.set(id, normalizeRoom(state));
+  migrateRoomCharacters(id); // persiste via mutateRoom si une fiche a migré
   if (migrated) scheduleSave(id);
   return clone(rooms.get(id));
 }
@@ -98,6 +116,57 @@ function mutateScene(roomId, sceneId, mutation) {
     scene.updatedAt = new Date().toISOString();
     return result;
   });
+}
+
+// --- Migration des fiches lors d'une mise à jour de template -----------------
+
+/** Stringify à clés triées : compare des schémas sans tenir compte de l'ordre des clés. */
+function stableStringify(value) {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * Migre une fiche dynamique vers la version courante de son template si le
+ * catalogue a évolué : nouveau snapshot, valeurs migrées (les valeurs
+ * compatibles sont conservées, les autres retombent sur leurs défauts) et
+ * résumé recalculé. Retourne la fiche inchangée si le template est absent du
+ * catalogue, invalide, ou si son schéma est identique au snapshot.
+ */
+function migrateCharacter(character) {
+  if (!character?.sheet || !character.templateId) return { character, migrated: false };
+  const catalog = getCatalogTemplate(character.templateId);
+  if (!catalog?.schema) return { character, migrated: false };
+  if (stableStringify(catalog.schema) === stableStringify(character.sheet)) return { character, migrated: false };
+  const migrated = syncDynamicSummary({
+    ...character,
+    templateName: String(catalog.name || catalog.schema.name).slice(0, 80),
+    sheet: catalog.schema,
+    values: migrateSheetValues(character.values, catalog.schema),
+  });
+  return { character: migrated, migrated: true };
+}
+
+/**
+ * Applique la migration de template aux fiches d'une salle déjà chargée en
+ * mémoire. Sans effet (ni revision ni sauvegarde) si rien n'a changé.
+ */
+function migrateRoomCharacters(roomId) {
+  const state = rooms.get(roomId);
+  if (!state || !templateCatalogProvider || !Array.isArray(state.characters)) return false;
+  const stale = state.characters.some((character) => {
+    if (!character.sheet || !character.templateId) return false;
+    const catalog = getCatalogTemplate(character.templateId);
+    return Boolean(catalog?.schema) && stableStringify(catalog.schema) !== stableStringify(character.sheet);
+  });
+  if (!stale) return false;
+  mutateRoom(roomId, (draft) => {
+    draft.characters = draft.characters.map((character) => migrateCharacter(character).character);
+  });
+  return true;
 }
 
 /** Initialise une campagne avec une première scène publique vide. */
@@ -399,6 +468,21 @@ export function addRoll(roomId, roll) {
   });
 }
 
+// Avatar : data URL d'image raster (≤ ~2 Mo encodé) ou chemin /avatars/ existant.
+const AVATAR_DATA_URL_PATTERN = /^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=\r\n]+$/;
+const AVATAR_PATH_PATTERN = /^\/avatars\/[A-Za-z0-9._-]{1,120}$/;
+const AVATAR_MAX_LENGTH = 3_000_000;
+
+function validateAvatarPatch(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > AVATAR_MAX_LENGTH) {
+    throw httpError(400, 'Avatar invalide : image de 2 Mo maximum attendue');
+  }
+  if (!AVATAR_DATA_URL_PATTERN.test(value) && !AVATAR_PATH_PATTERN.test(value)) {
+    throw httpError(400, 'Avatar invalide : format PNG, JPEG, WebP ou GIF attendu');
+  }
+  return value;
+}
+
 function syncDynamicSummary(character) {
   const summary = getSheetSummary(character.sheet, character.values);
   return {
@@ -453,7 +537,10 @@ export function updateCharacter(roomId, characterId, patch, { user = null } = {}
       throw httpError(403, 'Vous ne pouvez modifier que les personnages qui vous sont associés');
     }
     if (previous.sheet) {
-      const schema = validateSheetSchema(previous.sheet);
+      // Migre d'abord la fiche si le template du catalogue a évolué depuis sa
+      // création : le patch est alors validé contre le nouveau schéma.
+      const { character: current } = migrateCharacter(previous);
+      const schema = validateSheetSchema(current.sheet);
       const isGm = isAdmin;
       if (!isGm && patch.values && typeof patch.values === 'object') {
         const hidden = getHiddenElementIds(schema);
@@ -461,11 +548,12 @@ export function updateCharacter(roomId, characterId, patch, { user = null } = {}
           throw httpError(403, 'Certaines valeurs sont réservées au Maître du jeu');
         }
       }
-      const values = validateSheetValues(schema, patch.values === undefined ? {} : patch.values, { base: previous.values });
+      const values = validateSheetValues(schema, patch.values === undefined ? {} : patch.values, { base: current.values });
       const updated = {
-        ...previous,
+        ...current,
         values,
-        status: patch.status === undefined ? previous.status : String(patch.status).trim().slice(0, 80),
+        status: patch.status === undefined ? current.status : String(patch.status).trim().slice(0, 80),
+        ...(patch.avatar !== undefined ? { avatar: validateAvatarPatch(patch.avatar) } : {}),
       };
       // La structure, l'identité du template et les résumés sont recalculés par
       // le serveur : un client ne peut pas les remplacer dans le patch.
@@ -474,6 +562,7 @@ export function updateCharacter(roomId, characterId, patch, { user = null } = {}
       // Compatibilité avec les fiches historiques à stats numériques. Les champs
       // réservés aux snapshots dynamiques ne peuvent pas y être injectés.
       const { sheet, values, templateId, templateName, ownerId, canEdit, ...legacyPatch } = patch;
+      if (legacyPatch.avatar !== undefined) legacyPatch.avatar = validateAvatarPatch(legacyPatch.avatar);
       state.characters[index] = { ...previous, ...legacyPatch, id: previous.id, stats: { ...previous.stats, ...(patch.stats || {}) } };
     }
     return clone(state.characters[index]);
@@ -485,10 +574,12 @@ export function assignCharacterOwner(roomId, characterId, ownerId, playerName, {
   const normalizedOwnerId = ownerId === null ? null : String(ownerId || '').trim();
   if (ownerId !== null && !normalizedOwnerId) throw httpError(400, 'Joueur associé invalide');
   return mutateRoom(roomId, (state) => {
-    const character = state.characters.find((entry) => entry.id === characterId);
-    if (!character) throw httpError(404, 'Personnage introuvable');
+    const index = state.characters.findIndex((entry) => entry.id === characterId);
+    if (index === -1) throw httpError(404, 'Personnage introuvable');
+    const { character } = migrateCharacter(state.characters[index]);
     character.ownerId = normalizedOwnerId;
     character.player = normalizedOwnerId ? String(playerName || 'Joueur').trim().slice(0, 60) : 'Non associé';
+    state.characters[index] = character;
     return clone(character);
   });
 }

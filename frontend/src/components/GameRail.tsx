@@ -3,6 +3,7 @@ import type { LucideIcon } from 'lucide-react';
 import { BookOpen, Dices, History, LogOut, Map as MapIcon, MessageSquare, RotateCcw, Search, Send, Shield, Sparkles, SquareKanban, UserPlus, Users, UsersRound, X, ChevronRight } from 'lucide-react';
 import type { BoardElement, Character, DiceRoll, JournalNote, Presence, RoomState, User } from '../types';
 import type { NotePayload } from '../api';
+import { getCharacterResources, shortResourceLabel } from '../characterResources';
 import { contrastTextColor, DICE_COLORS, GM_DICE_COLOR } from '../diceColors';
 import { clampPanelRect, loadPanelLayouts, movePanelRect, resizePanelRect, savePanelLayouts, type PanelId, type PanelLayoutMap, type PanelRect } from '../panelLayout';
 import { PANEL_SHORTCUTS, shortcutForPanel } from '../panelShortcuts';
@@ -104,9 +105,24 @@ const panelTabs: { id: RailPanel; label: string; icon: LucideIcon }[] = [
 
 function CharacterRow({ character, onOpen }: { character: Character; onOpen: () => void }) {
   const hpPercent = character.maxHp > 0 ? Math.max(0, Math.min(100, (character.hp / character.maxHp) * 100)) : 0;
+  // Fiches dynamiques : les ressources du summary remplacent la jauge PV unique.
+  const resources = getCharacterResources(character);
   return <button className="character-row" onClick={onOpen}>
     <div className="character-avatar-wrap"><img src={character.avatar} alt="" className="character-avatar" />{character.level > 0 && <span className="character-level">{character.level}</span>}</div>
-    <div className="character-row-main"><div className="character-row-title"><strong>{character.name}</strong><ChevronRight size={13} /></div><span className="character-class">{character.class} <i>·</i> {character.player}</span><div className="hp-line"><div className="hp-track"><span style={{ width: `${hpPercent}%`, background: character.color }} /></div><span>{character.maxHp > 0 ? <>{character.hp}<small> / {character.maxHp} PV</small></> : 'Fiche dynamique'}</span></div></div>
+    <div className="character-row-main"><div className="character-row-title"><strong>{character.name}</strong><ChevronRight size={13} /></div><span className="character-class">{character.class} <i>·</i> {character.player}</span>
+      {resources.length > 0 ? <div className="character-resources">{resources.map((resource) => resource.max !== null ? (
+        // Ressource bornée : jauge colorée (couleur du template ou auto), une par ligne.
+        <div key={resource.id} className="character-resource-line" title={`${resource.label} : ${resource.current} / ${resource.max}`}>
+          <div className="hp-track"><span style={{ width: `${Math.max(0, Math.min(100, (resource.current / Math.max(1, resource.max)) * 100))}%`, background: resource.color }} /></div>
+          <span>{resource.current}<small> / {resource.max} {shortResourceLabel(resource.label)}</small></span>
+        </div>
+      ) : (
+        // Ressource sans maximum : score texte, valeur teintée de sa couleur.
+        <div key={resource.id} className="character-resource-score" title={`${resource.label} : ${resource.current}`}>
+          <span><b style={{ color: resource.color }}>{resource.current}</b><small> {shortResourceLabel(resource.label)}</small></span>
+        </div>
+      ))}</div> : <div className="hp-line"><div className="hp-track"><span style={{ width: `${hpPercent}%`, background: character.color }} /></div><span>{character.maxHp > 0 ? <>{character.hp}<small> / {character.maxHp} PV</small></> : 'Fiche dynamique'}</span></div>}
+    </div>
   </button>;
 }
 

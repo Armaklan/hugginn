@@ -68,7 +68,7 @@ Puis :
 2. Ouvrez **/admin** (bouton « Administration ») pour :
    - **créer des campagnes** (identifiant + nom ; la salle est initialisée vide) ;
    - **créer des utilisateurs** : le login (dérivé du nom, modifiable ensuite) et le mot de passe sont générés, à transmettre au joueur ;
-   - **importer des templates de feuilles de personnage** en JSON v1 ;
+   - **importer des templates de feuilles de personnage** en JSON v1, puis les **modifier** (icône crayon) : les fiches existantes migrent vers la nouvelle version à leur prochaine ouverture en conservant leurs valeurs compatibles ;
    - **associer des templates à une campagne** via le bouton « Templates » : seuls ceux cochés seront proposés dans **Personnages → Nouveau personnage** ;
    - **associer des utilisateurs à une campagne** via le bouton « Joueurs » de chaque campagne.
 3. Les joueurs se connectent avec leurs identifiants, **choisissent leur campagne**, puis arrivent sur la scène en cours. Le lien fixe **`/campaign/<identifiant>`** mène directement au cœur de la campagne une fois authentifié (et autorisé).

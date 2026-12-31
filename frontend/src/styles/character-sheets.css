@@ -2,6 +2,18 @@
 .modal-wide:has(.dynamic-character-sheet){width:min(1060px,100%)}
 .dynamic-character-sheet{padding-top:18px}
 .dynamic-sheet-hero{padding-bottom:16px}
+.modal-title-input{width:100%;max-width:430px;padding:4px 9px;color:#e7e7ed;background:#11141b;border:1px solid #8b6fc2;border-radius:6px;outline:0;font-family:'Space Grotesk',sans-serif;font-size:19px;font-weight:500;letter-spacing:-.4px}
+.modal-title-input:focus{border-color:#b9a0f1}
+/* Portrait 3:4. Le sélecteur .dynamic-sheet-hero>.dynamic-avatar (0,2,0) l'emporte
+   sur .sheet-hero>div{flex:1} de views.css (0,1,1), sinon le conteneur s'étire. */
+.dynamic-sheet-hero>.dynamic-avatar{position:relative;flex:0 0 auto;width:96px;height:128px}
+.dynamic-avatar>img{width:100%;height:100%;object-fit:cover;object-position:50% 20%;border:3px solid #6e5a8d;border-radius:8px}
+.dynamic-avatar-editable{cursor:pointer}
+.dynamic-avatar-overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:3px;color:#fff;background:#11141bdd;border:3px solid #a487e2;border-radius:8px;font-size:8px;text-align:center;opacity:0;transition:opacity .15s ease;pointer-events:none}
+.dynamic-avatar-editable:hover .dynamic-avatar-overlay,.dynamic-avatar-drag .dynamic-avatar-overlay{opacity:1}
+.dynamic-summary-resources{display:flex;flex-wrap:wrap;gap:10px;padding:14px 0 2px}
+.dynamic-summary-resource{flex:1 1 190px;min-width:0;padding:10px;background:#20232e;border:1px solid #343746;border-radius:6px}
+.dynamic-summary-resource-label{display:block;margin-bottom:6px;color:#a99dbc;font-size:9px;font-weight:700;letter-spacing:.45px}
 .dynamic-actions{display:flex;flex-wrap:wrap;gap:7px;padding:14px 0 2px}
 .dynamic-actions .dynamic-gm-badge{margin-left:2px}
 .dynamic-sections{display:flex;flex-direction:column;gap:13px;margin-top:17px}
@@ -40,8 +52,9 @@
 .dynamic-field input:disabled,.dynamic-field select:disabled,.dynamic-field textarea:disabled,.sheet-status-field input:disabled,.stats-grid input:disabled{color:#a7a9b4;cursor:not-allowed;opacity:.68}
 .dynamic-resource-value{display:flex;align-items:baseline;justify-content:center;gap:5px;min-width:76px;padding:6px 9px;color:#e7e7ed;background:#11141b;border:1px solid #3b3e4b;border-radius:5px;font-family:'Space Grotesk',sans-serif;font-size:16px;text-align:center}
 .dynamic-resource-value>span{color:#858894;font-family:'DM Sans',sans-serif;font-size:11px}
-.resource-step-button{display:grid;place-items:center;flex:0 0 30px;width:30px;height:30px;padding:0;color:#d8c9f5;background:#9b7ed918;border:1px solid #6e5a8d;border-radius:6px;font-size:18px;line-height:1}
+.resource-step-button{display:grid;place-items:center;flex:0 0 24px;width:24px;height:24px;padding:0;color:#d8c9f5;background:#9b7ed918;border:1px solid #6e5a8d;border-radius:5px;font-size:14px;line-height:1}
 .resource-step-button:hover:not(:disabled){color:#fff;background:#9b7ed935;border-color:#a487e2}
+.resource-step-5{flex-basis:29px;width:29px;font-size:10px;font-weight:700}
 .character-mode-badge{color:#d8c9f5!important;background:#9b7ed918!important;border-color:#6e5a8d!important}
 .character-mode-hint{margin-right:auto;color:#777d8d;font-size:9px}
 .character-owner-field{display:grid;grid-template-columns:minmax(120px,1fr) minmax(220px,2fr);align-items:center;gap:8px 14px;margin:14px 0;padding:11px 12px;background:#171922;border:1px solid #3b3548;border-radius:7px}
@@ -79,7 +92,7 @@
 @media(max-width:480px){
   .dynamic-section-grid{grid-template-columns:1fr!important}
   .dynamic-sheet-section{padding:10px}
-  .dynamic-character-sheet .sheet-hero>img{width:62px;height:62px}
+  .dynamic-character-sheet .dynamic-avatar{width:72px;height:96px}
 }
 
 /* Action de détachement et vue autonome d'une fiche. */

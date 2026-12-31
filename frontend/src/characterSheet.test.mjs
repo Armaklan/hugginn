@@ -143,7 +143,8 @@ test('le mode lecture sauvegarde uniquement la ressource modifiée avec − / +'
   assert.equal(saves.length, 1);
   assert.deepEqual(Object.keys(saves[0].values), ['fabula']);
   assert.equal(saves[0].values.fabula.current, 1);
-  assert.equal(view.container.querySelector('output[aria-label="Points Fabula actuels"]').textContent.replace(/\s+/g, ' ').trim(), '1 / 99');
+  // Points Fabula sans maximum dans l'exemple : score seul, sans « / max ».
+  assert.equal(view.container.querySelector('output[aria-label="Points Fabula actuels"]').textContent.replace(/\s+/g, ' ').trim(), '1');
   const minus = view.container.querySelector('button[aria-label="Points Fabula moins 1"]');
   await act(async () => {
     minus.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -236,6 +237,12 @@ test('le renderer affiche les dés, les calculs et respecte la projection joueur
   assert.equal(dex.disabled, true, 'les attributs sont figés en mode lecture');
   assert.equal(documentFragment.querySelector('output[aria-label="Points de Vie (PV) actuels"]').textContent.replace(/\s+/g, ' ').trim(), '45 / 45');
   assert.equal(documentFragment.querySelector('output[aria-label="Seuil de Crise (PV max / 2)"]').textContent, '22');
+  // Jauges colorées : couleurs explicites de l'exemple (PV rouge, PM bleu, PI jaune).
+  const trackStyles = [...documentFragment.querySelectorAll('.dynamic-resource-track span')].map((span) => span.getAttribute('style'));
+  assert.equal(trackStyles.length, 3, 'fabula sans maximum n’a pas de jauge');
+  assert.ok(trackStyles[0].includes('#d47b6d'), 'PV : rouge du template');
+  assert.ok(trackStyles[1].includes('#5b8dd9'), 'PM : bleu du template');
+  assert.ok(trackStyles[2].includes('#d7b46a'), 'PI : jaune du template');
   assert.ok(markup.includes('Test DEX + INT'));
   assert.ok(markup.includes('Secret du MJ'));
 
@@ -363,4 +370,116 @@ test('les personnages historiques conservent leur ancienne fiche', () => {
   assert.ok(markup.includes('Jet de sauvegarde'));
   assert.ok(markup.includes('FOR'));
   assert.equal(markup.includes('FEUILLE DE PERSONNAGE DYNAMIQUE'), false);
+});
+
+test('le nom ne figure que dans le header, éditable à cet endroit', async () => {
+  const saves = [];
+  const view = await render(modal(makeCharacter(false), { onSave: async (patch) => { saves.push(patch); } }));
+  // Lecture : le nom est le titre de la popup, sans champ dans la grille ni dans le hero.
+  assert.equal(view.container.querySelector('.modal-header h2').textContent, 'Lyra');
+  assert.equal(view.container.querySelectorAll('input[aria-label="Nom du personnage"]').length, 0);
+  assert.equal(view.container.querySelector('.dynamic-sheet-hero h3'), null, 'pas de nom dupliqué dans le hero');
+  assert.equal(view.container.textContent.includes('FEUILLE DE PERSONNAGE DYNAMIQUE'), false, 'libellé retiré');
+  // Édition : un unique champ nom, placé dans le header.
+  await startEdit(view);
+  const nameInputs = view.container.querySelectorAll('input[aria-label="Nom du personnage"]');
+  assert.equal(nameInputs.length, 1);
+  assert.ok(view.container.querySelector('.modal-header input[aria-label="Nom du personnage"]'), 'champ dans le header');
+  assert.equal(view.container.querySelector('.dynamic-section-grid input[aria-label="Nom du personnage"]'), null, 'champ retiré de la grille');
+  const input = nameInputs[0];
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, 'Lyra la Brave');
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  const save = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent.includes('Enregistrer'));
+  await act(async () => {
+    save.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve(); await Promise.resolve();
+  });
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0].values.name, 'Lyra la Brave');
+  await view.unmount();
+});
+
+test('les ressources ont des boutons −5 / +5 en plus de − / +', async () => {
+  const saves = [];
+  const view = await render(modal(makeCharacter(false), { onSave: async (patch) => { saves.push(patch); } }));
+  const plus5 = view.container.querySelector('button[aria-label="Points Fabula plus 5"]');
+  assert.ok(plus5, 'bouton +5 présent');
+  await act(async () => {
+    plus5.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve(); await Promise.resolve();
+  });
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0].values.fabula.current, 5);
+  const minus5 = view.container.querySelector('button[aria-label="Points Fabula moins 5"]');
+  await act(async () => {
+    minus5.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve(); await Promise.resolve();
+  });
+  assert.equal(saves.length, 2);
+  assert.equal(saves[1].values.fabula.current, 0);
+  // Au maximum, +5 comme + sont désactivés.
+  assert.equal(view.container.querySelector('button[aria-label="Points de Vie (PV) plus 5"]').disabled, true);
+  assert.equal(view.container.querySelector('button[aria-label="Points de Vie (PV) plus 1"]').disabled, true);
+  await view.unmount();
+});
+
+test('la barre de résumé liste les ressources sans les dupliquer dans les sections', () => {
+  const markup = renderToStaticMarkup(modal(makeCharacter(false)));
+  assert.ok(markup.includes('dynamic-summary-resources'), 'barre de résumé présente');
+  for (const label of ['Points de Vie (PV)', 'Points de Magie (PM)', 'Inventaire (PI)', 'Points Fabula']) {
+    assert.ok(markup.includes(label), label);
+  }
+  // Chaque ressource n'apparaît qu'une fois : dans la barre, pas dans la grille.
+  assert.equal(markup.split('aria-label="Points de Vie (PV) plus 1"').length - 1, 1, 'un seul bouton +1 pour les PV');
+  assert.equal(markup.split('aria-label="Points Fabula actuels"').length - 1, 1, 'un seul afficheur de Points Fabula');
+  assert.equal(markup.includes('>Ressources</h3>'), false, 'section Ressources vidée donc masquée');
+  const playerMarkup = renderToStaticMarkup(modal(makeCharacter(true), { canEdit: false }));
+  assert.ok(playerMarkup.includes('dynamic-summary-resources'), 'barre visible aussi pour les joueurs');
+  assert.equal(playerMarkup.includes('Points Fabula plus 1'), false, 'pas de boutons pour un non-associé');
+});
+
+test('avatar : zone de dépôt visible selon les droits', () => {
+  const editable = renderToStaticMarkup(modal(makeCharacter(false)));
+  assert.ok(editable.includes('dynamic-avatar-editable'), 'zone éditable pour le propriétaire');
+  assert.ok(editable.includes('Déposer une image'));
+  assert.ok(editable.includes('type="file"'));
+  const readOnly = renderToStaticMarkup(modal(makeCharacter(true), { canEdit: false }));
+  assert.equal(readOnly.includes('dynamic-avatar-editable'), false, 'pas de zone éditable pour un non-associé');
+  assert.equal(readOnly.includes('Déposer une image'), false);
+});
+
+test('ressource sans maximum : score seul sans jauge et +5 sans plafond', async () => {
+  const tokenSchema = sheetModel.validateSheetSchema({
+    format: 'hugginn.character-sheet', version: 1, id: 'tokens', name: 'Jetons',
+    summary: { resources: ['jetons'] },
+    sections: [{ id: 'main', title: 'Principal', elements: [
+      { id: 'jetons', label: 'Jetons', type: 'resource' },
+    ] }],
+  });
+  const projected = sheetModel.projectSheetData(tokenSchema, sheetModel.createInitialValues(tokenSchema), true);
+  const character = {
+    id: 'token-1', name: 'Tok', class: 'Test', level: 0, player: 'Armand',
+    avatar: '/avatars/lyra.svg', color: '#d7b46a', hp: 0, maxHp: 0, status: 'Prêt', stats: {},
+    templateId: 't', templateName: 'Jetons', sheet: projected.schema, values: projected.values,
+  };
+  const saves = [];
+  const view = await render(modal(character, { onSave: async (patch) => { saves.push(patch); } }));
+  const score = () => view.container.querySelector('output[aria-label="Jetons actuels"]').textContent.replace(/\s+/g, ' ').trim();
+  assert.equal(score(), '0', 'score seul, sans « / max »');
+  assert.equal(view.container.querySelector('.dynamic-resource-track'), null, 'pas de jauge');
+  assert.equal(view.container.querySelector('button[aria-label="Jetons moins 1"]').disabled, true, 'minimum atteint');
+  const plus5 = view.container.querySelector('button[aria-label="Jetons plus 5"]');
+  assert.equal(plus5.disabled, false, '+5 sans plafond');
+  await act(async () => {
+    plus5.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve(); await Promise.resolve();
+  });
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0].values.jetons.current, 5);
+  assert.equal(score(), '5');
+  assert.equal(view.container.querySelector('button[aria-label="Jetons moins 1"]').disabled, false);
+  await view.unmount();
 });

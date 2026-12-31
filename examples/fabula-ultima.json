@@ -9,13 +9,14 @@
     "name": "name",
     "subtitle": "identite_perso",
     "level": "niveau",
-    "hitPoints": "pv"
+    "hitPoints": "pv",
+    "resources": ["pv", "pm", "pi", "fabula"]
   },
   "sections": [
     {
       "id": "identite",
       "title": "Identité",
-      "columns": 2,
+      "columns": 3,
       "elements": [
         { "id": "name", "label": "Nom du personnage", "type": "text", "required": true, "default": "Nouvel aventurier" },
         { "id": "identite_perso", "label": "Identité (concept)", "type": "text" },
@@ -88,7 +89,7 @@
     {
       "id": "bonus",
       "title": "Bonus (classes & équipement)",
-      "columns": 3,
+      "columns": 5,
       "elements": [
         { "id": "bonus_pv", "label": "Bonus PV total", "type": "number", "min": 0, "max": 999, "default": 0 },
         { "id": "bonus_pm", "label": "Bonus PM total", "type": "number", "min": 0, "max": 999, "default": 0 },
@@ -100,7 +101,7 @@
     {
       "id": "defenses",
       "title": "Défenses & initiative",
-      "columns": 3,
+      "columns": 4,
       "elements": [
         { "id": "defense", "label": "Défense", "type": "computed", "formula": "dex + bonus_def" },
         { "id": "defense_magique", "label": "Défense magique", "type": "computed", "formula": "intu + bonus_defm" },
@@ -111,12 +112,12 @@
     {
       "id": "ressources",
       "title": "Ressources",
-      "columns": 2,
+      "columns": 4,
       "elements": [
-        { "id": "pv", "label": "Points de Vie (PV)", "type": "resource", "max": { "formula": "niveau + 5 * pui + bonus_pv" }, "starts": "full" },
-        { "id": "pm", "label": "Points de Magie (PM)", "type": "resource", "max": { "formula": "niveau + 5 * vol + bonus_pm" }, "starts": "full" },
-        { "id": "pi", "label": "Points d'Inventaire (PI)", "type": "resource", "max": { "formula": "6 + bonus_pi" }, "starts": "full" },
-        { "id": "fabula", "label": "Points Fabula", "type": "resource", "max": 99, "starts": "empty" }
+        { "id": "pv", "label": "Points de Vie (PV)", "type": "resource", "max": { "formula": "niveau + 5 * pui + bonus_pv" }, "starts": "full", "color": "#d47b6d" },
+        { "id": "pm", "label": "Points de Magie (PM)", "type": "resource", "max": { "formula": "niveau + 5 * vol + bonus_pm" }, "starts": "full", "color": "#5b8dd9" },
+        { "id": "pi", "label": "Points d'Inventaire (PI)", "type": "resource", "max": { "formula": "6 + bonus_pi" }, "starts": "full", "color": "#d7b46a" },
+        { "id": "fabula", "label": "Points Fabula", "type": "resource", "starts": "empty" }
       ]
     },
     {
@@ -147,10 +148,12 @@
           "label": "Armes",
           "type": "table",
           "maxRows": 30,
+          "roll": { "label": "Attaque", "expression": "1d{arme_attribut1} + 1d{arme_attribut2}" },
           "columns": [
             { "id": "arme_nom", "label": "Nom", "type": "text" },
             { "id": "arme_equipee", "label": "Équipée", "type": "boolean", "default": false },
-            { "id": "arme_attaque", "label": "Attaque (attributs)", "type": "text" },
+            { "id": "arme_attribut1", "label": "Attribut 1", "type": "select", "optionsFrom": "attributs" },
+            { "id": "arme_attribut2", "label": "Attribut 2", "type": "select", "optionsFrom": "attributs" },
             { "id": "arme_degats", "label": "Dégâts", "type": "text" },
             { "id": "arme_desc", "label": "Description", "type": "text" }
           ]

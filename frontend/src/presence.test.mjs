@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
+import { createInitialValues, projectSheetData, validateSheetSchema } from '../../shared/characterSheet.js';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 const { window } = dom;
@@ -59,9 +60,9 @@ const room = {
 };
 const user = { id: 'user-1', login: 'lea', displayName: 'Léa', role: 'user', campaignIds: ['aldor'], createdAt: '' };
 const noop = () => undefined;
-function rail(activePanel, openPanels) {
+function rail(activePanel, openPanels, roomOverride = room) {
   return React.createElement(GameRail, {
-    room, user, presence, self: secondTab, connected: true, unreadRolls: 0, unreadMessages: 0,
+    room: roomOverride, user, presence, self: secondTab, connected: true, unreadRolls: 0, unreadMessages: 0,
     activePanel, openPanels, onPanel: noop, onRoll: noop, onDiceColor: noop, onSendMessage: noop,
     onOpenCharacter: noop, onCreateCharacter: noop, onInvite: noop, onSaveNote: noop, onDeleteNote: noop,
     onJoinScene: noop, onCreateScene: noop, onEditScene: noop, onActivateScene: noop,
@@ -143,4 +144,44 @@ test('les statuts et mentions purement informatifs sont retirés des panels', ()
   const dice = fragment(rail('dice'));
   assert.equal(dice.querySelector('.panel-footnote'), null);
   assert.equal(dice.documentElement.textContent.includes('Les jets sont visibles'), false);
+});
+
+test('le panel Personnages empile les jauges (bornées) et les scores texte (sans maximum)', () => {
+  const schema = validateSheetSchema({
+    format: 'hugginn.character-sheet', version: 1, id: 'rail-tokens', name: 'Rail',
+    summary: { resources: ['pv', 'jetons'] },
+    sections: [{ id: 'main', title: 'M', elements: [
+      { id: 'pv', label: 'Points de Vie (PV)', type: 'resource', max: 30, starts: 'full' },
+      { id: 'jetons', label: 'Jetons', type: 'resource' },
+    ] }],
+  });
+  const values = { ...createInitialValues(schema), jetons: { current: 7 } };
+  const projected = projectSheetData(schema, values, true);
+  const dynamic = {
+    id: 'lyra-dyn', name: 'Lyra Dyn', class: 'Test', level: 0, player: 'Léa', ownerId: 'user-1', canEdit: true,
+    avatar: '/avatars/lyra.svg', color: '#d7b46a', hp: 30, maxHp: 30, status: 'Prêt', stats: {},
+    templateId: 't', templateName: 'Rail', sheet: projected.schema, values: projected.values,
+  };
+  const documentFragment = fragment(rail('characters', undefined, { ...room, characters: [dynamic] }));
+  const container = documentFragment.querySelector('.character-resources');
+  assert.ok(container, 'conteneur de ressources présent');
+  assert.equal(container.children.length, 2, 'une ligne par ressource, empilées');
+
+  // Ressource bornée : jauge avec barre de progression et texte « 30 / 30 PV ».
+  const gauge = container.querySelector('.character-resource-line');
+  assert.ok(gauge, 'ligne de jauge pour la ressource bornée');
+  const bar = gauge.querySelector('.hp-track span');
+  assert.ok(bar, 'barre de progression');
+  assert.equal(bar.style.width, '100%');
+  assert.ok(gauge.textContent.replace(/\s+/g, ' ').includes('30 / 30 PV'), gauge.textContent);
+  // Couleur auto de la palette (pv = première ressource du schéma).
+  assert.ok(/background:\s*#d7b46a/i.test(bar.getAttribute('style')), bar.getAttribute('style'));
+
+  // Ressource sans maximum : score texte seul, sans barre, teinté de sa couleur auto.
+  const score = container.querySelector('.character-resource-score');
+  assert.ok(score, 'ligne de score pour la ressource sans maximum');
+  assert.equal(score.querySelector('.hp-track'), null, 'pas de barre pour un score');
+  assert.ok(score.textContent.replace(/\s+/g, ' ').includes('7 Jetons'), score.textContent);
+  const scoreValue = score.querySelector('b');
+  assert.ok(/color:\s*#7f9fb2/i.test(scoreValue.getAttribute('style')), 'score teinté de la deuxième couleur auto, distincte de la jauge');
 });
