@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useState } from 'react';
 import { BookOpen, ChevronRight, LoaderCircle, Plus } from 'lucide-react';
 import type { JournalNote } from '../types';
 import type { NotePayload } from '../api';
+import { notePreview } from '../journalPreview';
 import JournalPopoutLink from './JournalPopoutLink';
 
 // Crepe/Milkdown est lourd : l'éditeur n'est chargé qu'à l'ouverture d'une note.
@@ -19,13 +20,6 @@ interface JournalPanelProps {
 }
 
 const dateLabel = (value: string) => new Date(value).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
-
-/** Aperçu de liste : le contenu est du markdown, on en retire la syntaxe. */
-const previewText = (content: string) => content
-  .replace(/```[\s\S]*?```/g, ' ')
-  .replace(/[#>*_`~|[\]()!-]/g, '')
-  .replace(/\s+/g, ' ')
-  .trim();
 
 export default function JournalPanel({ roomId, notes, userName, userColor, onCreateNote, onSave, onDelete, onNotify }: JournalPanelProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -88,7 +82,7 @@ export default function JournalPanel({ roomId, notes, userName, userColor, onCre
             onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') setSelectedId(note.id); }}>
             <span className="journal-note-copy">
               <strong>{note.title}</strong>
-              <small>{previewText(note.content).slice(0, 80) || 'Note vide'}</small>
+              <small>{notePreview(note.content) || 'Note vide'}</small>
               <span className="journal-note-meta">{note.author} · {dateLabel(note.updatedAt)}</span>
             </span>
             <JournalPopoutLink roomId={roomId} noteId={note.id} onOpenError={() => onNotify?.('Le navigateur a bloqué la fenêtre détachée.')} />
