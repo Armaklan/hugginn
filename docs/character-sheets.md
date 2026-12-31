@@ -53,6 +53,28 @@ La copie du template dans le personnage fige sa structure de départ. **Supprime
   - `name`, `subtitle`, `level` et `hitPoints` (qui doit désigner une `resource`) pour la liste des personnages ; à défaut de `hitPoints`, la première ressource de `resources` sert de jauge ;
   - `resources` : liste de 1 à 20 identifiants de `resource` affichés dans une **barre de résumé** en haut de la fiche (avec boutons −5 / − / + / +5 en lecture) **et dans la liste des personnages**, une ligne par ressource : **jauge** (barre + « 45 / 45 PV ») pour les ressources avec maximum, **score texte** (« 7 Jetons ») pour celles sans maximum. Ces éléments, comme celui désigné par `name`, ne sont **pas répétés** dans les grilles de sections : le nom se modifie dans le header de la popup, les ressources dans la barre.
 
+## Onglets
+
+Une section peut déclarer un **`tab`** : le libellé de l'onglet qui la contient. Les sections portant le même libellé sont regroupées dans le même onglet, dans l'ordre de première apparition dans `sections` :
+
+```json
+{
+  "id": "identite",
+  "title": "Identité",
+  "tab": "Principale",
+  "columns": 3,
+  "elements": [ ... ]
+}
+```
+
+- **Sans aucun `tab` déclaré**, la fiche se rend comme avant : toutes les sections à la suite, sans barre d'onglets. Les templates existants sont donc inchangés.
+- **Dès qu'une section déclare un `tab`**, une barre d'onglets apparaît sous la barre de résumé des ressources (qui reste au-dessus des onglets) et seule la section de l'onglet actif est affichée. Les sections **sans `tab`** rejoignent alors un onglet implicite **« Principal »** (fusionné avec un onglet explicite portant ce nom).
+- Le libellé est rogné à la validation (120 caractères maximum, vide refusé) car il sert de clé de regroupement.
+- Un onglet dont toutes les sections sont masquées — projection `gmOnly` pour un joueur, ou éléments tous retirés des grilles (nom, ressources du résumé) — n'apparaît pas dans la barre.
+- L'onglet actif est mémorisé le temps de l'ouverture de la fiche ; s'il disparaît (projection, migration de template), le premier onglet est affiché.
+
+L'exemple Fabula répartit ses sections en quatre onglets : **Principale** (Identité, Attributs, Bonus, Défenses & initiative), **Capacité** (Classes, Compétences, Arcana et Sorts), **Inventaire** (Armes, Armure, Inventaire) et **Background** (Liens, Notes, Notes MJ).
+
 ## Attributs avec une liste de valeurs
 
 Le type **`select`** sépare la valeur stockée du libellé affiché. C'est le cas à utiliser pour des dés, des rangs, des alignements ou toute énumération.
@@ -224,7 +246,7 @@ Un élément peut avoir un `roll`, et le template peut déclarer des `actions` g
 ]
 ```
 
-Les références entre accolades sont résolues au moment du clic, y compris avec les modifications pas encore enregistrées. Avec `dex: 8` et `intu: 10`, le jet d'initiative devient `1d8 + 1d10 + ...`. L'exemple Fabula utilise un élément `computed` (`init_armure`) qui agrège le malus d'initiative de l'armure équipée via `tableSumIf` (voir « Comparaisons, conditions et agrégats de table »).
+Les références entre accolades sont résolues au moment du clic, y compris avec les modifications pas encore enregistrées. Avec `dex: 8` et `intu: 10`, le jet d'initiative devient `1d8 + 1d10 + ...`. L'exemple Fabula utilise un élément `computed` (`init_armure`) qui agrège le malus d'initiative de l'armure équipée via `tableSumIf` (voir « Comparaisons, conditions et agrégats de table »). Les boutons d'actions sont affichés **dans l'en-tête de la fiche, à droite de l'avatar et du récapitulatif**, au-dessus des onglets.
 
 ### Actions paramétrées (modale intermédiaire)
 
@@ -279,7 +301,7 @@ Chaque fiche s'ouvre en **mode lecture**. Le joueur associé et l'administrateur
 
 Un joueur non associé voit la fiche en lecture seule, sans contrôles de modification. Le serveur applique la même règle à REST et WebSocket : seul `ownerId` correspondant au compte courant, ou un administrateur, peut modifier la fiche.
 
-À la création, un joueur est associé automatiquement à son personnage. Une fiche créée par l'admin démarre **Non associée**. L'admin utilise le sélecteur **Joueur associé** dans la fiche pour l'attribuer, le réattribuer ou le dissocier. La liste contient **tous les membres de la campagne, connectés ou non** : elle ne dépend ni des sessions ni des présences WebSocket. Le joueur retenu pourra modifier la fiche dès sa prochaine connexion. Les anciennes fiches sans `ownerId` doivent être associées par l'admin pour être modifiables par un joueur.
+À la création, un joueur est associé automatiquement à son personnage. Une fiche créée par l'admin démarre **Non associée**. L'admin utilise le bouton **Associer** dans l'en-tête de la fiche (à côté d'**Éditer** et **Détacher**), qui ouvre une modale de choix du joueur, pour l'attribuer, le réattribuer ou le dissocier. La liste contient **tous les membres de la campagne, connectés ou non** : elle ne dépend ni des sessions ni des présences WebSocket. Le joueur retenu pourra modifier la fiche dès sa prochaine connexion. Les anciennes fiches sans `ownerId` doivent être associées par l'admin pour être modifiables par un joueur.
 
 ## Fiche dans une fenêtre ou un second écran
 

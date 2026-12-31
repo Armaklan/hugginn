@@ -3,7 +3,7 @@
   "version": 1,
   "id": "fabula-ultima",
   "name": "Fabula Ultima",
-  "description": "Fiche communauté non officielle : identité, attributs en dés, ressources, défenses (armure équipée), classes, compétences, arcana et sorts, armes, armures, inventaire et liens.",
+  "description": "Fiche communauté non officielle : identité, attributs en dés, ressources, défenses (armure équipée), classes, compétences, arcana et sorts, armes, armures, inventaire et liens. Sections réparties en onglets (Principale, Capacité, Inventaire, Background).",
   "authors": ["Communauté Hugginn"],
   "summary": {
     "name": "name",
@@ -16,6 +16,7 @@
     {
       "id": "identite",
       "title": "Identité",
+      "tab": "Principale",
       "columns": 3,
       "elements": [
         { "id": "name", "label": "Nom du personnage", "type": "text", "required": true, "default": "Nouvel aventurier" },
@@ -30,6 +31,7 @@
     {
       "id": "attributs",
       "title": "Attributs (taille des dés)",
+      "tab": "Principale",
       "columns": 4,
       "elements": [
         {
@@ -89,6 +91,7 @@
     {
       "id": "bonus",
       "title": "Bonus (classes & équipement)",
+      "tab": "Principale",
       "columns": 5,
       "elements": [
         { "id": "bonus_pv", "label": "Bonus PV total", "type": "number", "min": 0, "max": 999, "default": 0 },
@@ -101,6 +104,7 @@
     {
       "id": "defenses",
       "title": "Défenses & initiative",
+      "tab": "Principale",
       "columns": 5,
       "elements": [
         {
@@ -128,6 +132,7 @@
     {
       "id": "ressources",
       "title": "Ressources",
+      "tab": "Principale",
       "columns": 4,
       "elements": [
         { "id": "pv", "label": "Points de Vie (PV)", "type": "resource", "max": { "formula": "niveau + 5 * pui + bonus_pv" }, "starts": "full", "color": "#d47b6d" },
@@ -139,6 +144,7 @@
     {
       "id": "classes",
       "title": "Classes",
+      "tab": "Capacité",
       "columns": 1,
       "elements": [
         {
@@ -157,6 +163,7 @@
     {
       "id": "competences",
       "title": "Compétences",
+      "tab": "Capacité",
       "columns": 1,
       "elements": [
         {
@@ -175,6 +182,7 @@
     {
       "id": "arcana",
       "title": "Arcana et Sorts",
+      "tab": "Capacité",
       "columns": 1,
       "elements": [
         {
@@ -193,6 +201,7 @@
     {
       "id": "armes",
       "title": "Armes",
+      "tab": "Inventaire",
       "columns": 1,
       "elements": [
         {
@@ -215,6 +224,7 @@
     {
       "id": "armures",
       "title": "Armure",
+      "tab": "Inventaire",
       "columns": 1,
       "elements": [
         {
@@ -235,8 +245,26 @@
       ]
     },
     {
+      "id": "inventaire",
+      "title": "Inventaire",
+      "tab": "Inventaire",
+      "columns": 1,
+      "elements": [
+        {
+          "id": "inventaire",
+          "label": "Inventaire",
+          "type": "table",
+          "maxRows": 100,
+          "columns": [
+            { "id": "inventaire_item", "label": "Item", "type": "text" }
+          ]
+        }
+      ]
+    },
+    {
       "id": "liens",
       "title": "Liens",
+      "tab": "Background",
       "columns": 1,
       "elements": [
         {
@@ -253,24 +281,9 @@
       ]
     },
     {
-      "id": "inventaire",
-      "title": "Inventaire",
-      "columns": 1,
-      "elements": [
-        {
-          "id": "inventaire",
-          "label": "Inventaire",
-          "type": "table",
-          "maxRows": 100,
-          "columns": [
-            { "id": "inventaire_item", "label": "Item", "type": "text" }
-          ]
-        }
-      ]
-    },
-    {
       "id": "notes",
       "title": "Notes",
+      "tab": "Background",
       "columns": 1,
       "elements": [
         { "id": "notes", "label": "Notes & traits de personnalité", "type": "longtext", "wide": true }
@@ -280,6 +293,7 @@
       "id": "mj",
       "title": "Maître du jeu",
       "gmOnly": true,
+      "tab": "Background",
       "columns": 1,
       "elements": [
         { "id": "gm_notes", "label": "Notes du MJ", "type": "longtext", "wide": true }

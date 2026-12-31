@@ -4,7 +4,7 @@ import type { BoardElement, Character, RoomState, User } from '../types';
 import { getMinimumElementSize } from '../elementInteractions';
 import { ModalShell } from './ModalShell';
 import DynamicCharacterModal from './DynamicCharacterModal';
-import CharacterOwnerSelect from './CharacterOwnerSelect';
+import CharacterOwnerButton from './CharacterOwnerButton';
 import CharacterHeaderActions from './CharacterHeaderActions';
 import type { CharacterSheetMode, CharacterSheetSharedProps } from './characterSheetShared';
 
@@ -120,14 +120,14 @@ function LegacyCharacterModal({
   };
 
   return <ModalShell title={draft.name} eyebrow={`NIVEAU ${draft.level} · ${draft.class.toUpperCase()}`} onClose={saving ? () => undefined : onClose} wide
-    headerActions={<CharacterHeaderActions characterId={character.id} roomId={roomId} mode={mode} canEdit={canEdit} busy={saving} onStartEdit={onStartEdit} onPopoutError={onPopoutError} />}>
+    headerActions={<><CharacterHeaderActions characterId={character.id} roomId={roomId} mode={mode} canEdit={canEdit} busy={saving} onStartEdit={onStartEdit} onPopoutError={onPopoutError} />
+      {canAssign && onAssignOwner && <CharacterOwnerButton character={character} users={assignableUsers} loading={assignableUsersLoading} onAssign={onAssignOwner} />}</>}>
     <div className="character-sheet">
       <div className="sheet-hero">
         <img src={draft.avatar} alt={draft.name} />
         <div><span className="eyebrow">FEUILLE DE PERSONNAGE</span><h3>{draft.name}</h3><p>{draft.class} · Joué par {draft.player}</p><div className="sheet-tags"><span>Niveau {draft.level}</span></div></div>
         <button className="secondary-button" onClick={() => onRoll('1d20 + 5')}><Dices size={15} />Jet de sauvegarde</button>
       </div>
-      {canAssign && onAssignOwner && <CharacterOwnerSelect character={character} users={assignableUsers} loading={assignableUsersLoading} onAssign={onAssignOwner} />}
       <div className="sheet-content">
         <div className="sheet-vitals">
           <div><label className="field-label">POINTS DE VIE</label>

@@ -87,6 +87,12 @@ async function startEdit(view) {
   await act(async () => { button.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
 }
 
+async function openTab(view, label) {
+  const tab = [...view.container.querySelectorAll('[role="tab"]')].find((button) => button.textContent === label);
+  assert.ok(tab, `l'onglet « ${label} » doit être visible`);
+  await act(async () => { tab.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+}
+
 test('la création explique les templates absents, le chargement et les erreurs', () => {
   const empty = renderToStaticMarkup(React.createElement(CharacterCreateModal, { templates: [], onClose: () => undefined, onCreate: async () => undefined }));
   assert.ok(empty.includes('Aucun template n’est associé à cette campagne'));
@@ -214,7 +220,7 @@ test('annuler le mode édition restaure les valeurs et revient en lecture', asyn
   await view.unmount();
 });
 
-test('l’administrateur peut choisir le joueur associé dans la fiche', async () => {
+test('l’administrateur associe un joueur via le bouton du header et sa modale', async () => {
   const assignments = [];
   const character = { ...makeCharacter(false), ownerId: null, player: 'Non associé' };
   const users = [{ id: 'user-2', login: 'bob', displayName: 'Bob', role: 'user', campaignIds: ['aldor'], createdAt: '' }];
@@ -223,7 +229,16 @@ test('l’administrateur peut choisir le joueur associé dans la fiche', async (
     assignableUsers: users,
     onAssignOwner: async (ownerId) => { assignments.push(ownerId); },
   }));
-  const select = view.container.querySelector('.character-owner-select');
+  // Plus de sélecteur dans le corps : un bouton dans le header, à côté d'Éditer.
+  assert.equal(view.container.querySelector('.character-owner-select'), null);
+  const button = view.container.querySelector('.modal-header .character-owner-button');
+  assert.ok(button, 'bouton Associer présent dans le header');
+  assert.ok(button.textContent.includes('Associer'));
+  assert.ok(view.container.querySelector('.modal-header .character-edit-button'), 'à côté du bouton Éditer');
+  await act(async () => { button.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+  const picker = view.container.querySelector('.owner-picker-modal');
+  assert.ok(picker, 'modale d’association ouverte');
+  const select = picker.querySelector('.character-owner-select');
   assert.deepEqual([...select.options].map((option) => option.value), ['', 'user-2']);
   assert.equal(view.container.textContent.includes('Tous les membres de la campagne, connectés ou non.'), false);
   await act(async () => {
@@ -232,7 +247,21 @@ test('l’administrateur peut choisir le joueur associé dans la fiche', async (
     await Promise.resolve(); await Promise.resolve();
   });
   assert.deepEqual(assignments, ['user-2']);
+  assert.equal(view.container.querySelector('.owner-picker-modal'), null, 'modale refermée après l’association');
+  // Échap ferme la modale sans fermer la fiche.
+  await act(async () => { button.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+  assert.ok(view.container.querySelector('.owner-picker-modal'));
+  await act(async () => {
+    document.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  });
+  assert.equal(view.container.querySelector('.owner-picker-modal'), null, 'modale fermée par Échap');
+  assert.ok(view.container.querySelector('.dynamic-character-sheet'), 'la fiche reste ouverte');
   await view.unmount();
+
+  // Sans le droit d'association, pas de bouton.
+  const readOnly = await render(modal(makeCharacter(true), { canEdit: false }));
+  assert.equal(readOnly.container.querySelector('.character-owner-button'), null);
+  await readOnly.unmount();
 });
 
 test('le renderer affiche les dés, les calculs et respecte la projection joueur', async () => {
@@ -257,6 +286,8 @@ test('le renderer affiche les dés, les calculs et respecte la projection joueur
   assert.equal(trackColors[1], normalizedColor('#5b8dd9'), 'PM : bleu du template');
   assert.equal(trackColors[2], normalizedColor('#d7b46a'), 'PI : jaune du template');
   assert.ok(documentFragment.textContent.includes('Initiative'));
+  // Les notes MJ sont dans l'onglet « Background ».
+  await openTab(view, 'Background');
   const gmNotes = documentFragment.querySelector('textarea[aria-label="Notes du MJ"]');
   assert.ok(gmNotes);
   assert.equal(gmNotes.value, 'Secret du MJ');
@@ -277,6 +308,8 @@ test('les compétences affichent nom et niveau même repliées et déplient le r
     { competence_nom: 'Survie', competence_niveau: 3, competence_detail: 'Second détail' },
   ];
   const view = await render(modal(character));
+  // Les compétences sont dans l'onglet « Capacité ».
+  await openTab(view, 'Capacité');
   const toggles = view.container.querySelectorAll('.dynamic-table-detail-button');
   const details = view.container.querySelectorAll('.dynamic-table-detail-row');
   assert.equal(toggles.length, 2, 'seules les lignes avec détail ont un bouton');
@@ -315,6 +348,7 @@ test('un niveau modifié et un détail rich text replié sont sauvegardés', asy
   ];
   const saves = [];
   const view = await render(modal(character, { onSave: async (patch) => { saves.push(patch); } }));
+  await openTab(view, 'Capacité');
   await startEdit(view);
   const expand = view.container.querySelector('button[aria-label="Déplier le détail, ligne 1"]');
   await act(async () => { expand.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
@@ -736,5 +770,74 @@ test('Échap ferme la modale de paramètres sans fermer la fiche', async () => {
   });
   assert.equal(view.container.querySelector('.action-params-modal'), null, 'modale de paramètres fermée');
   assert.ok(view.container.querySelector('.dynamic-character-sheet'), 'la fiche reste ouverte');
+  await view.unmount();
+});
+
+test('les sections déclarent des onglets : barre sous le résumé et bascule des sections', async () => {
+  const view = await render(modal(makeCharacter(false)));
+  const tabs = [...view.container.querySelectorAll('[role="tab"]')];
+  assert.deepEqual(tabs.map((tab) => tab.textContent), ['Principale', 'Capacité', 'Inventaire', 'Background']);
+  assert.equal(tabs[0].getAttribute('aria-selected'), 'true', 'premier onglet actif par défaut');
+  assert.equal(tabs[1].getAttribute('aria-selected'), 'false');
+  // Le résumé des ressources reste au-dessus de la barre d'onglets.
+  const summary = view.container.querySelector('.dynamic-summary-resources');
+  const tabbar = view.container.querySelector('.dynamic-tabs');
+  assert.ok(summary && tabbar);
+  assert.ok(summary.compareDocumentPosition(tabbar) & window.Node.DOCUMENT_POSITION_FOLLOWING, 'résumé au-dessus des onglets');
+  // Onglet Principale : attributs visibles, compétences absentes.
+  assert.ok(view.container.querySelector('select[aria-label="DEX (Dextérité)"]'));
+  assert.equal(view.container.querySelector('.dynamic-table-detail-button'), null);
+  const panelTitles = () => [...view.container.querySelectorAll('[role="tabpanel"] .dynamic-sheet-section h3')].map((h) => h.textContent);
+  assert.deepEqual(panelTitles(), ['Identité', 'Attributs (taille des dés)', 'Bonus (classes & équipement)', 'Défenses & initiative']);
+  await openTab(view, 'Capacité');
+  assert.equal(view.container.querySelector('select[aria-label="DEX (Dextérité)"]'), null, 'attributs masqués hors onglet actif');
+  assert.deepEqual(panelTitles(), ['Classes', 'Compétences', 'Arcana et Sorts']);
+  assert.equal([...view.container.querySelectorAll('[role="tab"]')][1].getAttribute('aria-selected'), 'true');
+  await openTab(view, 'Inventaire');
+  assert.deepEqual(panelTitles(), ['Armes', 'Armure', 'Inventaire']);
+  await openTab(view, 'Background');
+  const backgroundTitles = panelTitles();
+  assert.equal(backgroundTitles.length, 3, 'Liens, Notes et section MJ pour l’admin');
+  assert.ok(backgroundTitles[2].includes('Maître du jeu'));
+  // Projection joueur : la section MJ disparaît, l'onglet reste avec Liens et Notes.
+  const playerView = await render(modal(makeCharacter(true), { canEdit: false }));
+  await openTab(playerView, 'Background');
+  const playerTitles = [...playerView.container.querySelectorAll('[role="tabpanel"] .dynamic-sheet-section h3')].map((h) => h.textContent);
+  assert.deepEqual(playerTitles, ['Liens', 'Notes']);
+  await playerView.unmount();
+  await view.unmount();
+});
+
+test('un template sans onglet conserve le rendu historique sans barre d’onglets', async () => {
+  const plainSchema = sheetModel.validateSheetSchema({
+    format: 'hugginn.character-sheet', version: 1, id: 'sans-onglets', name: 'Sans onglets',
+    sections: [
+      { id: 'main', title: 'Principal', elements: [{ id: 'name', label: 'Nom', type: 'text', default: 'Aventurier' }] },
+      { id: 'extra', title: 'Extra', elements: [{ id: 'note', label: 'Note', type: 'text' }] },
+    ],
+  });
+  const projected = sheetModel.projectSheetData(plainSchema, sheetModel.createInitialValues(plainSchema), true);
+  const character = {
+    id: 'plain-1', name: 'Plain', class: 'Test', level: 0, player: 'Armand',
+    avatar: '/avatars/lyra.svg', color: '#d7b46a', hp: 0, maxHp: 0, status: 'Prêt', stats: {},
+    templateId: 't', templateName: 'Sans onglets', sheet: projected.schema, values: projected.values,
+  };
+  const view = await render(modal(character));
+  assert.equal(view.container.querySelector('.dynamic-tabs'), null, 'pas de barre d’onglets');
+  const titles = [...view.container.querySelectorAll('.dynamic-sheet-section h3')].map((h) => h.textContent);
+  assert.deepEqual(titles, ['Principal', 'Extra'], 'toutes les sections visibles comme avant');
+  await view.unmount();
+});
+
+test('les actions de jet sont dans le hero, à droite de l’avatar et du récapitulatif', async () => {
+  const view = await render(modal(makeCharacter(false)));
+  const hero = view.container.querySelector('.dynamic-sheet-hero');
+  const actions = hero.querySelector('.dynamic-actions');
+  assert.ok(actions, 'actions dans le hero');
+  assert.ok(actions.textContent.includes('Initiative'));
+  assert.ok(actions.textContent.includes("Test d'attribut"));
+  const avatar = hero.querySelector('.dynamic-avatar');
+  assert.ok(avatar.compareDocumentPosition(actions) & window.Node.DOCUMENT_POSITION_FOLLOWING, 'actions après l’avatar');
+  assert.equal(view.container.querySelector('.dynamic-character-sheet > .dynamic-actions'), null, 'ancienne barre d’actions sous le résumé supprimée');
   await view.unmount();
 });

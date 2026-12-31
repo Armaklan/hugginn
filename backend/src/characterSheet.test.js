@@ -46,6 +46,34 @@ test('le template Fabula valide les dés, les ressources, les formules et les je
   });
 });
 
+test('les sections déclarent un onglet optionnel, rogné et conservé par la projection', () => {
+  // L'exemple Fabula répartit ses sections en quatre onglets.
+  assert.deepEqual(schema.sections.map((section) => section.tab), [
+    'Principale', 'Principale', 'Principale', 'Principale', 'Principale',
+    'Capacité', 'Capacité', 'Capacité',
+    'Inventaire', 'Inventaire', 'Inventaire',
+    'Background', 'Background', 'Background',
+  ]);
+  const tabbed = validateSheetSchema({
+    format: 'hugginn.character-sheet', version: 1, id: 'onglets', name: 'Onglets',
+    sections: [
+      { id: 'a', title: 'A', tab: '  Principal  ', elements: [{ id: 'a1', label: 'A1', type: 'text' }] },
+      { id: 'b', title: 'B', elements: [{ id: 'b1', label: 'B1', type: 'text' }] },
+    ],
+  });
+  assert.equal(tabbed.sections[0].tab, 'Principal', 'le libellé est rogné');
+  assert.equal(tabbed.sections[1].tab, undefined, 'onglet facultatif');
+  // La projection conserve l'onglet des sections visibles.
+  const projected = projectSheetData(tabbed, createInitialValues(tabbed), false);
+  assert.equal(projected.schema.sections[0].tab, 'Principal');
+  for (const invalid of [42, '', '   ', 'x'.repeat(121)]) {
+    assert.throws(() => validateSheetSchema({
+      format: 'hugginn.character-sheet', version: 1, id: 'onglets', name: 'Onglets',
+      sections: [{ id: 'a', title: 'A', tab: invalid, elements: [{ id: 'a1', label: 'A1', type: 'text' }] }],
+    }), /tab/);
+  }
+});
+
 test('les select conservent le type scalaire et refusent les conversions implicites', () => {
   const raw = {
     format: 'hugginn.character-sheet', version: 1, id: 'types', name: 'Types',

@@ -483,13 +483,16 @@ export function validateSheetSchema(input) {
     if (!Array.isArray(section.elements) || section.elements.length < 1 || section.elements.length > 100) fail(`${path}.elements`, 'entre 1 et 100 éléments attendus');
     const gmOnly = boolean(section.gmOnly, `${path}.gmOnly`);
     const columns = section.columns === undefined ? 1 : integer(section.columns, `${path}.columns`, 1, 6);
+    // Onglet de la fiche : les sections portant le même libellé sont regroupées.
+    // Le libellé est rogné car il sert de clé de regroupement.
+    const tab = section.tab === undefined ? undefined : string(section.tab, `${path}.tab`, { max: 120 }).trim();
     const elements = section.elements.map((element, elementIndex) => {
       const normalized = normalizeElement(element, `${path}.elements[${elementIndex}]`);
       if (elementIds.has(normalized.id)) fail(`${path}.elements[${elementIndex}].id`, `identifiant d’élément dupliqué « ${normalized.id} »`);
       elementIds.add(normalized.id);
       return { ...normalized, gmOnly: Boolean(gmOnly || normalized.gmOnly) };
     });
-    return { id, title: string(section.title, `${path}.title`, { max: 120 }), columns, gmOnly, elements };
+    return { id, title: string(section.title, `${path}.title`, { max: 120 }), columns, gmOnly, elements, ...(tab !== undefined ? { tab } : {}) };
   });
   if (raw.actions !== undefined) {
     if (!Array.isArray(raw.actions) || raw.actions.length > 50) fail('actions', 'tableau de 50 actions maximum attendu');

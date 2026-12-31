@@ -9,9 +9,10 @@ import type {
   SheetScalar, SheetSection, SheetState, SheetValues,
 } from '../types';
 import { readAvatarFile } from '../avatarImage';
+import { groupSectionsByTab } from '../characterSheetTabs';
 import type { CharacterSheetSharedProps } from './characterSheetShared';
 import { ModalShell } from './ModalShell';
-import CharacterOwnerSelect from './CharacterOwnerSelect';
+import CharacterOwnerButton from './CharacterOwnerButton';
 import CharacterHeaderActions from './CharacterHeaderActions';
 
 interface DynamicCharacterModalProps extends CharacterSheetSharedProps {
@@ -181,6 +182,8 @@ export default function DynamicCharacterModal({
   const [paramError, setParamError] = useState('');
   // Modale de choix d'un état à appliquer.
   const [statePickerOpen, setStatePickerOpen] = useState(false);
+  // Onglet actif de la fiche (null = premier onglet disponible).
+  const [activeTab, setActiveTab] = useState<string | null>(null);
   const dirtyRef = useRef(false);
   const characterIdRef = useRef(character.id);
   const avatarInputRef = useRef<HTMLInputElement>(null);
@@ -195,6 +198,7 @@ export default function DynamicCharacterModal({
       setDraftStates(Array.isArray(character.states) ? character.states : []);
       setPendingAction(null);
       setStatePickerOpen(false);
+      setActiveTab(null);
       setError('');
     } else if (!dirtyRef.current) {
       setDraft(copy(initialValues));
@@ -395,6 +399,15 @@ export default function DynamicCharacterModal({
   const hiddenElementIds = useMemo(() => new Set(
     [nameId, ...(sheet.summary?.resources || [])].filter((id): id is string => Boolean(id)),
   ), [nameId, sheet]);
+  // Sections réellement affichées (éléments du header et du résumé retirés),
+  // puis regroupement en onglets lorsqu'au moins une section déclare `tab`.
+  const visibleSections = useMemo(() => sheet.sections
+    .map((section) => ({ tab: section.tab, section, elements: section.elements.filter((element) => !hiddenElementIds.has(element.id)) }))
+    .filter((entry) => entry.elements.length > 0), [sheet, hiddenElementIds]);
+  const tabs = useMemo(() => groupSectionsByTab(visibleSections), [visibleSections]);
+  // Repli sur le premier onglet si l'onglet actif a disparu (projection, migration).
+  const activeTabLabel = tabs.length === 0 ? null : (tabs.some((tab) => tab.label === activeTab) ? activeTab : tabs[0].label);
+  const activeTabItems = tabs.find((tab) => tab.label === activeTabLabel)?.items ?? visibleSections;
   // Couleur de chaque jauge : template ou affectation automatique.
   const resourceColors = useMemo(() => getResourceColors(sheet), [sheet]);
   // États déclarés par le template, visibles et modifiables par tout éditeur de la fiche.
@@ -469,8 +482,14 @@ export default function DynamicCharacterModal({
     </div>;
   };
 
+  const renderSections = (entries: typeof visibleSections) => <div className="dynamic-sections">{entries.map(({ section, elements }) => <section key={section.id} className="dynamic-sheet-section">
+    <h3>{section.title}{section.gmOnly && <span className="dynamic-gm-badge">MJ</span>}</h3>
+    <div className="dynamic-section-grid" style={{ gridTemplateColumns: `repeat(${section.columns}, minmax(0, 1fr))` }}>{elements.map((element) => renderElement(element, section))}</div>
+  </section>)}</div>;
+
   return <ModalShell title={displayName} titleContent={headerNameEditor} eyebrow={character.templateName || sheet.name} onClose={busy ? () => undefined : onClose} wide
     headerActions={<><CharacterHeaderActions characterId={character.id} roomId={roomId} mode={mode} canEdit={canEdit} busy={busy} onStartEdit={onStartEdit} onPopoutError={onPopoutError} />
+      {canAssign && onAssignOwner && <CharacterOwnerButton character={character} users={assignableUsers} loading={assignableUsersLoading} onAssign={onAssignOwner} />}
       {canEdit && sheetStates.length > 0 && <button type="button" className="secondary-button compact character-state-apply-button"
         disabled={busy || availableStates.length === 0}
         title={availableStates.length === 0 ? 'Tous les états sont déjà actifs' : 'Choisir un état à ajouter'}
@@ -493,6 +512,7 @@ export default function DynamicCharacterModal({
         <input ref={avatarInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden
           onChange={(event) => { void changeAvatar(event.target.files?.[0]); event.target.value = ''; }} />
         <div><p>{character.class} · Joué par {character.player}</p>{sheet.summary?.level && <div className="sheet-tags"><span>Niveau {level}</span></div>}</div>
+        {sheet.actions.length > 0 && <div className="dynamic-actions">{sheet.actions.map((action) => <button type="button" key={action.id} className="secondary-button compact" title={`${action.description || action.expression}${action.params?.length ? ' — paramètres demandés' : ''}`} onClick={() => openAction(action)}><Dices size={14} />{action.label}{action.gmOnly && <span className="dynamic-gm-badge">MJ</span>}</button>)}</div>}
       </div>
       {activeStateObjects.length > 0 && <div className="dynamic-active-states" role="group" aria-label="États">
         {activeStateObjects.map((state) => <span key={state.id} className="dynamic-state-tag" title={stateTitle(state)}>
@@ -506,17 +526,12 @@ export default function DynamicCharacterModal({
         <span className="dynamic-summary-resource-label">{element.label}</span>
         {renderResourceControl(element, `sheet-${character.id}-summary-${element.id}`)}
       </div>)}</div>}
-      {canAssign && onAssignOwner && <CharacterOwnerSelect character={character} users={assignableUsers} loading={assignableUsersLoading} onAssign={onAssignOwner} />}
-      {sheet.actions.length > 0 && <div className="dynamic-actions">{sheet.actions.map((action) => <button type="button" key={action.id} className="secondary-button compact" title={`${action.description || action.expression}${action.params?.length ? ' — paramètres demandés' : ''}`} onClick={() => openAction(action)}><Dices size={14} />{action.label}{action.gmOnly && <span className="dynamic-gm-badge">MJ</span>}</button>)}</div>}
       {evaluation.error && <p className="dynamic-sheet-error" role="alert">{evaluation.error}</p>}
-      <div className="dynamic-sections">{sheet.sections.map((section) => {
-        const elements = section.elements.filter((element) => !hiddenElementIds.has(element.id));
-        if (elements.length === 0) return null;
-        return <section key={section.id} className="dynamic-sheet-section">
-          <h3>{section.title}{section.gmOnly && <span className="dynamic-gm-badge">MJ</span>}</h3>
-          <div className="dynamic-section-grid" style={{ gridTemplateColumns: `repeat(${section.columns}, minmax(0, 1fr))` }}>{elements.map((element) => renderElement(element, section))}</div>
-        </section>;
-      })}</div>
+      {tabs.length > 0 ? <>
+        <div className="dynamic-tabs" role="tablist" aria-label="Onglets de la fiche">{tabs.map((tab) => <button key={tab.label} type="button" role="tab" aria-selected={tab.label === activeTabLabel}
+          className={`dynamic-tab${tab.label === activeTabLabel ? ' active' : ''}`} onClick={() => setActiveTab(tab.label)}>{tab.label}</button>)}</div>
+        <div role="tabpanel" aria-label={activeTabLabel ?? undefined}>{renderSections(activeTabItems)}</div>
+      </> : renderSections(visibleSections)}
       {error && <p className="dynamic-sheet-error" role="alert">{error}</p>}
       {!canEdit && mode === 'read' && <div className="sheet-note"><p>Vous n’êtes pas associé à ce personnage : aucune modification n’est autorisée.</p></div>}
     </div>

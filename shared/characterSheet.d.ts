@@ -81,6 +81,8 @@ export interface SheetSection {
   columns: number;
   gmOnly: boolean;
   elements: SheetElement[];
+  /** Libellé de l'onglet regroupant la section ; absent = pas d'onglet déclaré. */
+  tab?: string;
 }
 /** Paramètre d'action demandé dans une modale avant le jet (text, number, select ou boolean). */
 export type SheetParamElement = SheetTextElement | SheetNumberElement | SheetSelectElement | SheetBooleanElement;
