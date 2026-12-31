@@ -18,6 +18,7 @@ import { activateSceneRequest, apiRequest, assignCharacterOwnerRequest, createCh
 import type { ScenePayload } from './api';
 import { isValidDiceColor } from './diceColors';
 import { clampVolume, loadMusicVolume, saveMusicVolume } from './musicUtils';
+import { loadBoardColors, saveBoardColors, type BoardColors } from './boardColors';
 import { createDemoRoom } from './demo';
 import { resolveInit } from './sceneSync';
 import { expandBoardForElement, expandBoardForElements } from './boardGeometry';
@@ -56,6 +57,9 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   roomRef.current = room;
   const [tool, setTool] = useState<Tool>('select');
   const [shapePresetId, setShapePresetId] = useState(SHAPE_PRESETS[0].id);
+  // Couleurs par défaut de la barre d'outils : réglage local par utilisateur,
+  // persisté dans localStorage (jamais synchronisé), comme le volume.
+  const [boardColors, setBoardColors] = useState<BoardColors>(() => loadBoardColors(typeof localStorage === 'undefined' ? { getItem: () => null } : localStorage, user.id));
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const selectedIdsRef = useRef<string[]>([]);
   selectedIdsRef.current = selectedIds;
@@ -162,6 +166,11 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     if (audioRef.current) audioRef.current.volume = musicVolume;
     if (typeof localStorage !== 'undefined') saveMusicVolume(localStorage, user.id, musicVolume);
   }, [musicVolume, user.id]);
+
+  // Couleurs de la barre d'outils : persistées par utilisateur.
+  useEffect(() => {
+    if (typeof localStorage !== 'undefined') saveBoardColors(localStorage, user.id, boardColors);
+  }, [boardColors, user.id]);
 
   const musicPlayback = room?.musicPlayback;
   const playbackTrackId = musicPlayback?.playing ? musicPlayback.trackId : null;
@@ -1052,10 +1061,10 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     const current = roomRef.current;
     if (!current || from === to) return;
     const id = makeId();
-    addElement(createLinkElement(from, to, current.elements.length + 1, id));
+    addElement(createLinkElement(from, to, current.elements.length + 1, id, boardColors.primary));
     setSelectedIds([id]);
     notify('Lien créé — double-cliquez dessus pour ajouter un libellé ou des flèches.', 'success');
-  }, [addElement, notify]);
+  }, [addElement, notify, boardColors]);
   const patchCardData = useCallback((id: string, data: Record<string, unknown>) => {
     updateElement(id, { data }, true);
   }, [updateElement]);
@@ -1195,8 +1204,8 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   return <div className="app-shell game-shell">
     <main className="main-shell game-main">
       <section className="board-column game-board-column">
-        <div className="board-toolbar"><div className="tool-group"><ToolButton icon={MousePointer2} label="Sélection (V)" active={tool === 'select'} onClick={() => setTool('select')} /><ToolButton icon={Hand} label="Déplacer la vue (H)" active={tool === 'pan'} onClick={() => setTool('pan')} /><span className="toolbar-divider" /><ToolButton icon={Pencil} label="Dessiner (D)" active={tool === 'draw'} onClick={() => setTool('draw')} /><ToolButton icon={Square} label="Forme (R)" active={tool === 'shape'} onClick={() => setTool('shape')} /><select className="shape-preset-select" value={shapePresetId} title="Forme à créer" aria-label="Forme à créer" onChange={(event) => { setShapePresetId(event.target.value); setTool('shape'); }}>{SHAPE_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}</select><ToolButton icon={Gauge} label="Cadran (G)" active={tool === 'gauge'} onClick={() => setTool('gauge')} /><ToolButton icon={StickyNote} label="Note (N)" active={tool === 'note'} onClick={() => setTool('note')} /><ToolButton icon={Type} label="Texte (T)" active={tool === 'text'} onClick={() => setTool('text')} /><ToolButton icon={SquareKanban} label="Carte (C)" active={tool === 'card'} onClick={() => setTool('card')} /><ToolButton icon={Spline} label="Lien (L)" active={tool === 'link'} onClick={() => setTool('link')} /><ToolButton icon={Image} label="Image / bibliothèque (I)" active={tool === 'image'} onClick={() => { setTool('image'); setModal('library'); }} /><span className="toolbar-divider" /><ToolButton icon={Trash2} label="Supprimer la sélection (Suppr)" disabled={!selectedIds.length} onClick={() => deleteElements(selectedIds)} /></div><div className="tool-group toolbar-right"><ToolButton icon={Undo2} label="Annuler (Ctrl+Z)" onClick={undo} /><ToolButton icon={Redo2} label="Rétablir (Ctrl+Maj+Z)" onClick={redo} /><span className="toolbar-divider" /><ToolButton icon={Grid3X3} label="Afficher ou masquer la grille" active={room.board.gridVisible} onClick={() => updateBoard({ gridVisible: !room.board.gridVisible })} /><ToolButton icon={Maximize2} label="Ajuster la carte à l’écran" onClick={() => setFitSignal((value) => value + 1)} /></div></div>
-        <Board key={room.sceneId || 'no-scene'} room={room} tool={tool} onToolChange={setTool} shapePresetId={shapePresetId} selectedIds={selectedIds} onSelect={setSelectedIds} camera={camera} onCameraChange={setCamera} fitSignal={fitSignal} centerRequest={centerRequest} presence={presence} self={self} onAddElement={addElement} onUpdateElement={updateElement} onPatchElements={patchElements} onEditElement={openElement} onOpenCard={openCard} onOpenLibrary={() => setModal('library')} onDropFiles={handleFiles} onDropAsset={(asset, point) => addAsset({ id: makeId(), name: asset.label || 'Élément importé', src: asset.src, kind: asset.kind === 'token' || asset.type === 'token' ? 'token' : 'image', label: asset.label, color: asset.color }, point)} onCursor={handleCursor} onNotify={notify} />
+        <div className="board-toolbar"><div className="tool-group"><ToolButton icon={MousePointer2} label="Sélection (V)" active={tool === 'select'} onClick={() => setTool('select')} /><ToolButton icon={Hand} label="Déplacer la vue (H)" active={tool === 'pan'} onClick={() => setTool('pan')} /><span className="toolbar-divider" /><ToolButton icon={Pencil} label="Dessiner (D)" active={tool === 'draw'} onClick={() => setTool('draw')} /><ToolButton icon={Square} label="Forme (R)" active={tool === 'shape'} onClick={() => setTool('shape')} /><select className="shape-preset-select" value={shapePresetId} title="Forme à créer" aria-label="Forme à créer" onChange={(event) => { setShapePresetId(event.target.value); setTool('shape'); }}>{SHAPE_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}</select><ToolButton icon={Gauge} label="Cadran (G)" active={tool === 'gauge'} onClick={() => setTool('gauge')} /><ToolButton icon={StickyNote} label="Note (N)" active={tool === 'note'} onClick={() => setTool('note')} /><ToolButton icon={Type} label="Texte (T)" active={tool === 'text'} onClick={() => setTool('text')} /><ToolButton icon={SquareKanban} label="Carte (C)" active={tool === 'card'} onClick={() => setTool('card')} /><ToolButton icon={Spline} label="Lien (L)" active={tool === 'link'} onClick={() => setTool('link')} /><ToolButton icon={Image} label="Image / bibliothèque (I)" active={tool === 'image'} onClick={() => { setTool('image'); setModal('library'); }} /><span className="toolbar-divider" /><div className="toolbar-colors" role="group" aria-label="Couleurs par défaut des nouveaux éléments"><input type="color" className="toolbar-color" value={boardColors.primary} title="Couleur principale : textes, traits et bordures des nouveaux éléments" aria-label="Couleur principale (textes, traits, bordures)" onChange={(event) => setBoardColors((current) => ({ ...current, primary: event.target.value }))} /><input type="color" className="toolbar-color" value={boardColors.secondary} title="Couleur secondaire : fond des nouvelles formes, cadrans et notes" aria-label="Couleur secondaire (fonds)" onChange={(event) => setBoardColors((current) => ({ ...current, secondary: event.target.value }))} /></div><span className="toolbar-divider" /><ToolButton icon={Trash2} label="Supprimer la sélection (Suppr)" disabled={!selectedIds.length} onClick={() => deleteElements(selectedIds)} /></div><div className="tool-group toolbar-right"><ToolButton icon={Undo2} label="Annuler (Ctrl+Z)" onClick={undo} /><ToolButton icon={Redo2} label="Rétablir (Ctrl+Maj+Z)" onClick={redo} /><span className="toolbar-divider" /><ToolButton icon={Grid3X3} label="Afficher ou masquer la grille" active={room.board.gridVisible} onClick={() => updateBoard({ gridVisible: !room.board.gridVisible })} /><ToolButton icon={Maximize2} label="Ajuster la carte à l’écran" onClick={() => setFitSignal((value) => value + 1)} /></div></div>
+        <Board key={room.sceneId || 'no-scene'} room={room} tool={tool} onToolChange={setTool} shapePresetId={shapePresetId} boardColors={boardColors} selectedIds={selectedIds} onSelect={setSelectedIds} camera={camera} onCameraChange={setCamera} fitSignal={fitSignal} centerRequest={centerRequest} presence={presence} self={self} onAddElement={addElement} onUpdateElement={updateElement} onPatchElements={patchElements} onEditElement={openElement} onOpenCard={openCard} onOpenLibrary={() => setModal('library')} onDropFiles={handleFiles} onDropAsset={(asset, point) => addAsset({ id: makeId(), name: asset.label || 'Élément importé', src: asset.src, kind: asset.kind === 'token' || asset.type === 'token' ? 'token' : 'image', label: asset.label, color: asset.color }, point)} onCursor={handleCursor} onNotify={notify} />
         <div className="board-statusbar"><div><span>{room.elements.length} éléments</span>{linkCount > 0 && <><i /><span>{linkCount} lien{linkCount > 1 ? 's' : ''}</span></>}<i /><span>Grille {room.board.gridSize} px</span><i /><span>{room.scene}</span></div><div className="zoom-controls"><button onClick={() => zoomBy(0.85)} title="Zoom arrière"><Minus size={14} /></button><button className="zoom-value" onClick={() => setFitSignal((value) => value + 1)}>{Math.round(camera.scale * 100)}%</button><button onClick={() => zoomBy(1.18)} title="Zoom avant"><Plus size={14} /></button><span className="toolbar-divider" /><button onClick={() => setFitSignal((value) => value + 1)} title="Ajuster"><Maximize2 size={14} /></button></div></div>
       </section>
 

@@ -8,7 +8,8 @@ import { boundsSize, centerCameraOnElement, getBoardBounds, getElementBounds, ma
 import { expandIdsToGroups, groupMembers } from '../elementGroups';
 import { createLinkElement } from '../elementLinks';
 import { cloneElement } from '../elementClipboard';
-import { SHAPE_DEFAULT_COLOR, SHAPE_DEFAULT_FILL, SHAPE_DEFAULT_STROKE_WIDTH, shapePreset } from '../shapes';
+import { SHAPE_DEFAULT_STROKE_WIDTH, shapePreset } from '../shapes';
+import { boardColorDefaults, normalizeBoardColors, type BoardColors } from '../boardColors';
 import { gaugeFilledCount, gaugeSegmentCount, nextGaugeFilled } from '../gauge';
 import { notePreview } from '../journalPreview';
 import type { BoardBounds, BoardCenterRequest, BoardElement, Camera, ElementPatch, Presence, RoomState, Tool } from '../types';
@@ -27,6 +28,8 @@ interface BoardProps {
   onToolChange: (tool: Tool) => void;
   /** Préréglage de forme à créer avec l'outil Forme (voir shapes.ts). */
   shapePresetId: string;
+  /** Couleurs par défaut de la barre d'outils (voir boardColors.ts). */
+  boardColors?: BoardColors;
   selectedIds: string[];
   onSelect: (ids: string[]) => void;
   camera: Camera;
@@ -54,7 +57,9 @@ const MAX_SCALE = 4;
 /** En deçà de ce déplacement (pixels écran), un appui est traité comme un clic. */
 const CLICK_TOLERANCE_PX = 4;
 
-export default function Board({ room, tool, onToolChange, shapePresetId, selectedIds, onSelect, camera, onCameraChange, fitSignal, centerRequest, presence, self, onAddElement, onUpdateElement, onPatchElements, onEditElement, onOpenCard, onOpenLibrary, onDropFiles, onDropAsset, onCursor, onNotify }: BoardProps) {
+export default function Board({ room, tool, onToolChange, shapePresetId, boardColors, selectedIds, onSelect, camera, onCameraChange, fitSignal, centerRequest, presence, self, onAddElement, onUpdateElement, onPatchElements, onEditElement, onOpenCard, onOpenLibrary, onDropFiles, onDropAsset, onCursor, onNotify }: BoardProps) {
+  // Couleurs par défaut de création (repli sur les défauts si absentes).
+  const colors = normalizeBoardColors(boardColors);
   const viewportRef = useRef<HTMLDivElement>(null);
   const cameraRef = useRef(camera);
   const dragRef = useRef<DragState | null>(null);
@@ -138,18 +143,18 @@ export default function Board({ room, tool, onToolChange, shapePresetId, selecte
     }
     if (tool === 'image') { onOpenLibrary(); return; }
     if (tool === 'draw') {
-      const element: BoardElement = { id: uid(), type: 'draw', x: point.x, y: point.y, width: 1, height: 1, rotation: 0, z: room.elements.length + 1, data: { color: '#d7b46a', strokeWidth: 4, points: [[point.x, point.y]] } };
+      const element: BoardElement = { id: uid(), type: 'draw', x: point.x, y: point.y, width: 1, height: 1, rotation: 0, z: room.elements.length + 1, data: { strokeWidth: 4, points: [[point.x, point.y]], ...boardColorDefaults('draw', colors) } };
       drawRef.current = element; setDraft(element); viewportRef.current?.setPointerCapture(event.pointerId); return;
     }
     const base = { id: uid(), x: point.x - 70, y: point.y - 45, rotation: 0, z: room.elements.length + 1 };
     let element: BoardElement;
-    if (tool === 'note') element = { ...base, type: 'note', width: 230, height: 150, data: { text: 'Nouvelle note\nCliquez deux fois pour modifier.', color: '#e7c76d', author: 'Note du MJ' } };
-    else if (tool === 'text') element = { ...base, type: 'text', width: 260, height: 48, data: { text: 'Nouveau texte', color: '#e8e0cd', fontSize: 20 } };
-    else if (tool === 'card') element = { ...base, type: 'card', width: 280, height: 170, data: { label: 'Nouvelle carte', color: '#d7b46a', tags: [], noteId: uid() } };
-    else if (tool === 'gauge') element = { ...base, type: 'gauge', width: 170, height: 170, data: { label: 'Cadran', gaugeShape: 'round', segments: 6, filled: 0, color: '#d7b46a', fill: '#2a2f3a' } };
+    if (tool === 'note') element = { ...base, type: 'note', width: 230, height: 150, data: { text: 'Nouvelle note\nCliquez deux fois pour modifier.', author: 'Note du MJ', ...boardColorDefaults('note', colors) } };
+    else if (tool === 'text') element = { ...base, type: 'text', width: 260, height: 48, data: { text: 'Nouveau texte', fontSize: 20, ...boardColorDefaults('text', colors) } };
+    else if (tool === 'card') element = { ...base, type: 'card', width: 280, height: 170, data: { label: 'Nouvelle carte', tags: [], noteId: uid(), ...boardColorDefaults('card', colors) } };
+    else if (tool === 'gauge') element = { ...base, type: 'gauge', width: 170, height: 170, data: { label: 'Cadran', gaugeShape: 'round', segments: 6, filled: 0, ...boardColorDefaults('gauge', colors) } };
     else {
       const preset = shapePreset(shapePresetId);
-      element = { ...base, type: 'shape', x: point.x - preset.width / 2, y: point.y - preset.height / 2, width: preset.width, height: preset.height, data: { shape: preset.kind, color: SHAPE_DEFAULT_COLOR, fill: SHAPE_DEFAULT_FILL, strokeWidth: SHAPE_DEFAULT_STROKE_WIDTH } };
+      element = { ...base, type: 'shape', x: point.x - preset.width / 2, y: point.y - preset.height / 2, width: preset.width, height: preset.height, data: { shape: preset.kind, strokeWidth: SHAPE_DEFAULT_STROKE_WIDTH, ...boardColorDefaults('shape', colors) } };
     }
     onAddElement(element); onSelect([element.id]); onToolChange('select');
   };
@@ -164,7 +169,7 @@ export default function Board({ room, tool, onToolChange, shapePresetId, selecte
       if (!linkFrom) { setLinkFrom(element.id); return; }
       if (linkFrom === element.id) { setLinkFrom(null); return; }
       const id = uid();
-      onAddElement(createLinkElement(linkFrom, element.id, room.elements.length + 1, id));
+      onAddElement(createLinkElement(linkFrom, element.id, room.elements.length + 1, id, colors.primary));
       onSelect([id]);
       setLinkFrom(null);
       onToolChange('select');

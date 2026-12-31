@@ -7,8 +7,10 @@ import {
   LINK_DEFAULT_STROKE_WIDTH,
 } from '../../shared/linkGeometry.js';
 
-/** Élément lien neuf entre deux éléments, avec les apparences par défaut. */
-export function createLinkElement(from: string, to: string, z: number, id: string): BoardElement {
+/** Élément lien neuf entre deux éléments, avec les apparences par défaut.
+ *  `color` permet d'imposer la couleur principale de la barre d'outils ;
+ *  sans lui, le défaut historique (LINK_DEFAULT_COLOR) s'applique. */
+export function createLinkElement(from: string, to: string, z: number, id: string, color: string = LINK_DEFAULT_COLOR): BoardElement {
   return {
     id,
     type: 'link',
@@ -22,7 +24,7 @@ export function createLinkElement(from: string, to: string, z: number, id: strin
     data: {
       from,
       to,
-      color: LINK_DEFAULT_COLOR,
+      color,
       strokeWidth: LINK_DEFAULT_STROKE_WIDTH,
       curve: LINK_DEFAULT_CURVE,
       arrowFrom: false,

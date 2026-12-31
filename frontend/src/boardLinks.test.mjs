@@ -70,6 +70,14 @@ test('création : createLinkElement applique les apparences par défaut', () => 
   assert.equal(link.data.label, '');
 });
 
+test('création : createLinkElement accepte une couleur imposée (couleur principale de la barre d\'outils)', () => {
+  const link = createLinkElement('a', 'b', 7, 'lien-2', '#112233');
+  assert.equal(link.data.color, '#112233');
+  // Les autres apparences par défaut sont conservées.
+  assert.equal(link.data.arrowTo, true);
+  assert.equal(link.data.curve, 0.18);
+});
+
 test('cascade : planCascadeDelete épargne les Doublons et suit les liens', () => {
   const a = element({ id: 'a' });
   const b = element({ id: 'b' });

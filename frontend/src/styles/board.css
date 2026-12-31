@@ -37,3 +37,4 @@
 .gauge-segment{cursor:pointer;transition:filter .12s ease}
 .gauge-segment:hover{filter:brightness(1.25)}
 .gauge-label{position:absolute;bottom:-24px;left:50%;padding:3px 9px;color:#e2d4b4;background:#1b1d22d9;border:1px solid #6c5d3e;border-radius:4px;font-size:11px;font-weight:600;white-space:nowrap;transform:translateX(-50%)}
+.toolbar-colors{display:flex;align-items:center;gap:4px;margin:0 2px}.toolbar-color{width:26px;height:26px;padding:0;background:#1b1e27;border:1px solid #2d303b;border-radius:5px;cursor:pointer;transition:.14s ease}.toolbar-color:hover{border-color:#3d4152;box-shadow:0 0 0 1px #9b7ed93d}.toolbar-color::-webkit-color-swatch-wrapper{padding:2px}.toolbar-color::-webkit-color-swatch{border:0;border-radius:3px}.toolbar-color::-moz-color-swatch{border:0;border-radius:3px}
