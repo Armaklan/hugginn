@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { AlertCircle, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, Check, Dices, Grid3X3, Group, Hand, Image, Lock, LockOpen, Maximize2, Minus, MousePointer2, Pencil, Plus, Redo2, Spline, Square, SquareKanban, StickyNote, Trash2, Type, Undo2, Ungroup, X } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, Check, Dices, Grid3X3, Group, Hand, Image, Lock, LockOpen, Maximize2, Minus, MousePointer2, Pencil, Plus, Redo2, Spline, Square, SquareKanban, StickyNote, Trash2, Type, Undo2, Ungroup, Volume2, X } from 'lucide-react';
 import Board from './components/Board';
 import DiceThrowLayer from './components/DiceThrowLayer';
 import GameRail, { type RailPanel } from './components/GameRail';
@@ -11,9 +11,10 @@ import { panelForShortcut } from './panelShortcuts';
 import { CharacterModal, ElementModal, InviteModal, LibraryModal, type LibraryAsset } from './components/Modals';
 import CharacterCreateModal from './components/CharacterCreateModal';
 import SceneModal from './components/SceneModal';
-import { activateSceneRequest, apiRequest, assignCharacterOwnerRequest, createCharacterRequest, createElement, createSceneRequest, deleteElementRequest, deleteNoteRequest, getCampaignMembers, getCharacterTemplates, getRoom, patchElementsRequest, replaceElementsRequest, rollRequest, saveNoteRequest, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateSceneRequest, type NotePayload } from './api';
+import { activateSceneRequest, apiRequest, assignCharacterOwnerRequest, createCharacterRequest, createElement, createSceneRequest, deleteElementRequest, deleteMusicTrackRequest, deleteNoteRequest, fetchMusicAudioUrl, getCampaignMembers, getCharacterTemplates, getRoom, patchElementsRequest, renameMusicTrackRequest, replaceElementsRequest, rollRequest, saveNoteRequest, setMusicPlaybackRequest, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateSceneRequest, uploadMusicTrackRequest, type NotePayload } from './api';
 import type { ScenePayload } from './api';
 import { isValidDiceColor } from './diceColors';
+import { clampVolume, loadMusicVolume, saveMusicVolume } from './musicUtils';
 import { createDemoRoom } from './demo';
 import { resolveInit } from './sceneSync';
 import { expandBoardForElement, expandBoardForElements } from './boardGeometry';
@@ -32,7 +33,7 @@ function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error('Impossible de lire cette image'));
+    reader.onerror = () => reject(new Error('Impossible de lire ce fichier'));
     reader.readAsDataURL(file);
   });
 }
@@ -114,6 +115,156 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     window.setTimeout(() => setToasts((current) => current.filter((toast) => toast.id !== id)), 3600);
   }, []);
 
+  const send = useCallback((payload: Record<string, unknown>) => {
+    const socket = wsRef.current;
+    if (socket?.readyState === WebSocket.OPEN) { socket.send(JSON.stringify(payload)); return true; }
+    return false;
+  }, []);
+
+  // --- Lecture musicale diffusée -------------------------------------------
+  // Un seul élément audio par client : la piste et la lecture sont décidées par
+  // l'administrateur (état de la campagne), le volume reste local à chacun.
+  const [musicVolume, setMusicVolume] = useState(() => loadMusicVolume(typeof localStorage === 'undefined' ? { getItem: () => null } : localStorage, user.id));
+  const musicVolumeRef = useRef(musicVolume);
+  musicVolumeRef.current = musicVolume;
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const [audioRetry, setAudioRetry] = useState(0);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioCacheRef = useRef(new Map<string, string>());
+  const lastPlaybackRef = useRef({ trackId: null as string | null, playing: false, retry: -1 });
+
+  // Création du lecteur audio et libération des URL objet à la sortie de la campagne.
+  useEffect(() => {
+    const audio = new Audio();
+    audio.loop = true; // ambiance de table : la piste tourne jusqu'à l'arrêt du MJ
+    audio.preload = 'auto';
+    audio.volume = musicVolumeRef.current;
+    audioRef.current = audio;
+    lastPlaybackRef.current = { trackId: null, playing: false, retry: -1 };
+    const cache = audioCacheRef.current;
+    return () => {
+      audio.pause();
+      audioRef.current = null;
+      for (const url of cache.values()) URL.revokeObjectURL(url);
+      cache.clear();
+    };
+  }, [roomId]);
+
+  // Volume local : appliqué au lecteur et persisté par utilisateur.
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.volume = musicVolume;
+    if (typeof localStorage !== 'undefined') saveMusicVolume(localStorage, user.id, musicVolume);
+  }, [musicVolume, user.id]);
+
+  const musicPlayback = room?.musicPlayback;
+  const playbackTrackId = musicPlayback?.playing ? musicPlayback.trackId : null;
+  const playbackPlaying = musicPlayback?.playing === true;
+
+  // Synchronise le lecteur sur la lecture diffusée. Ne rejoue pas à chaque
+  // diffusion d'état : uniquement quand la piste, la lecture ou un retry change.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const last = lastPlaybackRef.current;
+    if (last.trackId === playbackTrackId && last.playing === playbackPlaying && last.retry === audioRetry) return;
+    lastPlaybackRef.current = { trackId: playbackTrackId, playing: playbackPlaying, retry: audioRetry };
+    if (!playbackPlaying || !playbackTrackId) {
+      audio.pause();
+      audio.currentTime = 0;
+      setAudioBlocked(false);
+      return;
+    }
+    let cancelled = false;
+    const startPlayback = async () => {
+      try {
+        let url = audioCacheRef.current.get(playbackTrackId);
+        if (!url) {
+          url = await fetchMusicAudioUrl(roomId, playbackTrackId);
+          if (cancelled) { URL.revokeObjectURL(url); return; }
+          audioCacheRef.current.set(playbackTrackId, url);
+        }
+        if (cancelled) return;
+        if (audio.dataset.trackId !== playbackTrackId) {
+          audio.src = url;
+          audio.dataset.trackId = playbackTrackId;
+          audio.currentTime = 0;
+        }
+        audio.volume = musicVolumeRef.current;
+        await audio.play();
+        if (!cancelled) setAudioBlocked(false);
+      } catch (error) {
+        if (cancelled) return;
+        // Autoplay bloqué tant que l'utilisateur n'a pas interagi avec la page :
+        // un bouton « Activer le son » propose de relancer la lecture.
+        if (error instanceof DOMException && error.name === 'NotAllowedError') setAudioBlocked(true);
+        else notify('Impossible de lire cette musique.', 'error');
+      }
+    };
+    void startPlayback();
+    return () => { cancelled = true; };
+  }, [playbackTrackId, playbackPlaying, audioRetry, roomId, notify]);
+
+  const changeMusicVolume = useCallback((volume: number) => setMusicVolume(clampVolume(volume)), []);
+  const enableAudio = useCallback(() => setAudioRetry((value) => value + 1), []);
+
+  const playMusic = useCallback((trackId: string) => {
+    // Optimiste : la diffusion serveur confirmera (ou le repli HTTP préviendra).
+    setRoom((current) => current ? { ...current, musicPlayback: { trackId, playing: true, startedAt: new Date().toISOString(), startedBy: selfRef.current?.name || user.displayName } } : current);
+    if (!send({ type: 'music:playback', trackId, playing: true })) {
+      setMusicPlaybackRequest(roomId, trackId, true).catch((error) => notify(error.message, 'error'));
+    }
+  }, [send, roomId, notify, user.displayName]);
+
+  const stopMusic = useCallback(() => {
+    setRoom((current) => current ? { ...current, musicPlayback: { trackId: null, playing: false, startedAt: null, startedBy: null } } : current);
+    if (!send({ type: 'music:playback', trackId: null, playing: false })) {
+      setMusicPlaybackRequest(roomId, null, false).catch((error) => notify(error.message, 'error'));
+    }
+  }, [send, roomId, notify]);
+
+  const uploadMusic = useCallback(async (files: { file: File; name: string }[]) => {
+    let added = 0;
+    for (const { file, name } of files) {
+      try {
+        const dataUrl = await fileToDataUrl(file);
+        const track = await uploadMusicTrackRequest(roomId, { name, dataUrl });
+        added += 1;
+        // Sans WebSocket, la diffusion n'arrive pas : on ajoute la réponse locale.
+        setRoom((current) => current && !(current.musicTracks ?? []).some((entry) => entry.id === track.id)
+          ? { ...current, musicTracks: [...(current.musicTracks ?? []), track] }
+          : current);
+      } catch (error) {
+        notify(error instanceof Error ? error.message : `Impossible d'ajouter ${file.name}.`, 'error');
+      }
+    }
+    if (added) notify(`${added} musique${added > 1 ? 's' : ''} ajoutée${added > 1 ? 's' : ''} à la bibliothèque.`, 'success');
+  }, [roomId, notify]);
+
+  const renameMusic = useCallback(async (trackId: string, name: string) => {
+    try {
+      const track = await renameMusicTrackRequest(roomId, trackId, name);
+      setRoom((current) => current ? { ...current, musicTracks: (current.musicTracks ?? []).map((entry) => entry.id === trackId ? track : entry) } : current);
+      notify('Musique renommée.', 'success');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Renommage impossible.', 'error');
+      throw error;
+    }
+  }, [roomId, notify]);
+
+  const deleteMusic = useCallback((trackId: string) => {
+    setRoom((current) => current ? {
+      ...current,
+      musicTracks: (current.musicTracks ?? []).filter((entry) => entry.id !== trackId),
+      // La piste supprimée était peut-être en cours de diffusion.
+      musicPlayback: current.musicPlayback?.trackId === trackId
+        ? { trackId: null, playing: false, startedAt: null, startedBy: null }
+        : current.musicPlayback,
+    } : current);
+    if (!send({ type: 'music:track:delete', id: trackId })) {
+      deleteMusicTrackRequest(roomId, trackId).catch((error) => notify(error.message, 'error'));
+    }
+  }, [send, roomId, notify]);
+
   // File des jets à animer en 3D au-dessus de la scène (un à la fois, max 5 en attente).
   const enqueueThrow = useCallback((diceRoll: DiceRoll) => {
     setThrowQueue((current) => [...current.slice(-4), diceRoll]);
@@ -140,12 +291,6 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     }
     openPanel(panel);
   }, [openPanel]);
-
-  const send = useCallback((payload: Record<string, unknown>) => {
-    const socket = wsRef.current;
-    if (socket?.readyState === WebSocket.OPEN) { socket.send(JSON.stringify(payload)); return true; }
-    return false;
-  }, []);
 
   const receiveRoom = useCallback((next: RoomState) => {
     const previous = roomRef.current;
@@ -770,8 +915,20 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       if (result.action === 'activate') void handleActivateScene(result.id);
       else joinScene(result.id);
     } else if (result.kind === 'journal') openJournalNote(result.id);
+    else if (result.kind === 'music') {
+      // Diffusion directe depuis la palette (admin) ; les joueurs ouvrent le panel.
+      if (result.action === 'play') {
+        playMusic(result.id);
+        notify(`« ${result.title} » diffusée pour toute la table.`, 'success');
+      } else if (result.action === 'stop') {
+        stopMusic();
+        notify('Diffusion musicale arrêtée.', 'info');
+      } else {
+        openPanel('music');
+      }
+    }
     closeSearch();
-  }, [handlePanel, openCharacter, centerOnElement, joinScene, handleActivateScene, openJournalNote, closeSearch]);
+  }, [handlePanel, openCharacter, centerOnElement, joinScene, handleActivateScene, openJournalNote, playMusic, stopMusic, openPanel, notify, closeSearch]);
   const runSearchCommand = useCallback((command: SearchCommand) => {
     if (!command.valid) return;
     // Réutiliser les actions des panneaux conserve les replis HTTP, les erreurs
@@ -897,7 +1054,15 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         }}
         onSearch={() => { setSearchQuery(''); setSearchOpen(true); }}
         onExit={onExit} onAdmin={onAdmin}
+        musicVolume={musicVolume} onMusicVolume={changeMusicVolume}
+        audioBlocked={audioBlocked} onEnableAudio={enableAudio}
+        onUploadMusic={uploadMusic} onPlayMusic={playMusic} onStopMusic={stopMusic}
+        onRenameMusic={renameMusic} onDeleteMusic={deleteMusic}
       />
+
+      {audioBlocked && playbackPlaying && <button type="button" className="music-blocked-float" onClick={enableAudio}>
+        <Volume2 size={15} /> Cliquez pour activer le son de la musique
+      </button>}
 
       {searchOpen && <SearchPalette query={searchQuery} results={searchResults} command={searchCommand} onQuery={setSearchQuery} onClose={closeSearch} onSelect={selectSearchResult} onCommand={runSearchCommand} />}
     </main>

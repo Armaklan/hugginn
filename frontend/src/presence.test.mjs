@@ -57,16 +57,20 @@ const character = {
 const room = {
   id: 'aldor', name: 'Aldor', sceneId: 'main', scene: 'Crypte', chapter: '', sceneVisibility: 'public', activeSceneId: 'main', scenes: [],
   revision: 1, createdAt: '', updatedAt: '', board: {}, elements: [], characters: [character], messages: [], rolls: [], notes: [],
+  musicTracks: [], musicPlayback: { trackId: null, playing: false, startedAt: null, startedBy: null },
 };
 const user = { id: 'user-1', login: 'lea', displayName: 'Léa', role: 'user', campaignIds: ['aldor'], createdAt: '' };
 const noop = () => undefined;
-function rail(activePanel, openPanels, roomOverride = room) {
+function rail(activePanel, openPanels, roomOverride = room, userOverride = user) {
   return React.createElement(GameRail, {
-    room: roomOverride, user, presence, self: secondTab, connected: true, unreadRolls: 0, unreadMessages: 0,
+    room: roomOverride, user: userOverride, presence, self: secondTab, connected: true, unreadRolls: 0, unreadMessages: 0,
     activePanel, openPanels, onPanel: noop, onRoll: noop, onDiceColor: noop, onSendMessage: noop,
     onOpenCharacter: noop, onCreateCharacter: noop, onInvite: noop, onSaveNote: noop, onDeleteNote: noop,
     onJoinScene: noop, onCreateScene: noop, onEditScene: noop, onActivateScene: noop,
     onSceneSettings: noop, onSearch: noop, onExit: noop,
+    musicVolume: 0.7, onMusicVolume: noop, audioBlocked: false, onEnableAudio: noop,
+    onUploadMusic: async () => undefined, onPlayMusic: noop, onStopMusic: noop,
+    onRenameMusic: async () => undefined, onDeleteMusic: noop,
   });
 }
 const fragment = (element) => new JSDOM(renderToStaticMarkup(element)).window.document;
@@ -121,11 +125,30 @@ test('plusieurs panneaux restent ouverts simultanément et ont chacun leur état
   assert.ok(documentFragment.querySelector('.dice-section'));
 });
 
-test('les raccourcis F1 à F6 sont exposés dans le rail (le panel Carte n’a pas de bouton)', () => {
+test('les raccourcis F1 à F7 sont exposés dans le rail (le panel Carte n’a pas de bouton)', () => {
   const documentFragment = fragment(rail(null, []));
   const shortcuts = [...documentFragment.querySelectorAll('.game-rail-button[aria-keyshortcuts]')]
     .map((button) => button.getAttribute('aria-keyshortcuts'));
-  assert.deepEqual(shortcuts, ['F1', 'F2', 'F3', 'F4', 'F5', 'F6']);
+  assert.deepEqual(shortcuts, ['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7']);
+});
+
+test('le panel Musique affiche le volume pour tous et la bibliothèque, avec les actions admin réservées au MJ', () => {
+  const withTrack = {
+    ...room,
+    musicTracks: [{ id: 'track-1', name: 'Ambiance crypte', mimeType: 'audio/mpeg', size: 2048, addedBy: 'Chef', createdAt: '' }],
+    musicPlayback: { trackId: 'track-1', playing: true, startedAt: '', startedBy: 'Chef' },
+  };
+  const playerView = fragment(rail('music', ['music'], withTrack));
+  assert.ok(playerView.querySelector('.music-panel input[type="range"]'), 'le réglage de volume est visible pour un joueur');
+  assert.ok(playerView.querySelector('.music-now-playing'), 'la lecture en cours est visible');
+  assert.equal(playerView.querySelector('.music-dropzone'), null, 'pas de dépôt de fichier pour un joueur');
+  assert.equal(playerView.querySelector('.music-track-actions'), null, 'pas d’actions de diffusion pour un joueur');
+  assert.equal(playerView.querySelector('.music-enable-audio'), null, 'pas de bouton de déblocage sans blocage autoplay');
+
+  const admin = { ...user, role: 'admin' };
+  const adminView = fragment(rail('music', ['music'], withTrack, admin));
+  assert.ok(adminView.querySelector('.music-dropzone'), 'le dépôt de fichier est visible pour le MJ');
+  assert.ok(adminView.querySelector('.music-track-actions'), 'les actions de diffusion sont visibles pour le MJ');
 });
 
 test('le panel Carte ouvert depuis le board s’affiche sans bouton dans le rail', () => {

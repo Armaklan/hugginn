@@ -59,7 +59,26 @@ test('la palette affiche une commande prête à exécuter ou une aide si elle es
 
 test('la palette vide documente les nouvelles catégories et les commandes', () => {
   const documentFragment = fragment({});
-  assert.ok(documentFragment.textContent.includes('scènes et journals'));
+  assert.ok(documentFragment.textContent.includes('journals et musiques'));
+  assert.ok(documentFragment.textContent.includes('F1–F7'));
   assert.ok(documentFragment.textContent.includes('/msg message'));
   assert.ok(documentFragment.textContent.includes('/roll 1d6'));
+});
+
+test('la palette rend les résultats musicaux et leurs actions de diffusion', () => {
+  const documentFragment = fragment({
+    query: 'ambiance',
+    results: [
+      { id: 'track-1', kind: 'music', action: 'open', title: 'Ambiance crypte', subtitle: 'Ouvrir le panel Musique · 3,5 Mo' },
+      { id: 'track-1', kind: 'music', action: 'play', title: 'Ambiance crypte', subtitle: 'Diffuser pour toute la table' },
+      { id: 'track-2', kind: 'music', action: 'stop', title: 'Combat final', subtitle: 'Arrêter la diffusion pour toute la table' },
+    ],
+  });
+  const options = [...documentFragment.querySelectorAll('[role="option"]')];
+  assert.equal(options.length, 3);
+  assert.ok(documentFragment.textContent.includes('Diffuser pour toute la table'));
+  assert.ok(documentFragment.textContent.includes('Arrêter la diffusion'));
+  // Les trois lignes portent des clés distinctes (kind-action-id) : pas de doublon React.
+  const keys = options.map((option) => option.id);
+  assert.equal(new Set(keys).size, 3);
 });

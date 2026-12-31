@@ -146,6 +146,27 @@ export interface JournalNote {
   kind?: string;
 }
 
+/** Piste musicale de la campagne. La data URL audio reste côté serveur :
+ *  le client la récupère via la route dédiée /music/:id/audio. */
+export interface MusicTrack {
+  id: string;
+  /** Nom libre, indépendant du nom du fichier d'origine. */
+  name: string;
+  mimeType: string;
+  /** Taille binaire approximative, pour l'affichage. */
+  size: number;
+  addedBy: string;
+  createdAt: string;
+}
+
+/** Lecture diffusée à toute la campagne (seul l'administrateur la pilote). */
+export interface MusicPlayback {
+  trackId: string | null;
+  playing: boolean;
+  startedAt: string | null;
+  startedBy: string | null;
+}
+
 export type SceneVisibility = 'public' | 'private';
 
 export interface SceneSummary {
@@ -178,6 +199,10 @@ export interface RoomState {
   messages: ChatMessage[];
   rolls: DiceRoll[];
   notes: JournalNote[];
+  /** Bibliothèque musicale de la campagne (métadonnées seulement). */
+  musicTracks: MusicTrack[];
+  /** Lecture diffusée à toute la campagne par l'administrateur. */
+  musicPlayback: MusicPlayback;
 }
 
 export interface Presence {

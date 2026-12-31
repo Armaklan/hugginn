@@ -1,0 +1,35 @@
+/* Panel Musique : volume local, lecture diffusée et bibliothèque de pistes. */
+.music-panel .panel-heading .music-volume-value{margin-left:auto;color:#a99dbc;font-size:9px;letter-spacing:0}
+.music-volume-row{display:flex;align-items:center;gap:9px}
+.music-volume-row input[type="range"]{flex:1;accent-color:#9b7ed9;cursor:pointer}
+.music-hint{margin:7px 0 0;color:#5f6574;font-size:8px;line-height:1.4}
+.music-enable-audio{margin-top:10px;width:100%;justify-content:center;font-size:9px;line-height:1.35;white-space:normal}
+.music-now-playing{display:flex;align-items:center;gap:9px;padding:9px;background:linear-gradient(120deg,#272331,#1d2029);border:1px solid #454052;border-radius:7px;color:#c0a7ef}
+.music-now-playing>div{display:flex;flex:1;flex-direction:column;gap:2px;min-width:0}
+.music-now-playing strong{overflow:hidden;color:#e6ddf5;font-size:11px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}
+.music-now-playing span{color:#8b909e;font-size:8px}
+.music-track-list{display:flex;flex-direction:column;gap:5px}
+.music-track-row{display:flex;align-items:center;gap:8px;padding:7px 6px;background:#1d2029;border:1px solid transparent;border-radius:6px}
+.music-track-row.playing{border-color:#6e5a8d;background:#24202e}
+.music-track-icon{flex:0 0 15px;color:#8f7ba9}
+.music-track-row.playing .music-track-icon{color:#d7b46a}
+.music-track-main{display:flex;flex:1;flex-direction:column;gap:2px;min-width:0}
+.music-track-main strong{overflow:hidden;color:#d9d9e2;font-size:10px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}
+.music-track-main span{color:#777d8d;font-size:8px}
+.music-playing-badge{flex:0 0 auto;padding:2px 6px;color:#f1d58e;background:#d7b46a1a;border:1px solid #6b5936;border-radius:4px;font-size:7px;letter-spacing:0.5px;text-transform:uppercase}
+.music-track-actions{display:flex;flex:0 0 auto;gap:2px}
+.music-rename-form{display:flex;flex:1;align-items:center;gap:5px;min-width:0}
+.music-rename-form input{flex:1;min-width:0;height:26px;padding:0 7px;color:#e2d8f3;background:#11141b;border:1px solid #8b6fc2;border-radius:5px;outline:0;font-size:10px}
+.music-dropzone{display:flex;align-items:center;flex-direction:column;gap:9px;padding:16px 10px;text-align:center;border:1px dashed #3d334d;border-radius:7px;transition:.15s ease}
+.music-dropzone.drag-over{border-color:#9b7ed9;background:#9b7ed914}
+.music-dropzone p{margin:0;color:#777d8d;font-size:9px}
+.music-dropzone .primary-button{display:inline-flex;align-items:center;gap:6px;font-size:10px}
+.music-pending-list{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.music-pending-row{display:flex;align-items:center;gap:7px;color:#8f7ba9}
+.music-pending-row input{flex:1;min-width:0;height:27px;padding:0 7px;color:#e2d8f3;background:#11141b;border:1px solid #383b48;border-radius:5px;outline:0;font-size:10px}
+.music-pending-row input:focus{border-color:#8b6fc2}
+.music-upload-button{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;margin-top:4px;font-size:10px}
+.music-upload-button .spin{animation:music-spin 1s linear infinite}
+@keyframes music-spin{to{transform:rotate(360deg)}}
+.music-blocked-float{position:fixed;bottom:22px;left:50%;z-index:80;display:flex;align-items:center;gap:8px;padding:10px 16px;color:#f2eaff;background:#7652b3;border:1px solid #9675d2;border-radius:8px;box-shadow:0 6px 24px #0008;font-size:11px;transform:translateX(-50%);cursor:pointer;animation:roll-in .3s ease}
+.music-blocked-float:hover{background:#8960c7}

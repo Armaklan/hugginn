@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { BookOpen, Dices, History, LogOut, Map as MapIcon, MessageSquare, RotateCcw, Search, Send, Shield, Sparkles, SquareKanban, UserPlus, Users, UsersRound, X, ChevronRight } from 'lucide-react';
+import { BookOpen, Dices, History, LogOut, Map as MapIcon, MessageSquare, Music, RotateCcw, Search, Send, Shield, Sparkles, SquareKanban, UserPlus, Users, UsersRound, X, ChevronRight } from 'lucide-react';
 import type { BoardElement, Character, DiceRoll, JournalNote, Presence, RoomState, User } from '../types';
 import type { NotePayload } from '../api';
 import { getCharacterResources, shortResourceLabel } from '../characterResources';
@@ -11,6 +11,7 @@ import { deduplicatePresence, presenceAccountKey } from '../presence';
 import ScenePanel from './ScenePanel';
 import JournalPanel from './JournalPanel';
 import CardPanel from './CardPanel';
+import MusicPanel from './MusicPanel';
 
 export type RailPanel = PanelId;
 
@@ -64,6 +65,16 @@ interface GameRailProps {
   onSearch: () => void;
   onExit: () => void;
   onAdmin?: () => void;
+  /** Panel Musique : volume local, lecture diffusée (admin) et bibliothèque. */
+  musicVolume: number;
+  onMusicVolume: (volume: number) => void;
+  audioBlocked: boolean;
+  onEnableAudio: () => void;
+  onUploadMusic: (files: { file: File; name: string }[]) => Promise<void>;
+  onPlayMusic: (trackId: string) => void;
+  onStopMusic: () => void;
+  onRenameMusic: (trackId: string, name: string) => Promise<void>;
+  onDeleteMusic: (trackId: string) => void;
 }
 
 const dice = [4, 6, 8, 10, 12, 20, 100];
@@ -88,6 +99,7 @@ const tabIcons: Record<RailPanel, LucideIcon> = {
   journal: BookOpen,
   scenes: MapIcon,
   players: UsersRound,
+  music: Music,
   card: SquareKanban,
 };
 // Boutons du rail : uniquement les panels à raccourci. Le panel Carte n'en a
@@ -212,7 +224,7 @@ function PlayersPanel({ presence, self, user, onInvite, onDiceColor }: { presenc
   </div>;
 }
 
-export default function GameRail({ room, user, presence, self, unreadRolls, unreadMessages, activePanel, openPanels, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, onInvite, onSaveNote, onDeleteNote, onCreateNote, activeCard, cardNote, onPatchCard, onDeleteCard, selectedNoteId, onSelectNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onSceneSettings, onSearch, onExit, onAdmin }: GameRailProps) {
+export default function GameRail({ room, user, presence, self, unreadRolls, unreadMessages, activePanel, openPanels, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, onInvite, onSaveNote, onDeleteNote, onCreateNote, activeCard, cardNote, onPatchCard, onDeleteCard, selectedNoteId, onSelectNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onSceneSettings, onSearch, onExit, onAdmin, musicVolume, onMusicVolume, audioBlocked, onEnableAudio, onUploadMusic, onPlayMusic, onStopMusic, onRenameMusic, onDeleteMusic }: GameRailProps) {
   const visiblePanelIds = openPanels ?? (activePanel ? [activePanel] : []);
   const visibleTabs = visiblePanelIds.flatMap((id) => {
     const tab = panelTabs.find((entry) => entry.id === id);
@@ -367,6 +379,7 @@ export default function GameRail({ room, user, presence, self, unreadRolls, unre
           {tab.id === 'card' && <CardPanel key={activeCard?.id ?? 'no-card'} roomId={room.id} card={activeCard} note={cardNote} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onSaveProjection={onSaveNote} onPatchCard={onPatchCard} onDeleteCard={onDeleteCard} onNotify={onNotify} />}
           {tab.id === 'scenes' && <ScenePanel room={room} user={user} presence={visiblePresence} onJoinScene={onJoinScene} onCreateScene={onCreateScene} onEditScene={onEditScene} onActivateScene={onActivateScene} onSceneSettings={onSceneSettings} />}
           {tab.id === 'players' && <PlayersPanel presence={visiblePresence} self={self} user={user} onInvite={onInvite} onDiceColor={onDiceColor} />}
+          {tab.id === 'music' && <MusicPanel room={room} user={user} volume={musicVolume} onVolumeChange={onMusicVolume} audioBlocked={audioBlocked} onEnableAudio={onEnableAudio} onUpload={onUploadMusic} onPlay={onPlayMusic} onStop={onStopMusic} onRename={onRenameMusic} onDelete={onDeleteMusic} onNotify={onNotify} />}
         </div>
         <div
           className="game-panel-resize"

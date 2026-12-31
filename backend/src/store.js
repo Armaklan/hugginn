@@ -13,7 +13,7 @@ import {
   LINK_MAX_CURVE,
 } from '../../shared/linkGeometry.js';
 import {
-  clone, createEmptyBoard, getScene, httpError, normalizeRoom, normalizeScene,
+  clone, createEmptyBoard, getScene, httpError, musicTrackSummary, normalizeRoom, normalizeScene,
   projectRoom, sceneSummary,
 } from './roomModel.js';
 import {
@@ -746,4 +746,103 @@ export function deleteNote(roomId, noteId) {
     state.notes = state.notes.filter((entry) => entry.id !== noteId);
     return { id: noteId };
   });
+}
+
+// --- Musiques de campagne ----------------------------------------------------
+
+// L'audio est stocké en data URL dans la salle, comme les images. Limite de
+// ~10 Mo binaires (≈ 13,3 M de caractères base64) pour rester sous la limite
+// JSON de 15 Mo du serveur. Seuls les types audio/* sont acceptés.
+const MUSIC_DATA_URL_PATTERN = /^data:(audio\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\r\n]+)$/i;
+const MUSIC_MAX_DATA_URL_LENGTH = 14_000_000;
+
+/** Valide une data URL audio et retourne son type MIME et sa charge base64. */
+export function parseMusicDataUrl(dataUrl) {
+  if (typeof dataUrl !== 'string' || dataUrl.length === 0 || dataUrl.length > MUSIC_MAX_DATA_URL_LENGTH) {
+    throw httpError(400, 'Fichier audio invalide : 10 Mo maximum attendus');
+  }
+  const match = dataUrl.match(MUSIC_DATA_URL_PATTERN);
+  if (!match) {
+    throw httpError(400, 'Format audio invalide : un fichier MP3, OGG, WAV, M4A ou WebM est attendu');
+  }
+  return { mimeType: match[1].toLowerCase(), base64: match[2] };
+}
+
+/** Taille binaire approximative d'une charge base64 (pour l'affichage). */
+function base64Size(base64) {
+  return Math.round(base64.replace(/=+$/, '').length * 3 / 4);
+}
+
+export function addMusicTrack(roomId, payload = {}, addedBy = 'MJ') {
+  const { mimeType, base64 } = parseMusicDataUrl(payload.dataUrl);
+  const name = String(payload.name || '').trim().slice(0, 120);
+  if (!name) throw httpError(400, 'Le nom de la musique est requis');
+  return mutateRoom(roomId, (state) => {
+    const track = {
+      id: crypto.randomUUID(),
+      name,
+      mimeType,
+      size: base64Size(base64),
+      dataUrl: payload.dataUrl,
+      addedBy: String(addedBy || 'MJ').trim().slice(0, 60) || 'MJ',
+      createdAt: new Date().toISOString(),
+    };
+    state.musicTracks = [...state.musicTracks, track];
+    return clone(musicTrackSummary(track));
+  });
+}
+
+export function renameMusicTrack(roomId, trackId, name) {
+  const cleaned = String(name || '').trim().slice(0, 120);
+  if (!cleaned) throw httpError(400, 'Le nom de la musique est requis');
+  return mutateRoom(roomId, (state) => {
+    const track = state.musicTracks.find((entry) => entry.id === trackId);
+    if (!track) throw httpError(404, 'Musique introuvable');
+    track.name = cleaned;
+    return clone(musicTrackSummary(track));
+  });
+}
+
+export function deleteMusicTrack(roomId, trackId) {
+  return mutateRoom(roomId, (state) => {
+    const track = state.musicTracks.find((entry) => entry.id === trackId);
+    if (!track) throw httpError(404, 'Musique introuvable');
+    state.musicTracks = state.musicTracks.filter((entry) => entry.id !== trackId);
+    // La lecture diffusée s'arrête si sa piste vient d'être supprimée.
+    if (state.musicPlayback.trackId === trackId) {
+      state.musicPlayback = { trackId: null, playing: false, startedAt: null, startedBy: null };
+    }
+    return { id: trackId };
+  });
+}
+
+/** Lecture diffusée à toute la campagne : seul l'administrateur y touche (les
+ * routes vérifient le rôle) ; le volume reste un réglage local de chaque client. */
+export function setMusicPlayback(roomId, payload = {}, startedBy = 'MJ') {
+  const playing = payload.playing === true;
+  const trackId = typeof payload.trackId === 'string' && payload.trackId ? payload.trackId : null;
+  return mutateRoom(roomId, (state) => {
+    if (playing) {
+      if (!trackId || !state.musicTracks.some((entry) => entry.id === trackId)) {
+        throw httpError(404, 'Musique introuvable');
+      }
+      state.musicPlayback = {
+        trackId,
+        playing: true,
+        startedAt: new Date().toISOString(),
+        startedBy: String(startedBy || 'MJ').trim().slice(0, 60) || 'MJ',
+      };
+    } else {
+      state.musicPlayback = { trackId: null, playing: false, startedAt: null, startedBy: null };
+    }
+    return clone(state.musicPlayback);
+  });
+}
+
+/** Piste complète (data URL comprise) pour la route de streaming audio. */
+export function getMusicTrackAudio(roomId, trackId) {
+  const state = getRoom(roomId);
+  const track = state.musicTracks.find((entry) => entry.id === trackId);
+  if (!track) throw httpError(404, 'Musique introuvable');
+  return track;
 }

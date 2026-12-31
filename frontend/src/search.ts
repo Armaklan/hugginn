@@ -1,9 +1,10 @@
 import type { RoomState } from './types';
 import type { PanelId } from './panelLayout';
 import { PANEL_SHORTCUTS } from './panelShortcuts';
+import { formatTrackSize } from './musicUtils';
 
-export type SearchResultKind = 'character' | 'element' | 'scene' | 'journal' | 'panel';
-export type SearchResultAction = 'open' | 'activate' | 'toggle';
+export type SearchResultKind = 'character' | 'element' | 'scene' | 'journal' | 'panel' | 'music';
+export type SearchResultAction = 'open' | 'activate' | 'toggle' | 'play' | 'stop';
 
 export interface SearchResult {
   id: string;
@@ -123,6 +124,31 @@ export function buildSearchResults(room: RoomState, query: string, isAdmin = fal
       title: note.title,
       subtitle: `Journal · ${note.author}${preview ? ` · ${preview}` : ''}`,
     });
+  }
+
+  // Musiques de la campagne : tout le monde peut ouvrir le panel ; seul le MJ
+  // voit l'action de diffusion (ou d'arrêt si la piste est déjà en cours),
+  // sur le même modèle que les scènes (Afficher / Activer).
+  for (const track of room.musicTracks ?? []) {
+    if (!matches(`${track.name} ${track.addedBy} musique music audio`, normalized)) continue;
+    const size = formatTrackSize(track.size);
+    results.push({
+      id: track.id,
+      kind: 'music',
+      action: 'open',
+      title: track.name,
+      subtitle: ['Ouvrir le panel Musique', size].filter(Boolean).join(' · '),
+    });
+    if (isAdmin) {
+      const isCurrent = room.musicPlayback?.playing === true && room.musicPlayback.trackId === track.id;
+      results.push({
+        id: track.id,
+        kind: 'music',
+        action: isCurrent ? 'stop' : 'play',
+        title: track.name,
+        subtitle: isCurrent ? 'Arrêter la diffusion pour toute la table' : 'Diffuser pour toute la table',
+      });
+    }
   }
 
   return results;

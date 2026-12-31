@@ -78,17 +78,23 @@ test('les anciens résultats personnage et élément sont conservés et les comm
 
 test('la recherche permet de basculer chaque panel et indique son état et son raccourci', () => {
   const results = buildSearchResults(room, 'panel', false, ['chat']);
-  // Six panels à raccourci : le panel Carte ne s'ouvre que depuis une carte du board.
-  assert.equal(results.length, 6);
+  // Sept panels à raccourci : le panel Carte ne s'ouvre que depuis une carte du board.
+  assert.equal(results.length, 7);
   assert.ok(results.every((result) => result.kind === 'panel' && result.action === 'toggle'));
   assert.equal(results[0].panelId, 'chat');
   assert.match(results[0].subtitle, /Fermer.*F1/);
   assert.equal(results[1].panelId, 'dice');
   assert.match(results[1].subtitle, /Ouvrir.*F2/);
+  assert.equal(results[6].panelId, 'music');
+  assert.match(results[6].subtitle, /Ouvrir.*F7/);
 
   const shortcut = buildSearchResults(room, 'F4');
   assert.equal(shortcut.length, 1);
   assert.equal(shortcut[0].panelId, 'journal');
+
+  const music = buildSearchResults(room, 'musique');
+  assert.equal(music.length, 1);
+  assert.equal(music[0].panelId, 'music');
 });
 
 test('les notes de contenu des cartes ne polluent pas les résultats du journal', () => {
@@ -109,4 +115,43 @@ test('les notes de contenu des cartes ne polluent pas les résultats du journal'
   // La carte reste trouvable comme élément, par son nom ou ses tags.
   assert.ok(buildSearchResults(withCard, 'runique').some((result) => result.kind === 'element' && result.id === 'card-1'));
   assert.ok(buildSearchResults(withCard, 'indice').some((result) => result.kind === 'element' && result.id === 'card-1'));
+});
+
+test('la recherche trouve les musiques : diffusion pour le MJ, panel pour les joueurs', () => {
+  const withMusic = {
+    ...room,
+    musicTracks: [
+      { id: 'track-1', name: 'Ambiance crypte', mimeType: 'audio/mpeg', size: 3.5 * 1024 * 1024, addedBy: 'Chef', createdAt: '' },
+      { id: 'track-2', name: 'Combat final', mimeType: 'audio/ogg', size: 2048, addedBy: 'Chef', createdAt: '' },
+    ],
+    musicPlayback: { trackId: 'track-1', playing: true, startedAt: '', startedBy: 'Chef' },
+  };
+
+  // Joueur : une seule ligne par piste, qui ouvre le panel Musique.
+  const playerResults = buildSearchResults(withMusic, 'ambiance', false);
+  assert.equal(playerResults.length, 1);
+  assert.equal(playerResults[0].kind, 'music');
+  assert.equal(playerResults[0].action, 'open');
+  assert.match(playerResults[0].subtitle, /Ouvrir le panel Musique/);
+  assert.match(playerResults[0].subtitle, /3,5 Mo/);
+
+  // MJ : une seconde ligne pour diffuser — ou arrêter si la piste est en cours.
+  const adminResults = buildSearchResults(withMusic, 'ambiance', true);
+  assert.equal(adminResults.length, 2);
+  const current = adminResults.find((result) => result.action !== 'open');
+  assert.equal(current.action, 'stop');
+  assert.match(current.subtitle, /Arrêter la diffusion/);
+
+  const other = buildSearchResults(withMusic, 'combat', true);
+  const launch = other.find((result) => result.action !== 'open');
+  assert.equal(launch.action, 'play');
+  assert.match(launch.subtitle, /Diffuser pour toute la table/);
+
+  // La catégorie « musique » retrouve les pistes, comme « panel » retrouve les panels.
+  const byCategory = buildSearchResults(withMusic, 'musique', true);
+  assert.ok(byCategory.filter((result) => result.kind === 'music').length >= 2);
+  assert.ok(byCategory.some((result) => result.kind === 'panel' && result.panelId === 'music'));
+
+  // Une salle sans musique ne produit aucun résultat musical.
+  assert.deepEqual(buildSearchResults(room, 'ambiance', true), []);
 });

@@ -37,5 +37,7 @@ export function createDemoRoom(): RoomState {
       { id: 'note-demo-runes', title: 'Les trois runes', content: 'La porte est scellée par trois runes.\nÀ trouver avant que la lune ne se lève.', author: 'MJ', createdAt: now, updatedAt: now },
       { id: 'note-card-runes', title: 'Les trois runes', content: 'Trois runes scandent la porte : ** lune **, ** lame ** et ** larme **.\nLes joueurs doivent les associer aux statues de la crypte.', author: 'MJ', createdAt: now, updatedAt: now, kind: 'card' },
     ],
+    musicTracks: [],
+    musicPlayback: { trackId: null, playing: false, startedAt: null, startedBy: null },
   };
 }

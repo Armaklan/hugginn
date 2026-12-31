@@ -64,6 +64,21 @@ export function normalizeRoom(state) {
   state.messages = Array.isArray(state.messages) ? state.messages : [];
   state.rolls = Array.isArray(state.rolls) ? state.rolls : [];
   state.notes = Array.isArray(state.notes) ? state.notes : [];
+  // Musiques de campagne : bibliothèque partagée et lecture en cours. Les
+  // anciennes salles n'ont pas ces champs : ils sont initialisés vides.
+  state.musicTracks = (Array.isArray(state.musicTracks) ? state.musicTracks : [])
+    .filter((track) => track && typeof track.id === 'string' && typeof track.dataUrl === 'string');
+  const playback = state.musicPlayback && typeof state.musicPlayback === 'object' ? state.musicPlayback : {};
+  state.musicPlayback = {
+    trackId: typeof playback.trackId === 'string' ? playback.trackId : null,
+    playing: playback.playing === true,
+    startedAt: typeof playback.startedAt === 'string' ? playback.startedAt : null,
+    startedBy: typeof playback.startedBy === 'string' ? playback.startedBy : null,
+  };
+  // Une lecture dont la piste a disparu ne doit pas survivre à la migration.
+  if (state.musicPlayback.playing && !state.musicTracks.some((track) => track.id === state.musicPlayback.trackId)) {
+    state.musicPlayback = { trackId: null, playing: false, startedAt: null, startedBy: null };
+  }
 
   if (!Array.isArray(state.scenes) || state.scenes.length === 0) {
     state.scenes = [{
@@ -159,6 +174,13 @@ export function projectTemplate(template, user) {
   return { ...copy, schema: projected.schema };
 }
 
+/** Métadonnées d'une piste musicale : la data URL audio, volumineuse, reste
+ * côté serveur et n'est servie que par la route dédiée /audio. */
+export function musicTrackSummary(track) {
+  const { dataUrl, ...summary } = track;
+  return summary;
+}
+
 /**
  * Projette une salle pour un utilisateur donné. Seules les scènes accessibles
  * sont listées et seul le tableau blanc de la scène courante est exposé.
@@ -204,6 +226,10 @@ export function projectRoom(state, user, { sceneId = null, fullAccess = false, a
       const { yjsState, ...publicNote } = note;
       return publicNote;
     }),
+    // Musiques : métadonnées seulement (pas de data URL) + lecture en cours,
+    // partagée par toute la campagne comme les messages et les jets.
+    musicTracks: state.musicTracks.map(musicTrackSummary),
+    musicPlayback: clone(state.musicPlayback),
   };
 
   if (!current) {

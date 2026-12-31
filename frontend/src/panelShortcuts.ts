@@ -13,6 +13,7 @@ export const PANEL_SHORTCUTS: PanelShortcut[] = [
   { panel: 'journal', key: 'F4', label: 'Journal' },
   { panel: 'scenes', key: 'F5', label: 'Scène' },
   { panel: 'players', key: 'F6', label: 'Joueurs' },
+  { panel: 'music', key: 'F7', label: 'Musique' },
 ];
 
 export function panelForShortcut(key: string): PanelId | null {

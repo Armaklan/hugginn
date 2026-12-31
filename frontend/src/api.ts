@@ -1,4 +1,4 @@
-import type { AdminOverview, BoardElement, Campaign, Character, CharacterTemplate, ElementPatch, JournalNote, RoomState, SceneSummary, SceneVisibility, User } from './types';
+import type { AdminOverview, BoardElement, Campaign, Character, CharacterTemplate, ElementPatch, JournalNote, MusicPlayback, MusicTrack, RoomState, SceneSummary, SceneVisibility, User } from './types';
 
 const API_ROOT = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 const TOKEN_KEY = 'hugginn.session';
@@ -108,6 +108,37 @@ export const updateSceneRequest = (roomId: string, sceneId: string, patch: Parti
   apiRequest<SceneSummary>(`/api/rooms/${roomId}/scenes/${sceneId}`, { method: 'PATCH', body: JSON.stringify(patch) });
 export const activateSceneRequest = (roomId: string, sceneId: string) =>
   apiRequest<RoomState>(`/api/rooms/${roomId}/scenes/${sceneId}/activate`, { method: 'POST' });
+
+// --- Musiques de campagne ---
+
+export const uploadMusicTrackRequest = (roomId: string, payload: { name: string; dataUrl: string }) =>
+  apiRequest<MusicTrack>(`/api/rooms/${encodeURIComponent(roomId)}/music`, { method: 'POST', body: JSON.stringify(payload) });
+export const renameMusicTrackRequest = (roomId: string, trackId: string, name: string) =>
+  apiRequest<MusicTrack>(`/api/rooms/${encodeURIComponent(roomId)}/music/${encodeURIComponent(trackId)}`, { method: 'PATCH', body: JSON.stringify({ name }) });
+export const deleteMusicTrackRequest = (roomId: string, trackId: string) =>
+  apiRequest<{ id: string }>(`/api/rooms/${encodeURIComponent(roomId)}/music/${encodeURIComponent(trackId)}`, { method: 'DELETE' });
+/** Repli HTTP du message WebSocket music:playback. */
+export const setMusicPlaybackRequest = (roomId: string, trackId: string | null, playing: boolean) =>
+  apiRequest<MusicPlayback>(`/api/rooms/${encodeURIComponent(roomId)}/music/playback`, { method: 'PUT', body: JSON.stringify({ trackId, playing }) });
+
+/**
+ * Télécharge le contenu audio d'une piste (route binaire authentifiée) et
+ * retourne une URL objet utilisable par un élément <audio>. L'appelant gère
+ * le cache et la révocation des URL objet.
+ */
+export async function fetchMusicAudioUrl(roomId: string, trackId: string): Promise<string> {
+  const token = getStoredToken();
+  const response = await fetch(`${API_ROOT}/api/rooms/${encodeURIComponent(roomId)}/music/${encodeURIComponent(trackId)}/audio`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const error = new Error(body.error || `Erreur API (${response.status})`) as Error & { status?: number };
+    error.status = response.status;
+    throw error;
+  }
+  return URL.createObjectURL(await response.blob());
+}
 
 // --- Authentification ---
 

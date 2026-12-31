@@ -73,7 +73,7 @@ frontend/src/
 ├── api.ts            # client REST et construction des URL WebSocket
 ├── HugginnApp.tsx    # état de la campagne et synchronisation temps réel
 ├── search.ts         # recherche pure, scènes, journal et commandes /msg /roll
-├── panelShortcuts.ts # mapping F1–F6 et métadonnées des panels
+├── panelShortcuts.ts # mapping F1–F7 et métadonnées des panels
 ├── types.ts          # contrats TypeScript échangés avec l’API
 ├── pages/            # connexion, campagnes, admin et vues détachées
 ├── components/       # board, panneaux, fiches, journal et modales
@@ -119,10 +119,11 @@ Ces règles priment sur une simplification côté interface.
 - Les événements et réponses temps réel doivent utiliser des **projections filtrées**, pas exposer l’état complet de toutes les scènes.
 - Les présences techniques sont par connexion, mais le frontend dédoublonne les joueurs par `userId`. Curseurs et présences sont isolés par scène.
 - Les clients ignorent les états dont la `revision` est plus ancienne. Toute modification du protocole doit synchroniser backend, frontend, types, tests et documentation.
-- Le rail utilise `openPanels` pour conserver plusieurs panneaux ouverts ; ne pas revenir à un état à onglet unique. Leurs layouts restent indépendants dans `panelLayout.ts` et les raccourcis F1–F6 sont centralisés dans `panelShortcuts.ts`.
-- La palette utilise `search.ts` pour les panels, personnages, éléments, scènes et notes. Sélectionner un élément envoie un `centerRequest` au `Board`, qui utilise `centerCameraOnElement` sans changer le zoom.
+- Le rail utilise `openPanels` pour conserver plusieurs panneaux ouverts ; ne pas revenir à un état à onglet unique. Leurs layouts restent indépendants dans `panelLayout.ts` et les raccourcis F1–F7 sont centralisés dans `panelShortcuts.ts`.
+- La palette utilise `search.ts` pour les panels, personnages, éléments, scènes, notes et musiques. Sélectionner un élément envoie un `centerRequest` au `Board`, qui utilise `centerCameraOnElement` sans changer le zoom. Une musique propose « Ouvrir le panel Musique » à tous et « Diffuser / Arrêter la diffusion » au seul admin (actions `play`/`stop` réutilisant `playMusic`/`stopMusic`, comme les scènes réutilisent `joinScene`/`handleActivateScene`).
 - Dans la palette, les flèches haut/bas parcourent les propositions activées avec bouclage, Entrée valide la proposition active et le focus reste dans le champ de recherche pendant la navigation et la saisie.
 - `/msg` et `/roll` doivent réutiliser `sendChat` et `roll` afin de conserver les mêmes permissions, replis HTTP, notifications et animation 3D que les panneaux.
+- Les musiques (`musicTracks` / `musicPlayback`) sont des données de **campagne**, pas de scène. Seul le rôle `admin` peut ajouter, renommer, supprimer une piste ou piloter la lecture (`music:playback`), côté routes REST **et** messages WebSocket. La data URL audio (10 Mo max, stockée dans le JSON de la salle) ne doit **jamais** apparaître dans les projections de salle : elle est servie uniquement par `GET /api/rooms/:roomId/music/:trackId/audio`. Le volume est un réglage local par utilisateur (`musicUtils.ts`, localStorage), jamais synchronisé. Le lecteur audio unique vit dans `HugginnApp.tsx` et suit `musicPlayback` sans rejouer à chaque diffusion d'état.
 - Ne pas réintroduire de mentions décoratives de connexion ou de synchronisation dans l’interface ; conserver uniquement les informations utiles à l’action, les erreurs et les chargements.
 
 ### Board et persistance

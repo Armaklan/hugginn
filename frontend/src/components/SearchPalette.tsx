@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, ChevronRight, Dices, Grid3X3, Map as MapIcon, MessageSquare, Play, Search, X } from 'lucide-react';
+import { BookOpen, ChevronRight, Dices, Grid3X3, Map as MapIcon, MessageSquare, Music, Play, Search, Square, X } from 'lucide-react';
 import type { SearchCommand, SearchResult } from '../search';
 
 export type { SearchResult } from '../search';
@@ -25,7 +25,9 @@ function ResultIcon({ result }: { result: SearchResult }) {
         ? result.action === 'activate' ? <Play size={15} /> : <MapIcon size={15} />
         : result.kind === 'journal'
           ? <BookOpen size={15} />
-          : <Search size={15} />}
+          : result.kind === 'music'
+            ? result.action === 'play' ? <Play size={15} /> : result.action === 'stop' ? <Square size={15} /> : <Music size={15} />
+            : <Search size={15} />}
   </span>;
 }
 
@@ -133,11 +135,11 @@ export default function SearchPalette({ query, results, command, onQuery, onClos
             >
               <ResultIcon result={result} />
               <span><strong>{result.title}</strong><small>{result.subtitle}</small></span>
-              {result.action === 'activate' ? <Play size={13} /> : <ChevronRight size={13} />}
+              {result.action === 'activate' || result.action === 'play' ? <Play size={13} /> : result.action === 'stop' ? <Square size={13} /> : <ChevronRight size={13} />}
             </button>;
           }) : <p>Aucun résultat</p>}
         </div> : null}
-        {!normalized && <p className="search-palette-hint">Recherchez parmi les panels, personnages, éléments, scènes et journals.<br /><span className="search-command-hints"><code>F1–F6</code> pour les panels · <code>/msg message</code> pour le chat · <code>/roll 1d6</code> pour les dés.</span><br /><span className="search-command-hints"><kbd>↑↓</kbd> naviguer · <kbd>Entrée</kbd> valider · <kbd>Échap</kbd> fermer</span></p>}
+        {!normalized && <p className="search-palette-hint">Recherchez parmi les panels, personnages, éléments, scènes, journals et musiques.<br /><span className="search-command-hints"><code>F1–F7</code> pour les panels · <code>/msg message</code> pour le chat · <code>/roll 1d6</code> pour les dés.</span><br /><span className="search-command-hints"><kbd>↑↓</kbd> naviguer · <kbd>Entrée</kbd> valider · <kbd>Échap</kbd> fermer</span></p>}
       </div>
     </div>
   );

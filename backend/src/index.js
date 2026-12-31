@@ -6,8 +6,9 @@ import {
   getRoom, getRoomForUser, addElement, updateElement, deleteElement, updateBoard,
   replaceElements, patchElements, addMessage, addRoll, createCharacter, updateCharacter, assignCharacterOwner, upsertNote, deleteNote,
   createScene, updateScene, activateScene, flush, setTemplateCatalogProvider, DATA_DIR,
+  addMusicTrack, renameMusicTrack, deleteMusicTrack, setMusicPlayback, getMusicTrackAudio, parseMusicDataUrl,
 } from './store.js';
-import { canAccessScene, canManageScene, getScene, httpError, projectCharacter, projectTemplate } from './roomModel.js';
+import { canAccessScene, canManageScene, getScene, httpError, musicTrackSummary, projectCharacter, projectTemplate } from './roomModel.js';
 import { rollDice } from './dice.js';
 import { DEFAULT_ROOM_ID, createSeedRoom } from './seed.js';
 import { bootstrapAdmin, registerCampaign, listCampaigns, flushAuth, userCanAccessCampaign, isValidDiceColor, setUserDiceColor, getCampaign, getCampaignTemplate, getCampaignMember, listCampaignMembers, listTemplates, findTemplate } from './auth.js';
@@ -384,6 +385,70 @@ app.delete('/api/rooms/:roomId/notes/:noteId', (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+// --- Musiques de campagne ----------------------------------------------------
+// La bibliothèque et la lecture sont propres à la campagne (pas à la scène) :
+// tout membre peut lister les pistes et écouter ; seul l'administrateur ajoute,
+// renomme, supprime et lance la lecture. Le volume est un réglage local client.
+
+app.get('/api/rooms/:roomId/music', (req, res, next) => {
+  try {
+    const state = getRoom(roomId(req));
+    res.json({ tracks: state.musicTracks.map(musicTrackSummary), playback: state.musicPlayback });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/rooms/:roomId/music', (req, res, next) => {
+  try {
+    if (req.user?.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+    const track = addMusicTrack(roomId(req), req.body || {}, req.user.displayName);
+    broadcastCampaignState(roomId(req));
+    res.status(201).json(track);
+  } catch (error) { next(error); }
+});
+
+app.patch('/api/rooms/:roomId/music/:trackId', (req, res, next) => {
+  try {
+    if (req.user?.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+    const track = renameMusicTrack(roomId(req), req.params.trackId, req.body?.name);
+    broadcastCampaignState(roomId(req));
+    res.json(track);
+  } catch (error) { next(error); }
+});
+
+app.delete('/api/rooms/:roomId/music/:trackId', (req, res, next) => {
+  try {
+    if (req.user?.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+    const result = deleteMusicTrack(roomId(req), req.params.trackId);
+    broadcastCampaignState(roomId(req));
+    res.json(result);
+  } catch (error) { next(error); }
+});
+
+// Streaming de la piste : le contenu audio volumineux est servi à part, jamais
+// dans les projections de salle diffusées à chaque mutation.
+app.get('/api/rooms/:roomId/music/:trackId/audio', (req, res, next) => {
+  try {
+    const track = getMusicTrackAudio(roomId(req), req.params.trackId);
+    const { mimeType, base64 } = parseMusicDataUrl(track.dataUrl);
+    const buffer = Buffer.from(base64, 'base64');
+    res.set({
+      'Content-Type': mimeType,
+      'Content-Length': String(buffer.length),
+      'Cache-Control': 'private, max-age=3600',
+    });
+    res.send(buffer);
+  } catch (error) { next(error); }
+});
+
+app.put('/api/rooms/:roomId/music/playback', (req, res, next) => {
+  try {
+    if (req.user?.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+    const playback = setMusicPlayback(roomId(req), req.body || {}, req.user.displayName);
+    broadcastCampaignState(roomId(req));
+    res.json(playback);
+  } catch (error) { next(error); }
+});
+
 // --- Documentation ----------------------------------------------------------
 
 app.get('/api/openapi.json', (req, res) => res.json({
@@ -413,6 +478,10 @@ app.get('/api/openapi.json', (req, res) => res.json({
     '/api/rooms/{roomId}/characters/{characterId}/owner': { patch: { summary: 'Associer ou dissocier un personnage (administrateur)', responses: { 200: { description: 'Association ownerId mise à jour' } } } },
     '/api/rooms/{roomId}/notes': { post: { summary: 'Créer un bloc-note collaboratif du journal', responses: { 201: { description: 'Note créée' } } } },
     '/api/rooms/{roomId}/notes/{noteId}': { patch: { summary: 'Modifier un bloc-note du journal', responses: { 200: { description: 'Note modifiée' } } }, delete: { summary: 'Supprimer un bloc-note du journal', responses: { 200: { description: 'Note supprimée' } } } },
+    '/api/rooms/{roomId}/music': { get: { summary: 'Lister les musiques de la campagne (métadonnées) et la lecture en cours', responses: { 200: { description: 'Pistes et lecture courante' } } }, post: { summary: 'Ajouter une musique { name, dataUrl } — data URL audio/* de 10 Mo max (administrateur)', responses: { 201: { description: 'Musique ajoutée' } } } },
+    '/api/rooms/{roomId}/music/{trackId}': { patch: { summary: 'Renommer une musique (administrateur)', responses: { 200: { description: 'Musique renommée' } } }, delete: { summary: 'Supprimer une musique (administrateur) — arrête la lecture si la piste était diffusée', responses: { 200: { description: 'Musique supprimée' } } } },
+    '/api/rooms/{roomId}/music/{trackId}/audio': { get: { summary: 'Streamer le contenu audio d\'une piste (binaire, Content-Type audio/*)', responses: { 200: { description: 'Fichier audio' } } } },
+    '/api/rooms/{roomId}/music/playback': { put: { summary: 'Lancer ou arrêter la lecture diffusée à toute la campagne { trackId, playing } (administrateur)', responses: { 200: { description: 'Lecture mise à jour' } } } },
   },
 }));
 app.get('/api/docs', (req, res) => res.type('html').send(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>API Hugginn</title><style>body{background:#11131a;color:#eee;font:15px system-ui;max-width:900px;margin:50px auto;padding:0 24px;line-height:1.6}code,pre{background:#222633;color:#d7b46a;padding:3px 7px;border-radius:5px}pre{padding:18px;overflow:auto}a{color:#b99cff}</style></head><body><h1>Hugginn API</h1><p>API REST pour lire et modifier une table. La salle de démonstration est <code>aldor</code>.</p><h2>Authentification</h2><pre>POST /api/auth/login   { "login": "...", "password": "..." }\nGET  /api/auth/me      (en-tête Authorization: Bearer &lt;jeton&gt;)</pre><p>Les routes <code>/api/rooms/*</code> exigent une session ayant accès à la campagne, ou la clé <code>x-api-key</code>. Les scènes privées ne sont projetées que pour leur administrateur créateur.</p><h2>Scènes</h2><pre>GET   /api/rooms/aldor/scenes\nPOST  /api/rooms/aldor/scenes\nPATCH /api/rooms/aldor/scenes/{id}\nPOST  /api/rooms/aldor/scenes/{id}/activate\nGET   /api/rooms/aldor?scene={id}</pre><p>Spécification OpenAPI : <a href="/api/openapi.json">/api/openapi.json</a></p></body></html>`));
@@ -610,6 +679,19 @@ wss.on('connection', (ws, request) => {
           destroyJournalDoc(room, message.id);
           broadcastCampaignState(room);
           break;
+        case 'music:playback': {
+          if (!ws.user || ws.user.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+          const author = roomClients.get(room).get(ws);
+          setMusicPlayback(room, { trackId: message.trackId, playing: message.playing === true }, author?.name);
+          broadcastCampaignState(room);
+          break;
+        }
+        case 'music:track:delete': {
+          if (!ws.user || ws.user.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+          deleteMusicTrack(room, message.id);
+          broadcastCampaignState(room);
+          break;
+        }
         default: send(ws, { type: 'error', error: 'Type de message inconnu' });
       }
     } catch (error) { send(ws, { type: 'error', error: error.message }); }

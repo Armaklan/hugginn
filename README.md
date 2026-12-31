@@ -19,16 +19,17 @@ Table de jeu de rôle collaborative en temps réel. Le projet contient un **fron
 - **Journal collaboratif enrichi** : les notes du panel Journal s’éditent avec **Crepe** (éditeur WYSIWYG Markdown de l’écosystème Milkdown). Plusieurs personnes peuvent éditer la même note **en même temps** — le contenu est synchronisé en direct via **Yjs** (canal WebSocket `/yjs/<noteId>`, authentifié comme `/ws`), curseurs distants compris, et l’état est persisté dans la salle. Le bouton **Détacher** ouvre un journal synchronisé dans une fenêtre déplaçable ou, avec Ctrl/Cmd+clic, dans un second onglet (`/campaign/<id>/journal/<noteId>`).
 - Présence des joueurs **dédoublonnée par compte** dans le panel Joueurs : plusieurs onglets ou popouts ne créent qu’une seule ligne. Le panel Personnages ne montre pas les connectés ; chat, lanceur de dés (`1d20`, `2d6+3`, etc.) et historique des jets restent disponibles.
 - Feuilles de personnage dynamiques définies par sections et éléments typés (texte, nombres, listes de valeurs, booléens, ressources calculées, tables), avec jets 3D liés aux attributs. Les actions de jet peuvent déclarer des **paramètres** saisis dans une modale intermédiaire (ex. « Test d'attribut » : Attribut 1, Attribut 2, Bonus/Malus → `1d{attr1} + 1d{attr2} + {bonus}`), et un template peut déclarer des **états** applicables sur un personnage (ex. Ralenti : Dextérité −2 faces ; Enragé : Dextérité et Intuition −2) dont les bonus/malus alimentent les formules, les jets et les résumés sans modifier les valeurs stockées. Les champs `longtext` utilisent l’éditeur rich text Crepe/Milkdown et conservent leur contenu en Markdown. Les tables acceptent des colonnes `detail: true`, repliées par défaut dans chaque ligne — par exemple la description des compétences ou des arcana de Fabula, dont le nom et le niveau restent visibles. Les formules des fiches acceptent comparaisons, `if(...)` et agrégats de tables (`tableCountIf`, `tableSumIf`, `tableMaxIf`), utilisés par Fabula pour calculer les défenses via l'armure équipée. **Mode lecture** avec ressources − / +, **mode édition** complet, et association `ownerId` : un joueur ne modifie que ses personnages, l'admin les gère tous. Les anciennes fiches numériques restent compatibles. Le bouton **Éditer**, placé dans l’en-tête de la fiche, ouvre le mode édition. Le bouton **Détacher** ouvre une fiche synchronisée dans une fenêtre déplaçable ou, avec Ctrl/Cmd+clic, dans un second onglet. Voir [`docs/character-sheets.md`](docs/character-sheets.md) et [`examples/fabula-ultima.json`](examples/fabula-ultima.json).
+- **Panel Musique** (touche F7) : bibliothèque de pistes audio propre à la campagne. L’administrateur ajoute des fichiers audio par **glisser-déposer** ou **parcourir**, en leur donnant un **nom libre différent du nom du fichier**, les renomme, les supprime et **lance une musique diffusée pour toute la table** (lecture en boucle jusqu’à l’arrêt). Chaque joueur règle **son propre volume**, persisté localement. Le contenu audio est stocké en data URL dans la salle (10 Mo max par piste) mais servi à part par une route dédiée : les projections de salle ne transportent que les métadonnées. Si le navigateur bloque la lecture automatique, un bouton « Activer le son » apparaît.
 - Sauvegarde automatique de chaque salle sur le serveur ; l’état survit à un redémarrage.
 - API REST documentée pour lire et modifier une salle depuis l’extérieur.
 
 ## Navigation et recherche
 
-Le rail latéral permet d’ouvrir **plusieurs panneaux simultanément** (chat, dés, personnages, journal, scènes et joueurs). Chaque panneau conserve sa position et sa taille, peut être déplacé ou redimensionné indépendamment, et passe au premier plan lorsqu’on l’utilise. Un clic sur son icône ou sur sa croix le replie sans fermer les autres. Le panel d’édition des **cartes** s’y ajoute lorsqu’on clique une carte du tableau, sans bouton dédié dans le rail.
+Le rail latéral permet d’ouvrir **plusieurs panneaux simultanément** (chat, dés, personnages, journal, scènes, joueurs et musique). Chaque panneau conserve sa position et sa taille, peut être déplacé ou redimensionné indépendamment, et passe au premier plan lorsqu’on l’utilise. Un clic sur son icône ou sur sa croix le replie sans fermer les autres. Le panel d’édition des **cartes** s’y ajoute lorsqu’on clique une carte du tableau, sans bouton dédié dans le rail.
 
-Les touches **F1 à F6** basculent respectivement **Chat**, **Tour à dés**, **Personnages**, **Journal**, **Scène** et **Joueurs**. Ces panels peuvent aussi être ouverts ou fermés depuis la palette de recherche.
+Les touches **F1 à F7** basculent respectivement **Chat**, **Tour à dés**, **Personnages**, **Journal**, **Scène**, **Joueurs** et **Musique**. Ces panels peuvent aussi être ouverts ou fermés depuis la palette de recherche.
 
-La palette **Ctrl+Espace** recherche les panels, les personnages, les éléments de la scène consultée, les scènes et les notes du journal. Sélectionner un élément, notamment une image, **centre le viewport sur cet élément sans modifier le zoom**. Une scène propose **Afficher** pour la consulter individuellement ; un administrateur dispose aussi de **Activer** pour la diffuser à toute la campagne (une scène privée doit d’abord être rendue publique).
+La palette **Ctrl+Espace** recherche les panels, les personnages, les éléments de la scène consultée, les scènes, les notes du journal et les **musiques**. Sélectionner un élément, notamment une image, **centre le viewport sur cet élément sans modifier le zoom**. Une scène propose **Afficher** pour la consulter individuellement ; un administrateur dispose aussi de **Activer** pour la diffuser à toute la campagne (une scène privée doit d’abord être rendue publique). Une musique propose **Ouvrir le panel Musique** pour tous, et pour l’administrateur **Diffuser pour toute la table** — ou **Arrêter la diffusion** si la piste est déjà en cours — qui lance la lecture directement depuis la palette.
 
 Dans la palette, **↑ / ↓** parcourt les propositions en ignorant celles qui sont désactivées, avec bouclage aux deux extrémités. **Entrée** valide la proposition active et **Échap** ferme la palette. Le focus reste dans le champ de recherche : les caractères saisis après une navigation prolongent la requête.
 
@@ -213,6 +214,33 @@ Autres routes : `POST /api/rooms/:roomId/messages`, `PUT /api/rooms/:roomId/elem
 
 Le format `hugginn.character-sheet` v1, les types d’éléments, les listes `select` (dont les dés `d6` à `d12`), les formules et les droits MJ sont documentés dans [`docs/character-sheets.md`](docs/character-sheets.md). Chaque personnage conserve un snapshot de son template : sa fiche reste utilisable après suppression du template du catalogue.
 
+### Musiques de campagne
+
+```bash
+# Bibliothèque (métadonnées) et lecture en cours — tout membre de la campagne
+curl http://localhost:3001/api/rooms/aldor/music -H "Authorization: Bearer $TOKEN"
+
+# Ajouter une piste : nom libre + data URL audio/* de 10 Mo max (administrateur)
+curl -X POST http://localhost:3001/api/rooms/aldor/music \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{ "name": "Ambiance crypte", "dataUrl": "data:audio/mpeg;base64,..." }'
+
+# Streamer le contenu audio d'une piste (binaire, Content-Type audio/*)
+curl http://localhost:3001/api/rooms/aldor/music/TRACK_ID/audio -H "Authorization: Bearer $TOKEN" -o piste.mp3
+
+# Renommer / supprimer une piste (administrateur ; la suppression arrête la lecture si la piste était diffusée)
+curl -X PATCH http://localhost:3001/api/rooms/aldor/music/TRACK_ID \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{ "name": "Nouveau titre" }'
+curl -X DELETE http://localhost:3001/api/rooms/aldor/music/TRACK_ID -H "Authorization: Bearer $TOKEN"
+
+# Lancer ou arrêter la lecture diffusée à toute la campagne (administrateur)
+curl -X PUT http://localhost:3001/api/rooms/aldor/music/playback \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{ "trackId": "TRACK_ID", "playing": true }'
+```
+
+La bibliothèque (`musicTracks`) et la lecture (`musicPlayback`) sont propres à la **campagne**, comme les messages et les jets : elles apparaissent dans chaque projection de salle, mais **sans la data URL audio**, volumineuse, qui n'est servie que par la route `/audio`. Le volume sonore est un réglage **local à chaque client** (persisté dans le navigateur), jamais partagé.
+
 ### Appels externes et clé API
 
 Les routes `/api/rooms/*` exigent par défaut une **session utilisateur** ayant accès à la campagne :
@@ -243,7 +271,7 @@ Le client se connecte à (jeton de session obligatoire ; une clé API valide en 
 /ws?room=aldor&name=Armand&token=<jeton-de-session>&scene=SCENE_ID
 ```
 
-Le paramètre `scene` initial est facultatif. Messages client pris en charge : `scene:join` (navigation individuelle), `scene:activate` (admin), `element:add`, `element:update`, `element:delete`, `elements:patch` (patchs unitaires groupés `{ patches: [{ id, patch }] }`, une seule révision), `elements:replace`, `board:update`, `message:add`, `roll`, `character:update`, `cursor`, `ping`.
+Le paramètre `scene` initial est facultatif. Messages client pris en charge : `scene:join` (navigation individuelle), `scene:activate` (admin), `element:add`, `element:update`, `element:delete`, `elements:patch` (patchs unitaires groupés `{ patches: [{ id, patch }] }`, une seule révision), `elements:replace`, `board:update`, `message:add`, `roll`, `character:update`, `music:playback` (admin : `{ trackId, playing }`), `music:track:delete` (admin : `{ id }`), `cursor`, `ping`.
 
 Le serveur envoie à chaque client une projection `state` filtrée pour sa scène courante et ses permissions, jamais la collection complète des tableaux blancs. `scene:activated` force la bascule collective, y compris lors d’une réactivation du même identifiant. Les présences et curseurs sont isolés par scène. Le serveur conserve une présence technique par connexion pour les curseurs, tandis que les compteurs et la liste du rail frontend sont agrégés par `userId` : les onglets multiples d’un même compte ne sont donc pas comptés plusieurs fois. Cette approche simple privilégie la cohérence de la démonstration ; une évolution vers des opérations CRDT pourra être ajoutée pour des boards très volumineux.
 
@@ -276,7 +304,7 @@ Les images importées sont stockées en data URL dans l’élément, ce qui les 
 │   ├── src/router.ts      # routage /, /admin, campagnes et fiches détachées
 │   ├── src/HugginnApp.tsx # état et synchronisation client
 │   ├── src/search.ts      # recherche, scènes, journal et commandes /msg /roll
-│   ├── src/panelShortcuts.ts # raccourcis F1–F6 et métadonnées des panels
+│   ├── src/panelShortcuts.ts # raccourcis F1–F7 et métadonnées des panels
 │   ├── src/styles/        # design responsive
 │   └── public/            # carte et illustrations locales
 ├── shared/                # fiches, formules et géométrie des liens partagées API/frontend
