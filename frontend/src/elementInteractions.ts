@@ -7,10 +7,12 @@ export const MIN_NOTE_WIDTH = 120;
 export const MIN_NOTE_HEIGHT = 90;
 export const MIN_CARD_WIDTH = 160;
 export const MIN_CARD_HEIGHT = 100;
+export const MIN_GAUGE_SIZE = 48;
 
 export function getMinimumElementSize(element: Pick<BoardElement, 'type'>) {
   if (element.type === 'note') return { width: MIN_NOTE_WIDTH, height: MIN_NOTE_HEIGHT };
   if (element.type === 'card') return { width: MIN_CARD_WIDTH, height: MIN_CARD_HEIGHT };
+  if (element.type === 'gauge') return { width: MIN_GAUGE_SIZE, height: MIN_GAUGE_SIZE };
   return { width: MIN_ELEMENT_SIZE, height: MIN_ELEMENT_SIZE };
 }
 

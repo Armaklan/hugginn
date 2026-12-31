@@ -6,8 +6,8 @@ export type {
   SheetState, SheetStateModifier, SheetParamElement,
 } from '../../shared/characterSheet.js';
 
-export type ElementType = 'token' | 'image' | 'note' | 'shape' | 'text' | 'draw' | 'card' | 'link';
-export type Tool = 'select' | 'pan' | 'draw' | 'note' | 'text' | 'shape' | 'image' | 'card' | 'link';
+export type ElementType = 'token' | 'image' | 'note' | 'shape' | 'text' | 'draw' | 'card' | 'link' | 'gauge';
+export type Tool = 'select' | 'pan' | 'draw' | 'note' | 'text' | 'shape' | 'image' | 'card' | 'link' | 'gauge';
 
 export interface ElementData {
   label?: string;
@@ -35,6 +35,14 @@ export interface ElementData {
   /** Lien : flèches à chaque extrémité. */
   arrowFrom?: boolean;
   arrowTo?: boolean;
+  /** Cadran (type 'gauge') : forme 'round' (anneau) ou 'bar' (barre).
+   *  `color` = couleur des tronçons remplis, `fill` = couleur de fond,
+   *  `label` = libellé affiché en dessous. */
+  gaugeShape?: 'round' | 'bar';
+  /** Cadran : nombre de tronçons (1..24). */
+  segments?: number;
+  /** Cadran : nombre de tronçons remplis (0..segments). */
+  filled?: number;
   [key: string]: unknown;
 }
 

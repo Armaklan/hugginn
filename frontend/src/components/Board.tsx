@@ -6,6 +6,7 @@ import { getDragPatch, getResizePatch, type ResizeHandle } from '../elementInter
 import { boundsSize, centerCameraOnElement, getBoardBounds, getElementBounds, makeEndpointResolver, unionBounds } from '../boardGeometry';
 import { expandIdsToGroups, groupMembers } from '../elementGroups';
 import { createLinkElement } from '../elementLinks';
+import { gaugeFilledCount, gaugeSegmentCount, nextGaugeFilled } from '../gauge';
 import { notePreview } from '../journalPreview';
 import type { BoardBounds, BoardCenterRequest, BoardElement, Camera, ElementPatch, Presence, RoomState, Tool } from '../types';
 
@@ -71,6 +72,8 @@ export default function Board({ room, tool, onToolChange, selectedIds, onSelect,
   const [linkFrom, setLinkFrom] = useState<string | null>(null);
   const linkFromRef = useRef<string | null>(null);
   linkFromRef.current = linkFrom;
+  /** Tronçon de cadran pressé lors de l'appui courant (consommé au relâchement). */
+  const gaugePressRef = useRef<{ id: string; index: number } | null>(null);
   cameraRef.current = camera;
 
   const fit = () => {
@@ -143,6 +146,7 @@ export default function Board({ room, tool, onToolChange, selectedIds, onSelect,
     if (tool === 'note') element = { ...base, type: 'note', width: 230, height: 150, data: { text: 'Nouvelle note\nCliquez deux fois pour modifier.', color: '#e7c76d', author: 'Note du MJ' } };
     else if (tool === 'text') element = { ...base, type: 'text', width: 260, height: 48, data: { text: 'Nouveau texte', color: '#e8e0cd', fontSize: 20 } };
     else if (tool === 'card') element = { ...base, type: 'card', width: 280, height: 170, data: { label: 'Nouvelle carte', color: '#d7b46a', tags: [], noteId: uid() } };
+    else if (tool === 'gauge') element = { ...base, type: 'gauge', width: 170, height: 170, data: { label: 'Cadran', gaugeShape: 'round', segments: 6, filled: 0, color: '#d7b46a', fill: '#2a2f3a' } };
     else element = { ...base, type: 'shape', width: 180, height: 140, data: { shape: 'rect', color: '#b99c62', fill: 'rgba(185,156,98,0.08)', strokeWidth: 2 } };
     onAddElement(element); onSelect([element.id]); onToolChange('select');
   };
@@ -166,6 +170,9 @@ export default function Board({ room, tool, onToolChange, selectedIds, onSelect,
     if (tool !== 'select') return;
     event.stopPropagation();
     rectRef.current = null;
+    // Un appui hors tronçon oublie tout tronçon de cadran pressé précédemment
+    // (l'appui sur un tronçon bubble jusqu'ici après avoir été enregistré).
+    if (!(event.target as HTMLElement).classList?.contains('gauge-segment')) gaugePressRef.current = null;
     const unit = groupMembers(room.elements, element.id);
     if (event.shiftKey) {
       // Maj+clic : bascule l'unité (l'élément ou son groupe) dans la sélection.
@@ -298,6 +305,14 @@ export default function Board({ room, tool, onToolChange, selectedIds, onSelect,
         if (pressed) {
           onSelect(groupMembers(room.elements, pressed.id));
           if (pressed.type === 'card') onOpenCard(pressed.id);
+          // Cadran : un clic sur un tronçon le remplit (ou le vide s'il était
+          // le dernier rempli) ; le glisser-déposer, lui, déplace l'élément.
+          const gaugePress = gaugePressRef.current;
+          if (pressed.type === 'gauge' && gaugePress?.id === pressed.id) {
+            const current = gaugeFilledCount(pressed.data);
+            const next = nextGaugeFilled(current, gaugePress.index, gaugeSegmentCount(pressed.data));
+            if (next !== current) onUpdateElement(pressed.id, { data: { ...pressed.data, filled: next } }, true);
+          }
         }
       }
     }
@@ -308,6 +323,7 @@ export default function Board({ room, tool, onToolChange, selectedIds, onSelect,
       drawRef.current = null; setDraft(null); onToolChange('select');
     }
     panRef.current = null;
+    gaugePressRef.current = null;
     if (viewportRef.current?.hasPointerCapture(event.pointerId)) viewportRef.current.releasePointerCapture(event.pointerId);
   };
 
@@ -369,7 +385,7 @@ export default function Board({ room, tool, onToolChange, selectedIds, onSelect,
       {room.board.gridVisible && <div className="board-grid" style={{ backgroundSize: room.board.gridSize + 'px ' + room.board.gridSize + 'px', backgroundPosition: (-origin.x) + 'px ' + (-origin.y) + 'px' }} />}
       {sortedElements.map((element) => element.type === 'link'
         ? <BoardLinkView key={element.id} element={element} origin={origin} selected={selectedIds.includes(element.id)} resolveEndpoint={endpointResolver} onPointerDown={handleElementPointerDown} onDoubleClick={onEditElement} />
-        : <BoardElementView key={element.id} element={element} origin={origin} selected={selectedIds.includes(element.id)} tool={tool} cardPreview={element.type === 'card' ? cardPreviewFor(element) : undefined} linkSource={tool === 'link' && linkFrom === element.id} onPointerDown={handleElementPointerDown} onDoubleClick={onEditElement} onResizeStart={handleResizeStart} />)}
+        : <BoardElementView key={element.id} element={element} origin={origin} selected={selectedIds.includes(element.id)} tool={tool} cardPreview={element.type === 'card' ? cardPreviewFor(element) : undefined} linkSource={tool === 'link' && linkFrom === element.id} onGaugeSegmentPress={(id, index) => { gaugePressRef.current = { id, index }; }} onPointerDown={handleElementPointerDown} onDoubleClick={onEditElement} onResizeStart={handleResizeStart} />)}
       {draft && <BoardElementView element={draft} origin={origin} selected={false} tool={tool} onPointerDown={() => undefined} onDoubleClick={() => undefined} onResizeStart={() => undefined} />}
       {rectStyle && <div className="selection-rectangle" style={rectStyle} />}
       {remoteCursors.map((player) => <div key={player.id} className="remote-cursor" style={{ left: player.cursor!.x - origin.x, top: player.cursor!.y - origin.y, color: player.color }}><Navigation size={17} fill="currentColor" /><span style={{ background: player.color }}>{player.name}</span></div>)}

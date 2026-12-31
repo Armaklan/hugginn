@@ -1,6 +1,7 @@
 import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { Lock } from 'lucide-react';
 import type { BoardElement as BoardElementModel, Tool } from '../types';
+import { gaugeBarSegmentRects, gaugeFilledCount, gaugeRoundSegmentPaths, gaugeSegmentColor, gaugeSegmentCount, gaugeShape } from '../gauge';
 
 import type { ResizeHandle } from '../elementInteractions';
 export type { ResizeHandle } from '../elementInteractions';
@@ -15,6 +16,8 @@ interface BoardElementProps {
   cardPreview?: string;
   /** Source en attente d'un lien en cours de création (outil Lien). */
   linkSource?: boolean;
+  /** Appui sur un tronçon de cadran (le remplissage est appliqué au clic). */
+  onGaugeSegmentPress?: (elementId: string, index: number) => void;
   onPointerDown: (event: ReactPointerEvent, element: BoardElementModel) => void;
   onDoubleClick: (id: string) => void;
   onResizeStart: (event: ReactPointerEvent, element: BoardElementModel, handle: ResizeHandle) => void;
@@ -31,7 +34,29 @@ const handles: { id: ResizeHandle; label: string }[] = [
   { id: 'lc', label: 'bord gauche' },
 ];
 
-export default function BoardElementView({ element, origin, selected, tool, cardPreview, linkSource, onPointerDown, onDoubleClick, onResizeStart }: BoardElementProps) {
+/** Cadran : anneau ou barre divisé en tronçons, libellé affiché en dessous.
+ *  Un appui sur un tronçon est signalé via onSegmentPress ; l'événement
+ *  continue de bubbler pour permettre sélection et glisser-déposer. */
+function GaugeView({ element, width, height, onSegmentPress }: { element: BoardElementModel; width: number; height: number; onSegmentPress?: (elementId: string, index: number) => void }) {
+  const data = element.data;
+  const count = gaugeSegmentCount(data);
+  const filledCount = gaugeFilledCount(data);
+  const press = (index: number) => () => onSegmentPress?.(element.id, index);
+  return <>
+    <svg className="gauge-svg" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none">
+      {gaugeShape(data) === 'round'
+        ? gaugeRoundSegmentPaths(width, height, count).map((d, index) => (
+          <path key={index} d={d} className="gauge-segment" fill={gaugeSegmentColor(data, index < filledCount)} onPointerDown={press(index)} />
+        ))
+        : gaugeBarSegmentRects(width, height, count).map((rect, index) => (
+          <rect key={index} {...rect} className="gauge-segment" fill={gaugeSegmentColor(data, index < filledCount)} onPointerDown={press(index)} />
+        ))}
+    </svg>
+    {data.label ? <span className="gauge-label">{data.label}</span> : null}
+  </>;
+}
+
+export default function BoardElementView({ element, origin, selected, tool, cardPreview, linkSource, onGaugeSegmentPress, onPointerDown, onDoubleClick, onResizeStart }: BoardElementProps) {
   const data = element.data as Record<string, any>;
   const width = Math.max(1, element.width);
   const height = Math.max(1, element.height);
@@ -102,6 +127,7 @@ export default function BoardElementView({ element, origin, selected, tool, card
       {cardPreview ? <p className="card-preview">{cardPreview}</p> : null}
       {Array.isArray(data.tags) && data.tags.length > 0 && <div className="card-tags">{data.tags.map((tag: string) => <span key={tag} className="card-tag">{tag}</span>)}</div>}
     </div>}
+    {element.type === 'gauge' && <GaugeView element={element} width={width} height={height} onSegmentPress={onGaugeSegmentPress} />}
     {lockBadge}
     {renderHandles()}
   </div>;

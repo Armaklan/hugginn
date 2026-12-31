@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Check, Copy, Dices, ExternalLink, Image, Link, Plus, Upload, UserPlus, X } from 'lucide-react';
 import type { BoardElement, Character, RoomState, User } from '../types';
 import { getMinimumElementSize } from '../elementInteractions';
+import { GAUGE_MAX_SEGMENTS, gaugeFilledCount, gaugeHexColor, gaugeSegmentCount, gaugeShape, type GaugeShape } from '../gauge';
 import { ModalShell } from './ModalShell';
 import DynamicCharacterModal from './DynamicCharacterModal';
 import CharacterOwnerButton from './CharacterOwnerButton';
@@ -160,10 +161,15 @@ function LegacyCharacterModal({
 export function ElementModal({ element, onClose, onSave }: { element: BoardElement; onClose: () => void; onSave: (patch: Partial<BoardElement>) => void | Promise<void> }) {
   const data = element.data as Record<string, any>;
   const locked = element.locked === true;
+  const isGauge = element.type === 'gauge';
   const [text, setText] = useState(String(data.text || data.label || ''));
   const [label, setLabel] = useState(String(data.label || ''));
   const [color, setColor] = useState(String(data.color || '#d7b46a'));
   const [image, setImage] = useState(String(data.image || ''));
+  const [shape, setShape] = useState<GaugeShape>(gaugeShape(data));
+  const [segments, setSegments] = useState(gaugeSegmentCount(data));
+  const [filled, setFilled] = useState(gaugeFilledCount(data));
+  const [fillColor, setFillColor] = useState(gaugeHexColor(data.fill, '#2a2f3a'));
   const [x, setX] = useState(element.x);
   const [y, setY] = useState(element.y);
   const [width, setWidth] = useState(element.width);
@@ -180,6 +186,13 @@ export function ElementModal({ element, onClose, onSave }: { element: BoardEleme
     const nextWidth = Math.max(minimum.width, Number(width) || minimum.width);
     const nextHeight = Math.max(minimum.height, Number(height) || minimum.height);
     const nextData: BoardElement['data'] = { ...element.data, ...(element.type === 'note' || element.type === 'text' ? { text } : { label }), color, ...(element.type === 'image' || element.type === 'token' ? { image } : {}) };
+    if (isGauge) {
+      const count = gaugeSegmentCount({ segments });
+      nextData.gaugeShape = shape;
+      nextData.segments = count;
+      nextData.filled = Math.max(0, Math.min(count, Math.round(Number(filled)) || 0));
+      nextData.fill = gaugeHexColor(fillColor, '#2a2f3a');
+    }
     if (element.type === 'draw' && element.data.points) {
       const scaleX = nextWidth / Math.max(1, element.width);
       const scaleY = nextHeight / Math.max(1, element.height);
@@ -194,11 +207,20 @@ export function ElementModal({ element, onClose, onSave }: { element: BoardEleme
       setSaving(false);
     }
   };
-  return <ModalShell title={element.type === 'note' ? 'Modifier le post-it' : 'Modifier l’élément'} eyebrow={element.type.toUpperCase()} onClose={saving ? () => undefined : onClose}>
+  return <ModalShell title={element.type === 'note' ? 'Modifier le post-it' : isGauge ? 'Modifier le cadran' : 'Modifier l’élément'} eyebrow={isGauge ? 'CADRAN' : element.type.toUpperCase()} onClose={saving ? () => undefined : onClose}>
     <div className="element-edit-body">
       {(element.type === 'note' || element.type === 'text') ? <label><span className="field-label">CONTENU</span><textarea aria-label={element.type === 'note' ? 'Contenu du post-it' : 'Contenu de l’élément'} rows={5} value={text} disabled={saving} onChange={(event) => setText(event.target.value)} /></label> : <label><span className="field-label">LIBELLÉ</span><input value={label} disabled={saving} onChange={(event) => setLabel(event.target.value)} /></label>}
       {(element.type === 'image' || element.type === 'token') && <label><span className="field-label">IMAGE / URL</span><input value={image} disabled={saving} onChange={(event) => setImage(event.target.value)} /></label>}
-      <label><span className="field-label">COULEUR</span><div className="color-edit"><input type="color" value={color} disabled={saving} onChange={(event) => setColor(event.target.value)} /><input value={color} disabled={saving} onChange={(event) => setColor(event.target.value)} /></div></label>
+      {isGauge && <>
+        <label><span className="field-label">FORME</span><select value={shape} disabled={saving} onChange={(event) => setShape(event.target.value === 'bar' ? 'bar' : 'round')}><option value="round">Rond</option><option value="bar">Barre</option></select></label>
+        <div className="element-dimensions gauge-dimensions">
+          <label><span className="field-label">TRONÇONS</span><input type="number" min={1} max={GAUGE_MAX_SEGMENTS} value={segments} disabled={saving} onChange={(event) => { const next = Math.max(1, Math.min(GAUGE_MAX_SEGMENTS, Math.round(Number(event.target.value)) || 1)); setSegments(next); setFilled((current) => Math.min(current, next)); }} /></label>
+          <label><span className="field-label">TRONÇONS REMPLIS</span><input type="number" min={0} max={segments} value={filled} disabled={saving} onChange={(event) => setFilled(Math.max(0, Math.min(segments, Math.round(Number(event.target.value)) || 0)))} /></label>
+        </div>
+        <p className="element-resize-tip">Sur le board, cliquez sur les tronçons pour les remplir les uns après les autres ; cliquez sur le dernier tronçon rempli pour le vider.</p>
+      </>}
+      <label><span className="field-label">{isGauge ? 'COULEUR DES TRONÇONS REMPLIS' : 'COULEUR'}</span><div className="color-edit"><input type="color" value={color} disabled={saving} onChange={(event) => setColor(event.target.value)} /><input value={color} disabled={saving} onChange={(event) => setColor(event.target.value)} /></div></label>
+      {isGauge && <label><span className="field-label">COULEUR DE FOND</span><div className="color-edit"><input type="color" value={fillColor} disabled={saving} onChange={(event) => setFillColor(event.target.value)} /><input value={fillColor} disabled={saving} onChange={(event) => setFillColor(event.target.value)} /></div></label>}
       <div className="element-dimensions">
         <label><span className="field-label">POSITION X</span><input type="number" value={x} disabled={saving || locked} onChange={(event) => setX(Number(event.target.value))} /></label>
         <label><span className="field-label">POSITION Y</span><input type="number" value={y} disabled={saving || locked} onChange={(event) => setY(Number(event.target.value))} /></label>

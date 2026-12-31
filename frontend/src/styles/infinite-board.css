@@ -42,3 +42,4 @@
 .selected-element-open > svg { flex: 0 0 auto; color: #777d8d; }
 .selected-element-open:hover > svg { color: #d8c9f5; transform: translateX(2px); }
 @media (max-width: 620px) { .element-dimensions { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.gauge-dimensions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
