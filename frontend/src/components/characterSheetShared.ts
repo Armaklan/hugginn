@@ -2,6 +2,9 @@ import type { Character, User } from '../types';
 
 export type CharacterSheetMode = 'read' | 'edit';
 
+/** Délai d'inactivité (ms) avant l'enregistrement automatique d'une saisie en mode édition. */
+export const AUTO_SAVE_DEBOUNCE_MS = 1000;
+
 export interface CharacterSheetSharedProps {
   character: Character;
   onClose: () => void;

@@ -1,4 +1,4 @@
-import { Fragment, Suspense, lazy, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, Suspense, lazy, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Dices, ImagePlus, Plus, Trash2, X } from 'lucide-react';
 import {
   evaluateSheet, getResourceColors, listSheetElements, resolveActionRoll, resolveRollExpression, resolveTableRowRoll,
@@ -10,7 +10,7 @@ import type {
 } from '../types';
 import { readAvatarFile } from '../avatarImage';
 import { groupSectionsByTab } from '../characterSheetTabs';
-import type { CharacterSheetSharedProps } from './characterSheetShared';
+import { AUTO_SAVE_DEBOUNCE_MS, type CharacterSheetSharedProps } from './characterSheetShared';
 import { ModalShell } from './ModalShell';
 import CharacterOwnerButton from './CharacterOwnerButton';
 import CharacterHeaderActions from './CharacterHeaderActions';
@@ -28,7 +28,8 @@ const RichTextEditor = lazy(() => import('./RichTextEditor'));
 function ScalarInput({ element, value, onChange, id, label, disabled = false }: {
   element: SheetColumnElement;
   value: unknown;
-  onChange: (value: SheetScalar) => void;
+  /** `immediate` vaut true pour les contrôles discrets (select, case) : sauvegardés sans attendre le debounce. */
+  onChange: (value: SheetScalar, immediate?: boolean) => void;
   id?: string;
   label: string;
   disabled?: boolean;
@@ -37,7 +38,7 @@ function ScalarInput({ element, value, onChange, id, label, disabled = false }: 
     const selected = element.options.findIndex((option) => option.value === value);
     return <select id={id} aria-label={label} disabled={disabled} value={Math.max(0, selected)} onChange={(event) => {
       const option = element.options[Number(event.target.value)];
-      if (option) onChange(option.value);
+      if (option) onChange(option.value, true);
     }}>{element.options.map((option, index) => <option key={`${typeof option.value}:${String(option.value)}`} value={index}>{option.label}</option>)}</select>;
   }
   if (element.type === 'number') {
@@ -46,7 +47,7 @@ function ScalarInput({ element, value, onChange, id, label, disabled = false }: 
       onChange={(event) => onChange(event.target.value === '' ? 0 : Number(event.target.value))} />;
   }
   if (element.type === 'boolean') {
-    return <input id={id} aria-label={label} disabled={disabled} className="dynamic-boolean" type="checkbox" checked={value === true} onChange={(event) => onChange(event.target.checked)} />;
+    return <input id={id} aria-label={label} disabled={disabled} className="dynamic-boolean" type="checkbox" checked={value === true} onChange={(event) => onChange(event.target.checked, true)} />;
   }
   const text = typeof value === 'string' ? value : '';
   if (element.type === 'longtext') {
@@ -61,7 +62,7 @@ function ScalarInput({ element, value, onChange, id, label, disabled = false }: 
 function TableEditor({ element, value, onChange, disabled = false, onRollRow }: {
   element: Extract<SheetElement, { type: 'table' }>;
   value: unknown;
-  onChange: (rows: SheetRow[]) => void;
+  onChange: (rows: SheetRow[], immediate?: boolean) => void;
   disabled?: boolean;
   /** Jet de dés par ligne : résout l'expression avec les valeurs de la ligne. */
   onRollRow?: (row: SheetRow, rowIndex: number) => void;
@@ -81,11 +82,11 @@ function TableEditor({ element, value, onChange, disabled = false, onRollRow }: 
     });
   }, [rows.length]);
 
-  const updateCell = (rowIndex: number, columnId: string, cellValue: SheetScalar) => {
+  const updateCell = (rowIndex: number, columnId: string, cellValue: SheetScalar, immediate = false) => {
     if (disabled) return;
     const next = copy(rows);
     next[rowIndex] = { ...next[rowIndex], [columnId]: cellValue };
-    onChange(next);
+    onChange(next, immediate);
   };
   const toggleRow = (rowIndex: number) => {
     setExpandedRows((current) => {
@@ -98,11 +99,11 @@ function TableEditor({ element, value, onChange, disabled = false, onRollRow }: 
   const addRow = () => {
     if (disabled || rows.length >= element.maxRows) return;
     const row = Object.fromEntries(element.columns.map((column) => [column.id, copy(column.default)])) as SheetRow;
-    onChange([...copy(rows), row]);
+    onChange([...copy(rows), row], true);
   };
   const removeRow = (rowIndex: number) => {
     if (disabled || rows.length <= element.minRows) return;
-    onChange(rows.filter((_, index) => index !== rowIndex));
+    onChange(rows.filter((_, index) => index !== rowIndex), true);
     setExpandedRows((current) => {
       const next = new Set<number>();
       for (const index of current) {
@@ -140,7 +141,7 @@ function TableEditor({ element, value, onChange, disabled = false, onRollRow }: 
               <ChevronDown className="dynamic-table-detail-chevron" size={14} />
             </button></td>}
             {mainColumns.map((column) => <td key={column.id}>
-              <ScalarInput element={column} disabled={disabled} value={row[column.id]} label={`${column.label}, ligne ${rowIndex + 1}`} onChange={(cellValue) => updateCell(rowIndex, column.id, cellValue)} />
+              <ScalarInput element={column} disabled={disabled} value={row[column.id]} label={`${column.label}, ligne ${rowIndex + 1}`} onChange={(cellValue, immediate) => updateCell(rowIndex, column.id, cellValue, immediate)} />
             </td>)}
             {hasRoll && <td><button type="button" className="icon-button tiny" title={`${element.roll!.label} : ${element.roll!.expression}`} aria-label={`${element.roll!.label}, ligne ${rowIndex + 1}`} onClick={() => onRollRow!(row, rowIndex)}><Dices size={14} /></button></td>}
             {!disabled && <td><button type="button" className="icon-button tiny danger" title="Supprimer la ligne" aria-label={`Supprimer la ligne ${rowIndex + 1}`} disabled={rows.length <= element.minRows} onClick={() => removeRow(rowIndex)}><Trash2 size={13} /></button></td>}
@@ -150,7 +151,7 @@ function TableEditor({ element, value, onChange, disabled = false, onRollRow }: 
               <span className="dynamic-table-detail-label">{column.label}{column.required ? ' *' : ''}</span>
               {disabled && column.type !== 'longtext' ? <div className="dynamic-table-detail-value">{displayValue(column, row[column.id]) || '—'}</div> : <ScalarInput
                 element={column} disabled={disabled} value={row[column.id]} label={`${column.label}, détail ligne ${rowIndex + 1}`}
-                onChange={(cellValue) => updateCell(rowIndex, column.id, cellValue)} />}
+                onChange={(cellValue, immediate) => updateCell(rowIndex, column.id, cellValue, immediate)} />}
             </div>)}</div></td>}
           </tr>}
         </Fragment>;
@@ -170,7 +171,6 @@ export default function DynamicCharacterModal({
   const [draft, setDraft] = useState<SheetValues>(() => copy(initialValues));
   const [draftAvatar, setDraftAvatar] = useState(character.avatar);
   const [draftStates, setDraftStates] = useState<string[]>(() => (Array.isArray(character.states) ? character.states : []));
-  const [saving, setSaving] = useState(false);
   const [resourceSaving, setResourceSaving] = useState<string | null>(null);
   const [avatarSaving, setAvatarSaving] = useState(false);
   const [stateSaving, setStateSaving] = useState(false);
@@ -187,11 +187,97 @@ export default function DynamicCharacterModal({
   const dirtyRef = useRef(false);
   const characterIdRef = useRef(character.id);
   const avatarInputRef = useRef<HTMLInputElement>(null);
-  const busy = saving || resourceSaving !== null || avatarSaving || stateSaving;
+  const busy = resourceSaving !== null || avatarSaving || stateSaving;
+  // Sauvegarde automatique en mode édition : les saisies sont regroupées dans
+  // un contexte capturé (personnage, callback de sauvegarde, schéma et base de
+  // validation) puis envoyées par patchs partiels, sans écraser les autres
+  // champs. Le contexte capturé garantit qu'un changement de personnage ou une
+  // fermeture ne perd ni ne mal route les valeurs en attente.
+  const autoSaveTimerRef = useRef<number | undefined>(undefined);
+  const pendingAutoSaveRef = useRef<{
+    characterId: string;
+    save: CharacterSheetSharedProps['onSave'];
+    sheet: CharacterSheet;
+    base: SheetValues;
+    entries: Map<string, SheetValues[string]>;
+  } | null>(null);
+  // Les envois sont sérialisés pour préserver l'ordre des saisies.
+  const autoSaveChainRef = useRef<Promise<void>>(Promise.resolve());
+
+  const flushAutoSave = useCallback((): Promise<void> => {
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = undefined;
+    }
+    const pending = pendingAutoSaveRef.current;
+    if (!pending || pending.entries.size === 0) return Promise.resolve();
+    pendingAutoSaveRef.current = null;
+    const run = async () => {
+      const entries = [...pending.entries];
+      const patch: SheetValues = {};
+      let validationError = '';
+      try {
+        const candidate = { ...pending.base, ...Object.fromEntries(entries) };
+        const validated = validateSheetValues(pending.sheet, candidate, { base: pending.base });
+        for (const [id] of entries) patch[id] = validated[id];
+      } catch {
+        // Repli champ par champ : une valeur invalide (champ requis vide, hors
+        // bornes…) n'empêche pas les autres modifications d'être enregistrées.
+        for (const [id, value] of entries) {
+          try { patch[id] = validateSheetValues(pending.sheet, { [id]: value }, { base: pending.base })[id]; }
+          catch (cause) { if (!validationError) validationError = errorMessage(cause); }
+        }
+      }
+      if (Object.keys(patch).length > 0) {
+        try {
+          await pending.save({ values: patch });
+          // Reflète les valeurs validées (bornes, ressources plafonnées) sans
+          // écraser une saisie plus récente encore en attente.
+          setDraft((current) => {
+            const pendingEntries = pendingAutoSaveRef.current?.entries;
+            const next = { ...current };
+            for (const [id, value] of Object.entries(patch)) {
+              if (!pendingEntries?.has(id)) next[id] = value;
+            }
+            return next;
+          });
+        } catch (cause) {
+          // Remet en attente pour une nouvelle tentative (prochaine saisie,
+          // « Terminer » ou fermeture), sans écraser une saisie plus récente.
+          const latest = pendingAutoSaveRef.current;
+          if (!latest) pendingAutoSaveRef.current = { ...pending, entries: new Map(entries) };
+          else if (latest.characterId === pending.characterId) {
+            for (const [id, value] of entries) if (!latest.entries.has(id)) latest.entries.set(id, value);
+          }
+          setError(errorMessage(cause));
+          return;
+        }
+      }
+      setError(validationError);
+      if (!pendingAutoSaveRef.current) dirtyRef.current = false;
+    };
+    autoSaveChainRef.current = autoSaveChainRef.current.then(run, run);
+    return autoSaveChainRef.current;
+  }, []);
+
+  const scheduleAutoSave = (id: string, value: SheetValues[string], immediate = false) => {
+    if (pendingAutoSaveRef.current && pendingAutoSaveRef.current.characterId !== character.id) void flushAutoSave();
+    if (!pendingAutoSaveRef.current) {
+      pendingAutoSaveRef.current = { characterId: character.id, save: onSave, sheet, base: copy(initialValues), entries: new Map() };
+    }
+    pendingAutoSaveRef.current.entries.set(id, value);
+    if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+    if (immediate) { void flushAutoSave(); return; }
+    autoSaveTimerRef.current = window.setTimeout(() => { void flushAutoSave(); }, AUTO_SAVE_DEBOUNCE_MS);
+  };
+
+  // Les valeurs en attente partent aussi à la fermeture ou au démontage.
+  useEffect(() => () => { void flushAutoSave(); }, [flushAutoSave]);
 
   useEffect(() => {
     if (characterIdRef.current !== character.id) {
       characterIdRef.current = character.id;
+      void flushAutoSave();
       dirtyRef.current = false;
       setDraft(copy(initialValues));
       setDraftAvatar(character.avatar);
@@ -236,10 +322,11 @@ export default function DynamicCharacterModal({
     catch (cause) { return { result: null, error: errorMessage(cause) }; }
   }, [sheet, draft, draftStates]);
 
-  const update = (id: string, value: SheetValues[string]) => {
+  const update = (id: string, value: SheetValues[string], immediate = false) => {
     if (mode !== 'edit' || !canEdit) return;
     dirtyRef.current = true;
     setDraft((current) => ({ ...current, [id]: value }));
+    scheduleAutoSave(id, value, immediate);
   };
 
   const runRoll = (expression: string) => {
@@ -271,20 +358,11 @@ export default function DynamicCharacterModal({
     } catch (cause) { setParamError(errorMessage(cause)); }
   };
 
-  /**
-   * Applique / retire un état. En lecture, la bascule est enregistrée
-   * aussitôt (comme les boutons de ressource) ; en édition, elle rejoint le
-   * brouillon et part à l'enregistrement du formulaire.
-   */
+  /** Applique / retire un état : la bascule est enregistrée aussitôt, en lecture comme en édition. */
   const toggleState = async (stateId: string) => {
     if (!canEdit || busy) return;
     const current = draftStates;
     const next = current.includes(stateId) ? current.filter((id) => id !== stateId) : [...current, stateId];
-    if (mode === 'edit') {
-      dirtyRef.current = true;
-      setDraftStates(next);
-      return;
-    }
     dirtyRef.current = true;
     setStateSaving(true);
     setError('');
@@ -300,31 +378,19 @@ export default function DynamicCharacterModal({
     }
   };
 
-  const cancelEdit = () => {
+  /** Quitte le mode édition : les saisies en attente partent immédiatement. */
+  const finishEdit = () => {
+    void flushAutoSave();
     dirtyRef.current = false;
-    setDraft(copy(initialValues));
-    setDraftAvatar(character.avatar);
-    setDraftStates(Array.isArray(character.states) ? character.states : []);
-    setError('');
     onExitEdit();
   };
 
-  const save = async () => {
-    if (saving || mode !== 'edit' || !canEdit) return;
-    setSaving(true);
-    setError('');
-    try {
-      const values = validateSheetValues(sheet, draft, { base: initialValues });
-      await onSave({ values, states: draftStates, ...(draftAvatar !== character.avatar ? { avatar: draftAvatar } : {}) });
-      dirtyRef.current = false;
-      setDraft(values);
-      onExitEdit();
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally { setSaving(false); }
+  const requestClose = () => {
+    void flushAutoSave();
+    onClose();
   };
 
-  /** Avatar : en édition il rejoint le brouillon, en lecture il est sauvegardé aussitôt. */
+  /** Avatar : sauvegardé aussitôt, en lecture comme en édition. */
   const changeAvatar = async (file: File | undefined) => {
     if (!file || !canEdit || busy) return;
     setDragActive(false);
@@ -333,12 +399,6 @@ export default function DynamicCharacterModal({
       dataUrl = await readAvatarFile(file);
     } catch (cause) {
       setError(errorMessage(cause));
-      return;
-    }
-    if (mode === 'edit') {
-      dirtyRef.current = true;
-      setDraftAvatar(dataUrl);
-      setError('');
       return;
     }
     const previous = draftAvatar;
@@ -422,11 +482,11 @@ export default function DynamicCharacterModal({
 
   // Nom éditable directement dans le header de la popup (mode édition).
   const headerNameEditor = mode === 'edit' && canEdit && nameElement ? (
-    nameElement.type === 'select' ? <select className="modal-title-input" aria-label="Nom du personnage" disabled={saving}
+    nameElement.type === 'select' ? <select className="modal-title-input" aria-label="Nom du personnage"
       value={Math.max(0, nameElement.options.findIndex((option) => option.value === draft[nameId!]))}
-      onChange={(event) => { const option = nameElement.options[Number(event.target.value)]; if (option) update(nameId!, option.value); }}>
+      onChange={(event) => { const option = nameElement.options[Number(event.target.value)]; if (option) update(nameId!, option.value, true); }}>
       {nameElement.options.map((option, index) => <option key={`${typeof option.value}:${String(option.value)}`} value={index}>{option.label}</option>)}
-    </select> : <input className="modal-title-input" aria-label="Nom du personnage" type="text" disabled={saving}
+    </select> : <input className="modal-title-input" aria-label="Nom du personnage" type="text"
       value={typeof draftName === 'string' ? draftName : ''}
       maxLength={nameElement.type === 'text' || nameElement.type === 'longtext' ? nameElement.maxLength : 200}
       onChange={(event) => update(nameId!, event.target.value)} />
@@ -448,7 +508,7 @@ export default function DynamicCharacterModal({
           {canEdit && <button type="button" className="resource-step-button" aria-label={`${element.label} plus 1`} disabled={resourceSaving !== null || atMax} onClick={() => void stepResource(element, 1)}>+</button>}
           {canEdit && <button type="button" className="resource-step-button resource-step-5" aria-label={`${element.label} plus 5`} disabled={resourceSaving !== null || atMax} onClick={() => void stepResource(element, 5)}>+5</button>}
         </> : <>
-          <input id={inputId} aria-label={`${element.label} actuels`} type="number" min={element.min} max={max ?? undefined} disabled={saving} value={current}
+          <input id={inputId} aria-label={`${element.label} actuels`} type="number" min={element.min} max={max ?? undefined} value={current}
             onChange={(event) => update(element.id, { current: event.target.value === '' ? 0 : Number(event.target.value) })} />
           {max !== null && <span>/ {max}</span>}
         </>}
@@ -469,7 +529,7 @@ export default function DynamicCharacterModal({
       </div>
       {element.type === 'computed' ? <output className="dynamic-computed" aria-label={element.label}>{evaluation.result?.computed[element.id] ?? '—'}</output>
         : element.type === 'resource' ? renderResourceControl(element, inputId)
-        : element.type === 'table' ? <TableEditor key={`${character.id}-${element.id}`} element={element} disabled={mode === 'read'} value={value} onChange={(rows) => update(element.id, rows)}
+        : element.type === 'table' ? <TableEditor key={`${character.id}-${element.id}`} element={element} disabled={mode === 'read'} value={value} onChange={(rows, immediate) => update(element.id, rows, immediate)}
           onRollRow={element.roll ? (row) => {
             try {
               onRoll(resolveTableRowRoll(element.roll!.expression, element, row, sheet, draft, draftStates));
@@ -477,7 +537,7 @@ export default function DynamicCharacterModal({
             } catch (cause) { setError(errorMessage(cause)); }
           } : undefined}
         />
-        : <ScalarInput id={inputId} element={element} disabled={mode === 'read' || saving} value={value} label={element.label} onChange={(next) => update(element.id, next)} />}
+        : <ScalarInput id={inputId} element={element} disabled={mode === 'read'} value={value} label={element.label} onChange={(next, immediate) => update(element.id, next, immediate)} />}
       {element.description && <small className="dynamic-field-description">{element.description}</small>}
     </div>;
   };
@@ -487,7 +547,7 @@ export default function DynamicCharacterModal({
     <div className="dynamic-section-grid" style={{ gridTemplateColumns: `repeat(${section.columns}, minmax(0, 1fr))` }}>{elements.map((element) => renderElement(element, section))}</div>
   </section>)}</div>;
 
-  return <ModalShell title={displayName} titleContent={headerNameEditor} eyebrow={character.templateName || sheet.name} onClose={busy ? () => undefined : onClose} wide
+  return <ModalShell title={displayName} titleContent={headerNameEditor} eyebrow={character.templateName || sheet.name} onClose={busy ? () => undefined : requestClose} wide
     headerActions={<><CharacterHeaderActions characterId={character.id} roomId={roomId} mode={mode} canEdit={canEdit} busy={busy} onStartEdit={onStartEdit} onPopoutError={onPopoutError} />
       {canAssign && onAssignOwner && <CharacterOwnerButton character={character} users={assignableUsers} loading={assignableUsersLoading} onAssign={onAssignOwner} />}
       {canEdit && sheetStates.length > 0 && <button type="button" className="secondary-button compact character-state-apply-button"
@@ -575,11 +635,11 @@ export default function DynamicCharacterModal({
     </div>}
     <footer className="modal-footer">
       {mode === 'edit' ? <>
-        <button type="button" className="text-button" disabled={saving} onClick={cancelEdit}>Annuler</button>
-        <button type="button" className="primary-button" disabled={saving || Boolean(evaluation.error)} onClick={save}><Check size={15} />{saving ? 'Enregistrement…' : 'Enregistrer les modifications'}</button>
+        <span>Modifications enregistrées automatiquement</span>
+        <button type="button" className="primary-button" onClick={finishEdit}><Check size={15} />Terminer</button>
       </> : <>
         <span />
-        <button type="button" className="text-button" onClick={onClose}>Fermer</button>
+        <button type="button" className="text-button" onClick={requestClose}>Fermer</button>
       </>}
     </footer>
   </ModalShell>;

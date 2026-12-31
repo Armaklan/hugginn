@@ -201,7 +201,7 @@ test('les libellés de mode sont retirés et Éditer est placé dans le header d
   }
 });
 
-test('annuler le mode édition restaure les valeurs et revient en lecture', async () => {
+test('les modifications en édition sont enregistrées automatiquement et « Terminer » revient en lecture', async () => {
   const saves = [];
   const view = await render(modal(makeCharacter(false), { onSave: async (patch) => { saves.push(patch); } }));
   await startEdit(view);
@@ -210,13 +210,19 @@ test('annuler le mode édition restaure les valeurs et revient en lecture', asyn
   await act(async () => {
     Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(dex, '3');
     dex.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
   });
   assert.equal(dex.value, '3');
-  const cancel = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent === 'Annuler');
-  await act(async () => { cancel.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
-  assert.equal(dex.value, '1');
-  assert.equal(dex.disabled, true);
-  assert.equal(saves.length, 0);
+  // Contrôle discret (select) : enregistré aussitôt, sans bouton « Enregistrer ».
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0].values.dex, 12);
+  assert.equal([...view.container.querySelectorAll('.modal-footer button')].some((button) => button.textContent.includes('Enregistrer')), false);
+  const finish = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent.includes('Terminer'));
+  assert.ok(finish, 'bouton Terminer présent à la place d’Enregistrer/Annuler');
+  await act(async () => { finish.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+  assert.equal(dex.disabled, true, 'retour en lecture');
+  assert.ok(view.container.querySelector('.modal-header .character-edit-button'));
+  assert.equal(saves.length, 1, 'aucun envoi supplémentaire sans nouvelle modification');
   await view.unmount();
 });
 
@@ -375,10 +381,11 @@ test('un niveau modifié et un détail rich text replié sont sauvegardés', asy
   assert.equal(view.container.querySelector('.dynamic-table-detail-row').hidden, true);
   assert.equal(view.container.querySelector('.dynamic-table-detail-row textarea'), null);
 
-  const save = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent.includes('Enregistrer'));
+  // « Terminer » déclenche l'envoi immédiat des saisies en attente (debounce).
+  const finish = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent.includes('Terminer'));
   await act(async () => {
-    save.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
-    await Promise.resolve(); await Promise.resolve();
+    finish.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
   });
   assert.equal(saves.length, 1);
   assert.deepEqual(saves[0].values.competences, [
@@ -406,34 +413,34 @@ test('la sélection d12 alimente le jet et la sauvegarde typée', async () => {
   const action = [...view.container.querySelectorAll('button')].find((button) => button.textContent.includes('Initiative'));
   await act(async () => { action.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
   assert.deepEqual(rolls, ['1d12 + 1d8 + 0 + 0']);
-  const save = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent.includes('Enregistrer'));
-  await act(async () => {
-    save.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
-    await Promise.resolve(); await Promise.resolve();
-  });
+  // Le select a été enregistré aussitôt ; « Terminer » quitte l'édition sans nouvel envoi.
   assert.equal(saves.length, 1);
   assert.equal(saves[0].values.dex, 12);
   assert.equal(typeof saves[0].values.dex, 'number');
+  const finish = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent.includes('Terminer'));
+  await act(async () => { finish.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
   assert.equal(closeCalls, 0, 'la fiche reste ouverte et revient en lecture');
   assert.ok(view.container.querySelector('.modal-header .character-edit-button'));
+  assert.equal(saves.length, 1);
   await view.unmount();
 });
 
-test('une erreur de sauvegarde dynamique reste visible sans fermer la fiche', async () => {
+test('une erreur de sauvegarde automatique reste visible sans fermer la fiche', async () => {
   let closeCalls = 0;
   const view = await render(modal(makeCharacter(false), {
     onSave: async () => { throw new Error('API indisponible'); },
     onClose: () => { closeCalls += 1; },
   }));
   await startEdit(view);
-  const save = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent.includes('Enregistrer'));
+  const dex = view.container.querySelector('select[aria-label="DEX (Dextérité)"]');
   await act(async () => {
-    save.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
-    await Promise.resolve(); await Promise.resolve();
+    Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(dex, '3');
+    dex.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
   });
   assert.equal(closeCalls, 0);
   assert.equal(view.container.querySelector('[role="alert"]').textContent, 'API indisponible');
-  assert.equal(save.disabled, false);
+  assert.ok(view.container.querySelector('.dynamic-character-sheet'), 'la fiche reste ouverte');
   await view.unmount();
 });
 
@@ -455,25 +462,36 @@ test('les PV historiques sont modifiables avec − / + en lecture', async () => 
   await view.unmount();
 });
 
-test('la fiche historique attend la sauvegarde async avant de quitter l’édition', async () => {
+test('la fiche historique enregistre automatiquement les saisies en édition', async () => {
+  const saves = [];
   const legacy = {
-    id: 'legacy-async', name: 'Ancien', class: 'Rôdeur', level: 7, player: 'Armand', avatar: '/avatars/lyra.svg',
+    id: 'legacy-autosave', name: 'Ancien', class: 'Rôdeur', level: 7, player: 'Armand', avatar: '/avatars/lyra.svg',
     color: '#d7b46a', hp: 20, maxHp: 30, status: 'Prêt', stats: { FOR: 14 },
   };
-  let resolveSave;
-  let closeCalls = 0;
-  const confirmation = new Promise((resolve) => { resolveSave = resolve; });
-  const view = await render(modal(legacy, { onSave: () => confirmation, onClose: () => { closeCalls += 1; } }));
+  const view = await render(modal(legacy, { onSave: async (patch) => { saves.push(patch); } }));
   await startEdit(view);
-  const save = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent.includes('Enregistrer'));
+  const hpInput = view.container.querySelector('.hp-edit input');
   await act(async () => {
-    save.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
-    await Promise.resolve();
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(hpInput, '15');
+    hpInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    hpInput.dispatchEvent(new window.Event('change', { bubbles: true }));
   });
-  assert.equal(closeCalls, 0);
-  await act(async () => { resolveSave(); await confirmation; await Promise.resolve(); });
-  assert.equal(closeCalls, 0);
-  assert.ok(view.container.querySelector('.modal-header .character-edit-button'));
+  const statusInput = view.container.querySelector('.sheet-status-field input');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(statusInput, 'Blessé');
+    statusInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    statusInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  assert.equal(saves.length, 0, 'debounce : rien n’est envoyé pendant la frappe');
+  const finish = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent.includes('Terminer'));
+  assert.ok(finish, 'bouton Terminer présent à la place d’Enregistrer/Annuler');
+  await act(async () => {
+    finish.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  });
+  assert.equal(saves.length, 1, 'les deux saisies partent en un seul patch groupé');
+  assert.deepEqual(saves[0], { hp: 15, status: 'Blessé' });
+  assert.ok(view.container.querySelector('button[aria-label="Points de vie moins 1"]'), 'retour en lecture');
   await view.unmount();
 });
 
@@ -527,13 +545,112 @@ test('le nom ne figure que dans le header, éditable à cet endroit', async () =
     input.dispatchEvent(new window.Event('input', { bubbles: true }));
     input.dispatchEvent(new window.Event('change', { bubbles: true }));
   });
-  const save = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent.includes('Enregistrer'));
+  // Saisie texte : debounce, puis envoi immédiat au clic sur « Terminer ».
+  assert.equal(saves.length, 0);
+  const finish = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent.includes('Terminer'));
   await act(async () => {
-    save.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
-    await Promise.resolve(); await Promise.resolve();
+    finish.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
   });
   assert.equal(saves.length, 1);
   assert.equal(saves[0].values.name, 'Lyra la Brave');
+  await view.unmount();
+});
+
+test('la saisie texte part automatiquement après une pause, groupée en un seul envoi', async () => {
+  const saves = [];
+  const view = await render(modal(makeCharacter(false), { onSave: async (patch) => { saves.push(patch); } }));
+  await startEdit(view);
+  const input = view.container.querySelector('input[aria-label="Nom du personnage"]');
+  for (const value of ['L', 'Ly', 'Lyr']) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, value);
+      input.dispatchEvent(new window.Event('input', { bubbles: true }));
+      input.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+  }
+  assert.equal(saves.length, 0, 'aucun envoi pendant la frappe (debounce)');
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1300)); });
+  assert.equal(saves.length, 1, 'un seul envoi groupé après la pause');
+  assert.equal(saves[0].values.name, 'Lyr');
+  await view.unmount();
+});
+
+test('une valeur invalide n’est pas enregistrée mais ne bloque pas les autres champs', async () => {
+  const saves = [];
+  const view = await render(modal(makeCharacter(false), { onSave: async (patch) => { saves.push(patch); } }));
+  await startEdit(view);
+  const nameInput = view.container.querySelector('input[aria-label="Nom du personnage"]');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(nameInput, '');
+    nameInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    nameInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  // Le select part aussitôt avec le nom vide encore en attente : seul le champ valide est envoyé.
+  const dex = view.container.querySelector('select[aria-label="DEX (Dextérité)"]');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(dex, '3');
+    dex.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  });
+  assert.equal(saves.length, 1);
+  assert.deepEqual(Object.keys(saves[0].values), ['dex'], 'le nom requis vide n’est pas envoyé');
+  assert.equal(saves[0].values.dex, 12);
+  assert.ok(view.container.querySelector('[role="alert"]').textContent.includes('ce champ est requis'), 'erreur de validation affichée');
+  // Corriger le champ permet de l'enregistrer au tour suivant.
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(nameInput, 'Lyra');
+    nameInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    nameInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  const finish = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent.includes('Terminer'));
+  await act(async () => {
+    finish.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  });
+  assert.equal(saves.length, 2);
+  assert.equal(saves[1].values.name, 'Lyra');
+  await view.unmount();
+});
+
+test('une saisie plus récente n’est pas écrasée par l’acquittement d’un envoi en cours', async () => {
+  const saves = [];
+  let resolveFirst;
+  const firstSave = new Promise((resolve) => { resolveFirst = resolve; });
+  let call = 0;
+  const view = await render(modal(makeCharacter(false), {
+    onSave: (patch) => { saves.push(patch); call += 1; return call === 1 ? firstSave : Promise.resolve(); },
+  }));
+  await startEdit(view);
+  const nameInput = view.container.querySelector('input[aria-label="Nom du personnage"]');
+  const type = async (value) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(nameInput, value);
+      nameInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+      nameInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+  };
+  await type('L');
+  // Un select déclenche l'envoi immédiat du lot (nom + dex), qui reste en vol.
+  const dex = view.container.querySelector('select[aria-label="DEX (Dextérité)"]');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(dex, '3');
+    dex.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await Promise.resolve(); await Promise.resolve();
+  });
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0].values.name, 'L');
+  // Nouvelle frappe pendant que le premier envoi est en vol.
+  await type('Ly');
+  await act(async () => { resolveFirst(); await firstSave; await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+  assert.equal(nameInput.value, 'Ly', 'la saisie en cours n’est pas écrasée par l’envoi précédent');
+  const finish = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent.includes('Terminer'));
+  await act(async () => {
+    finish.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  });
+  assert.equal(saves.length, 2);
+  assert.equal(saves[1].values.name, 'Ly');
   await view.unmount();
 });
 

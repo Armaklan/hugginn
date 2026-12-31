@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Check, Copy, Dices, ExternalLink, Image, Link, Plus, Upload, UserPlus, X } from 'lucide-react';
 import type { BoardElement, Character, RoomState, User } from '../types';
 import { getMinimumElementSize } from '../elementInteractions';
@@ -8,7 +8,7 @@ import { ModalShell } from './ModalShell';
 import DynamicCharacterModal from './DynamicCharacterModal';
 import CharacterOwnerButton from './CharacterOwnerButton';
 import CharacterHeaderActions from './CharacterHeaderActions';
-import type { CharacterSheetMode, CharacterSheetSharedProps } from './characterSheetShared';
+import { AUTO_SAVE_DEBOUNCE_MS, type CharacterSheetMode, type CharacterSheetSharedProps } from './characterSheetShared';
 
 export { ModalShell } from './ModalShell';
 
@@ -85,14 +85,105 @@ function LegacyCharacterModal({
   const [draft, setDraft] = useState(character);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => setDraft(character), [character]);
   const readOnly = mode === 'read';
+  // Sauvegarde automatique en mode édition, comme sur la fiche dynamique :
+  // les saisies sont regroupées (debounce) puis envoyées par patchs partiels
+  // ne contenant que les champs modifiés. Le contexte capturé (personnage et
+  // callback) garantit le bon routage lors d'un changement de personnage.
+  const dirtyRef = useRef(false);
+  const characterIdRef = useRef(character.id);
+  const draftRef = useRef(character);
+  draftRef.current = draft;
+  const autoSaveTimerRef = useRef<number | undefined>(undefined);
+  const pendingAutoSaveRef = useRef<{
+    characterId: string;
+    save: CharacterSheetSharedProps['onSave'];
+    entries: Map<string, number | string>;
+  } | null>(null);
+  const autoSaveChainRef = useRef<Promise<void>>(Promise.resolve());
+
+  const flushAutoSave = useCallback((): Promise<void> => {
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = undefined;
+    }
+    const pending = pendingAutoSaveRef.current;
+    if (!pending || pending.entries.size === 0) return Promise.resolve();
+    pendingAutoSaveRef.current = null;
+    const run = async () => {
+      const patch: Partial<Character> = {};
+      const stats: Record<string, number> = {};
+      for (const [key, value] of pending.entries) {
+        if (key.startsWith('stats.')) stats[key.slice('stats.'.length)] = Number(value);
+        else if (key === 'hp' || key === 'maxHp') patch[key] = Number(value);
+        else if (key === 'status') patch.status = String(value);
+      }
+      if (Object.keys(stats).length > 0) patch.stats = stats;
+      if (Object.keys(patch).length === 0) return;
+      try {
+        await pending.save(patch);
+      } catch (cause) {
+        // Remet en attente pour une nouvelle tentative, sans écraser une saisie plus récente.
+        const latest = pendingAutoSaveRef.current;
+        if (!latest) pendingAutoSaveRef.current = { ...pending, entries: new Map(pending.entries) };
+        else if (latest.characterId === pending.characterId) {
+          for (const [key, value] of pending.entries) if (!latest.entries.has(key)) latest.entries.set(key, value);
+        }
+        setError(cause instanceof Error ? cause.message : 'Enregistrement impossible.');
+        return;
+      }
+      setError('');
+      if (!pendingAutoSaveRef.current) dirtyRef.current = false;
+    };
+    autoSaveChainRef.current = autoSaveChainRef.current.then(run, run);
+    return autoSaveChainRef.current;
+  }, []);
+
+  const scheduleAutoSave = (key: string, value: number | string) => {
+    if (pendingAutoSaveRef.current && pendingAutoSaveRef.current.characterId !== character.id) void flushAutoSave();
+    if (!pendingAutoSaveRef.current) {
+      pendingAutoSaveRef.current = { characterId: character.id, save: onSave, entries: new Map() };
+    }
+    pendingAutoSaveRef.current.entries.set(key, value);
+    if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = window.setTimeout(() => { void flushAutoSave(); }, AUTO_SAVE_DEBOUNCE_MS);
+  };
+
+  const updateField = (key: string, value: number | string) => {
+    if (mode !== 'edit' || !canEdit) return;
+    dirtyRef.current = true;
+    const current = draftRef.current;
+    const next = { ...current };
+    if (key.startsWith('stats.')) next.stats = { ...current.stats, [key.slice('stats.'.length)]: Number(value) };
+    else if (key === 'hp' || key === 'maxHp') next[key] = Number(value);
+    else if (key === 'status') next.status = String(value);
+    draftRef.current = next;
+    setDraft(next);
+    scheduleAutoSave(key, value);
+  };
+
+  // Les valeurs en attente partent aussi à la fermeture ou au démontage.
+  useEffect(() => () => { void flushAutoSave(); }, [flushAutoSave]);
+
+  useEffect(() => {
+    if (characterIdRef.current !== character.id) {
+      characterIdRef.current = character.id;
+      void flushAutoSave();
+      dirtyRef.current = false;
+    }
+    // Ne pas écraser la saisie en cours avec une diffusion entrante.
+    if (!dirtyRef.current) {
+      draftRef.current = character;
+      setDraft(character);
+    }
+  }, [character]);
 
   const stepHp = async (delta: number) => {
     if (mode !== 'read' || !canEdit || saving) return;
     const next = Math.min(draft.maxHp, Math.max(0, draft.hp + delta));
     if (next === draft.hp) return;
     const previous = draft.hp;
+    dirtyRef.current = true;
     setSaving(true);
     setError('');
     setDraft((current) => ({ ...current, hp: next }));
@@ -100,28 +191,22 @@ function LegacyCharacterModal({
     catch (cause) {
       setDraft((current) => ({ ...current, hp: previous }));
       setError(cause instanceof Error ? cause.message : 'Modification impossible.');
-    } finally { setSaving(false); }
+    } finally { dirtyRef.current = false; setSaving(false); }
   };
 
-  const save = async () => {
-    if (saving || mode !== 'edit' || !canEdit) return;
-    setSaving(true);
-    setError('');
-    try {
-      await onSave({ hp: Number(draft.hp), maxHp: Number(draft.maxHp), status: draft.status, stats: draft.stats });
-      onExitEdit();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Enregistrement impossible.');
-    } finally { setSaving(false); }
-  };
-
-  const cancelEdit = () => {
-    setDraft(character);
-    setError('');
+  /** Quitte le mode édition : les saisies en attente partent immédiatement. */
+  const finishEdit = () => {
+    void flushAutoSave();
+    dirtyRef.current = false;
     onExitEdit();
   };
 
-  return <ModalShell title={draft.name} eyebrow={`NIVEAU ${draft.level} · ${draft.class.toUpperCase()}`} onClose={saving ? () => undefined : onClose} wide
+  const requestClose = () => {
+    void flushAutoSave();
+    onClose();
+  };
+
+  return <ModalShell title={draft.name} eyebrow={`NIVEAU ${draft.level} · ${draft.class.toUpperCase()}`} onClose={saving ? () => undefined : requestClose} wide
     headerActions={<><CharacterHeaderActions characterId={character.id} roomId={roomId} mode={mode} canEdit={canEdit} busy={saving} onStartEdit={onStartEdit} onPopoutError={onPopoutError} />
       {canAssign && onAssignOwner && <CharacterOwnerButton character={character} users={assignableUsers} loading={assignableUsersLoading} onAssign={onAssignOwner} />}</>}>
     <div className="character-sheet">
@@ -137,23 +222,23 @@ function LegacyCharacterModal({
               {canEdit && <button type="button" className="resource-step-button" aria-label="Points de vie moins 1" disabled={saving || draft.hp <= 0} onClick={() => void stepHp(-1)}>−</button>}
               <output className="dynamic-resource-value" aria-label="Points de vie actuels">{draft.hp} <span>/ {draft.maxHp}</span></output>
               {canEdit && <button type="button" className="resource-step-button" aria-label="Points de vie plus 1" disabled={saving || draft.hp >= draft.maxHp} onClick={() => void stepHp(1)}>+</button>}
-            </div> : <div className="hp-edit"><input type="number" min="0" disabled={saving} value={draft.hp} onChange={(event) => setDraft({ ...draft, hp: Number(event.target.value) })} /><span>/</span><input type="number" min="1" disabled={saving} value={draft.maxHp} onChange={(event) => setDraft({ ...draft, maxHp: Number(event.target.value) })} /></div>}
+            </div> : <div className="hp-edit"><input type="number" min="0" value={draft.hp} onChange={(event) => updateField('hp', event.target.value)} /><span>/</span><input type="number" min="1" value={draft.maxHp} onChange={(event) => updateField('maxHp', event.target.value)} /></div>}
             <div className="sheet-hp-track"><span style={{ width: `${Math.max(0, Math.min(100, draft.hp / Math.max(1, draft.maxHp) * 100))}%`, background: draft.color }} /></div>
           </div>
-          <label className="sheet-status-field"><span className="field-label">ÉTAT</span><input disabled={readOnly || saving} value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value })} /></label>
+          <label className="sheet-status-field"><span className="field-label">ÉTAT</span><input disabled={readOnly} value={draft.status} onChange={(event) => updateField('status', event.target.value)} /></label>
         </div>
-        <div className="stats-grid">{Object.entries(draft.stats).map(([stat, value]) => <label key={stat}><span>{stat}</span><input type="number" disabled={readOnly || saving} value={value} onChange={(event) => setDraft({ ...draft, stats: { ...draft.stats, [stat]: Number(event.target.value) } })} /><small>{Math.floor((value - 10) / 2) >= 0 ? '+' : ''}{Math.floor((value - 10) / 2)}</small></label>)}</div>
+        <div className="stats-grid">{Object.entries(draft.stats).map(([stat, value]) => <label key={stat}><span>{stat}</span><input type="number" disabled={readOnly} value={value} onChange={(event) => updateField(`stats.${stat}`, event.target.value)} /><small>{Math.floor((value - 10) / 2) >= 0 ? '+' : ''}{Math.floor((value - 10) / 2)}</small></label>)}</div>
         {error && <p className="dynamic-sheet-error" role="alert">{error}</p>}
         {!canEdit && mode === 'read' && <div className="sheet-note"><p>Vous n’êtes pas associé à ce personnage : aucune modification n’est autorisée.</p></div>}
       </div>
     </div>
     <footer className="modal-footer">
       {mode === 'edit' ? <>
-        <button type="button" className="text-button" disabled={saving} onClick={cancelEdit}>Annuler</button>
-        <button type="button" className="primary-button" disabled={saving} onClick={save}><Check size={15} />{saving ? 'Enregistrement…' : 'Enregistrer les modifications'}</button>
+        <span>Modifications enregistrées automatiquement</span>
+        <button type="button" className="primary-button" onClick={finishEdit}><Check size={15} />Terminer</button>
       </> : <>
         <span />
-        <button type="button" className="text-button" onClick={onClose}>Fermer</button>
+        <button type="button" className="text-button" onClick={requestClose}>Fermer</button>
       </>}
     </footer>
   </ModalShell>;

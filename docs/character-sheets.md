@@ -283,7 +283,7 @@ Un template peut déclarer des **`states`** : des états qu'on applique ou retir
 - `modifiers[].target` désigne un élément **numérique** (`number`, `select` à valeurs numériques ou à `optionsFrom`, `boolean`, `computed`, `resource`) ; `delta` est le modificateur ajouté à sa valeur résolue tant que l'état est actif. Les deltas de plusieurs états actifs **se cumulent**.
 - Les états agissent comme un **filtre sur l'évaluation** : les valeurs stockées ne changent jamais. Les formules (`computed`, maximums de ressources), les jets (éléments, actions, lignes de table) et le résumé (liste des personnages) reflètent les modificateurs — retirer l'état rétablit tout. Exemple Fabula : **Affaibli** (`pui -2`) fait passer `pv.max = niveau + 5 * pui + bonus_pv` de 45 à 35.
 - Pour une ressource ciblée, le modificateur s'applique à sa valeur **courante** (`pv`, `pv.current`), pas directement à son maximum — mais une formule de maximum qui référence la cible en hérite.
-- Dans la fiche, les états actifs apparaissent en **tags en haut de la fiche** (avec le détail de leurs modificateurs), chacun portant une petite **croix** pour le retirer. Un bouton **Ajouter un état**, placé dans l'en-tête à côté d'**Éditer**, ouvre une modale de choix parmi les états pas encore actifs. En lecture, ajout et retrait sont **enregistrés aussitôt** ; en édition, ils partent avec l'enregistrement du formulaire. Les états actifs sont stockés dans `states` sur le personnage (liste d'identifiants), séparément des `values`.
+- Dans la fiche, les états actifs apparaissent en **tags en haut de la fiche** (avec le détail de leurs modificateurs), chacun portant une petite **croix** pour le retirer. Un bouton **Ajouter un état**, placé dans l'en-tête à côté d'**Éditer**, ouvre une modale de choix parmi les états pas encore actifs. Ajout et retrait sont **enregistrés aussitôt**, en lecture comme en édition. Les états actifs sont stockés dans `states` sur le personnage (liste d'identifiants), séparément des `values`.
 - **Pas de règle de droit spécifique** : toute personne pouvant modifier la fiche (propriétaire ou admin) peut appliquer ou retirer n'importe quel état, y compris ceux posés par le MJ. Les états sont visibles par tous les membres de la campagne ; `gmOnly` n'est pas pris en charge sur les états.
 - À la **migration** d'un template, les états actifs qui n'existent plus dans la nouvelle version sont retirés de la fiche.
 
@@ -296,8 +296,15 @@ Un template peut déclarer des **`states`** : des états qu'on applique ou retir
 Chaque fiche s'ouvre en **mode lecture**. Le joueur associé et l'administrateur peuvent :
 
 - modifier les ressources avec les boutons **−5 / − / + / +5**, sauvegardés immédiatement sans envoyer les autres champs ;
-- changer l'**image du personnage** en cliquant dessus ou en y déposant un fichier image (PNG, JPEG, WebP ou GIF, 2 Mo maximum, réduite à 256 px) : sauvegarde immédiate en lecture, ou avec le formulaire en édition ;
-- cliquer sur **Éditer** dans l’en-tête de la fiche pour passer en mode édition, puis enregistrer ou annuler. En édition, le **nom du personnage se modifie directement dans le header** de la popup (élément désigné par `summary.name`).
+- changer l'**image du personnage** en cliquant dessus ou en y déposant un fichier image (PNG, JPEG, WebP ou GIF, 2 Mo maximum, réduite à 256 px) : sauvegarde immédiate, en lecture comme en édition ;
+- appliquer ou retirer un **état** : enregistré aussitôt, en lecture comme en édition ;
+- cliquer sur **Éditer** dans l’en-tête de la fiche pour passer en mode édition. En édition, le **nom du personnage se modifie directement dans le header** de la popup (élément désigné par `summary.name`) et **chaque modification est enregistrée automatiquement** : les saisies texte (y compris rich text) partent après une courte pause (~1 s d'inactivité), les listes déroulantes, cases à cocher et ajouts/suppressions de lignes de table partent aussitôt. Il n'y a **ni bouton « Enregistrer » ni bouton « Annuler »** : le bouton **Terminer** quitte le mode édition en envoyant immédiatement les saisies en attente, et fermer la fiche enregistre également ce qui reste en attente.
+
+Détails de l'enregistrement automatique en édition :
+
+- seuls les **champs modifiés** sont envoyés (patch partiel fusionné par le serveur sur les valeurs actuelles) : modifier un champ n'écrase pas les autres, y compris ceux modifiés simultanément par un autre membre de la table ;
+- une **valeur invalide** (champ requis vide, nombre hors bornes…) n'est pas enregistrée et affiche une erreur, sans bloquer l'enregistrement des autres champs ; la corriger permet de l'enregistrer au tour suivant ;
+- en cas d'**erreur réseau ou serveur**, la modification reste en attente et est renvoyée à la prochaine saisie, à « Terminer » ou à la fermeture ; l'erreur reste affichée dans la fiche.
 
 Un joueur non associé voit la fiche en lecture seule, sans contrôles de modification. Le serveur applique la même règle à REST et WebSocket : seul `ownerId` correspondant au compte courant, ou un administrateur, peut modifier la fiche.
 
