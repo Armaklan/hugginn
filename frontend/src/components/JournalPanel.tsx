@@ -32,7 +32,8 @@ export default function JournalPanel({ roomId, notes, userName, userColor, onCre
   };
   const [createdNote, setCreatedNote] = useState<JournalNote | null>(null);
   const [creating, setCreating] = useState(false);
-  const sorted = notes.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  // Les notes liées à une carte du tableau (kind 'card') ne poluient pas le journal.
+  const sorted = notes.filter((note) => note.kind !== 'card').slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const selected = notes.find((note) => note.id === selectedId)
     || (createdNote && createdNote.id === selectedId ? createdNote : null);
 

@@ -216,6 +216,10 @@ export function projectRoom(state, user, { sceneId = null, fullAccess = false, a
     };
   }
 
+  // Les cartes affichent le titre actuel de leur note liée ; le label stocké
+  // sert de repli lorsque la note est introuvable.
+  const noteTitles = new Map(state.notes.map((note) => [note.id, note.title]));
+
   return {
     ...base,
     sceneId: current.id,
@@ -223,6 +227,11 @@ export function projectRoom(state, user, { sceneId = null, fullAccess = false, a
     chapter: current.chapter,
     sceneVisibility: current.visibility,
     board: clone(current.board),
-    elements: clone(current.elements),
+    elements: clone(current.elements).map((element) => {
+      if (!element || element.type !== 'card') return element;
+      const title = noteTitles.get(element.data?.noteId);
+      if (title === undefined) return element;
+      return { ...element, data: { ...element.data, label: title } };
+    }),
   };
 }

@@ -5,8 +5,8 @@ export type {
   SheetSelectOption, SheetColumnElement, SheetScalar, SheetRow,
 } from '../../shared/characterSheet.js';
 
-export type ElementType = 'token' | 'image' | 'note' | 'shape' | 'text' | 'draw';
-export type Tool = 'select' | 'pan' | 'draw' | 'note' | 'text' | 'shape' | 'image';
+export type ElementType = 'token' | 'image' | 'note' | 'shape' | 'text' | 'draw' | 'card';
+export type Tool = 'select' | 'pan' | 'draw' | 'note' | 'text' | 'shape' | 'image' | 'card';
 
 export interface ElementData {
   label?: string;
@@ -23,6 +23,9 @@ export interface ElementData {
   fontSize?: number;
   align?: 'left' | 'center' | 'right';
   points?: [number, number][];
+  /** Carte : identifiants de la note liée (contenu riche) et tags affichés. */
+  noteId?: string;
+  tags?: string[];
   [key: string]: unknown;
 }
 
@@ -36,6 +39,16 @@ export interface BoardElement {
   rotation: number;
   z: number;
   data: ElementData;
+  /** Position verrouillée : ni déplacement ni redimensionnement. */
+  locked?: boolean;
+  /** Identifiant de groupe partagé par les éléments groupés ensemble (null = patch de dissociation). */
+  groupId?: string | null;
+}
+
+/** Patch unitaire appliqué à un élément, y compris en lot (elements:patch). */
+export interface ElementPatch {
+  id: string;
+  patch: Partial<BoardElement>;
 }
 
 export interface BoardBounds {
@@ -118,6 +131,8 @@ export interface JournalNote {
   author: string;
   createdAt: string;
   updatedAt: string;
+  /** 'card' pour les notes dont le contenu appartient à une carte du tableau. */
+  kind?: string;
 }
 
 export type SceneVisibility = 'public' | 'private';

@@ -159,6 +159,7 @@ function LegacyCharacterModal({
 
 export function ElementModal({ element, onClose, onSave }: { element: BoardElement; onClose: () => void; onSave: (patch: Partial<BoardElement>) => void | Promise<void> }) {
   const data = element.data as Record<string, any>;
+  const locked = element.locked === true;
   const [text, setText] = useState(String(data.text || data.label || ''));
   const [label, setLabel] = useState(String(data.label || ''));
   const [color, setColor] = useState(String(data.color || '#d7b46a'));
@@ -199,12 +200,12 @@ export function ElementModal({ element, onClose, onSave }: { element: BoardEleme
       {(element.type === 'image' || element.type === 'token') && <label><span className="field-label">IMAGE / URL</span><input value={image} disabled={saving} onChange={(event) => setImage(event.target.value)} /></label>}
       <label><span className="field-label">COULEUR</span><div className="color-edit"><input type="color" value={color} disabled={saving} onChange={(event) => setColor(event.target.value)} /><input value={color} disabled={saving} onChange={(event) => setColor(event.target.value)} /></div></label>
       <div className="element-dimensions">
-        <label><span className="field-label">POSITION X</span><input type="number" value={x} disabled={saving} onChange={(event) => setX(Number(event.target.value))} /></label>
-        <label><span className="field-label">POSITION Y</span><input type="number" value={y} disabled={saving} onChange={(event) => setY(Number(event.target.value))} /></label>
-        <label><span className="field-label">LARGEUR</span><input type="number" min={minimum.width} value={width} disabled={saving} onChange={(event) => setWidth(Number(event.target.value))} /></label>
-        <label><span className="field-label">HAUTEUR</span><input type="number" min={minimum.height} value={height} disabled={saving} onChange={(event) => setHeight(Number(event.target.value))} /></label>
+        <label><span className="field-label">POSITION X</span><input type="number" value={x} disabled={saving || locked} onChange={(event) => setX(Number(event.target.value))} /></label>
+        <label><span className="field-label">POSITION Y</span><input type="number" value={y} disabled={saving || locked} onChange={(event) => setY(Number(event.target.value))} /></label>
+        <label><span className="field-label">LARGEUR</span><input type="number" min={minimum.width} value={width} disabled={saving || locked} onChange={(event) => setWidth(Number(event.target.value))} /></label>
+        <label><span className="field-label">HAUTEUR</span><input type="number" min={minimum.height} value={height} disabled={saving || locked} onChange={(event) => setHeight(Number(event.target.value))} /></label>
       </div>
-      <p className="element-resize-tip">Vous pouvez aussi utiliser les huit poignées directement sur l’élément sélectionné.</p>
+      <p className="element-resize-tip">{locked ? 'La position de cet élément est verrouillée : déverrouillez-le depuis la barre de sélection pour modifier sa géométrie.' : 'Vous pouvez aussi utiliser les huit poignées directement sur l’élément sélectionné.'}</p>
       {saveError && <p className="element-save-error" role="alert">{saveError}</p>}
     </div>
     <footer className="modal-footer"><button type="button" className="text-button" disabled={saving} onClick={onClose}>Annuler</button><button type="button" className="primary-button" disabled={saving} onClick={save}><Check size={15} />{saving ? 'Enregistrement…' : 'Enregistrer'}</button></footer>

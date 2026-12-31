@@ -121,9 +121,103 @@ export function flush() {
 
 // --- Tableaux blancs des scènes ---------------------------------------------
 
-export function addElement(roomId, element, sceneId = null) {
+const CARD_COLOR_PATTERN = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const CARD_NOTE_ID_PATTERN = /^[a-zA-Z0-9-]{1,64}$/;
+const GEOMETRY_FIELDS = ['x', 'y', 'width', 'height', 'rotation'];
+const LOCKED_MESSAGE = 'Cet élément est verrouillé : déverrouillez-le pour modifier sa position';
+
+const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+
+/** Assainit les données d'un élément carte sans toucher aux autres champs. */
+function sanitizeCardData(data) {
+  const sanitized = data && typeof data === 'object' && !Array.isArray(data) ? { ...data } : {};
+  if (hasOwn(sanitized, 'color') && (typeof sanitized.color !== 'string' || !CARD_COLOR_PATTERN.test(sanitized.color))) {
+    delete sanitized.color;
+  }
+  if (hasOwn(sanitized, 'tags')) {
+    sanitized.tags = Array.isArray(sanitized.tags)
+      ? sanitized.tags.map((tag) => String(tag).trim().slice(0, 30)).filter(Boolean).slice(0, 8)
+      : [];
+  }
+  if (hasOwn(sanitized, 'noteId') && (typeof sanitized.noteId !== 'string' || !CARD_NOTE_ID_PATTERN.test(sanitized.noteId))) {
+    delete sanitized.noteId;
+  }
+  if (hasOwn(sanitized, 'label')) sanitized.label = String(sanitized.label).slice(0, 80);
+  return sanitized;
+}
+
+/**
+ * Garantit qu'un élément carte référence une note de kind 'card' : réutilise
+ * la note demandée si c'en est bien une, sinon en crée une nouvelle (jamais
+ * de réutilisation d'une note de journal, jamais de doublon d'id).
+ */
+function ensureCardNote(state, item, author) {
+  const requestedId = item.data?.noteId;
+  const existing = requestedId ? state.notes.find((note) => note.id === requestedId) : null;
+  let note = existing && existing.kind === 'card' ? existing : null;
+  if (!note) {
+    const now = new Date().toISOString();
+    const id = requestedId && CARD_NOTE_ID_PATTERN.test(String(requestedId)) && !existing
+      ? String(requestedId)
+      : crypto.randomUUID();
+    note = {
+      id,
+      title: String(item.data?.label ?? '').trim().slice(0, 120) || 'Nouvelle carte',
+      content: '',
+      author: String(author).trim().slice(0, 60) || 'Aventurier',
+      kind: 'card',
+      createdAt: now,
+      updatedAt: now,
+    };
+    state.notes = [...state.notes, note];
+  }
+  item.data = { ...item.data, noteId: note.id, label: note.title };
+  return item;
+}
+
+/** Vrai si le patch modifie réellement la géométrie de l'élément. */
+function patchChangesGeometry(previous, patch) {
+  for (const field of GEOMETRY_FIELDS) {
+    if (hasOwn(patch, field) && patch[field] !== previous[field]) return true;
+  }
+  if (patch.data && typeof patch.data === 'object' && hasOwn(patch.data, 'points')) {
+    return JSON.stringify(patch.data.points) !== JSON.stringify(previous.data?.points);
+  }
+  return false;
+}
+
+/**
+ * Sémantique de patch partagée par updateElement et patchElements : enforcement
+ * du verrou de position, fusion des données, groupId null -> suppression de la
+ * clé, et traitement des cartes (sanitisation du patch puis synchronisation du
+ * titre de la note liée lorsque le label change).
+ */
+function applyElementPatch(state, previous, patch) {
+  if (previous.locked === true && patch.locked !== false && patchChangesGeometry(previous, patch)) {
+    throw httpError(403, LOCKED_MESSAGE);
+  }
+  // La sanitisation précède la fusion : une valeur invalide dans le patch ne
+  // détruit pas la valeur précédente valide de la carte.
+  const patchData = previous.type === 'card' ? sanitizeCardData(patch.data) : patch.data;
+  const item = { ...previous, ...patch, id: previous.id, data: { ...previous.data, ...(patchData || {}) } };
+  if (patch.groupId === null) delete item.groupId;
+  if (item.type === 'card' && patch.data && typeof patch.data === 'object' && hasOwn(patch.data, 'label')) {
+    const note = state.notes.find((entry) => entry.id === item.data?.noteId && entry.kind === 'card');
+    if (note) {
+      note.title = String(item.data.label ?? '').trim().slice(0, 120) || 'Sans titre';
+      note.updatedAt = new Date().toISOString();
+    }
+  }
+  return item;
+}
+
+export function addElement(roomId, element, sceneId = null, author = 'Aventurier') {
   return mutateScene(roomId, sceneId, (state, scene) => {
     const item = { ...element, id: element.id || crypto.randomUUID(), z: element.z ?? scene.elements.length + 1 };
+    if (item.type === 'card') {
+      item.data = sanitizeCardData(item.data);
+      ensureCardNote(state, item, author);
+    }
     scene.elements = [...scene.elements.filter((entry) => entry.id !== item.id), item];
     scene.board = expandBoardForElement(scene.board, item);
     return clone(item);
@@ -134,19 +228,45 @@ export function updateElement(roomId, elementId, patch, sceneId = null) {
   return mutateScene(roomId, sceneId, (state, scene) => {
     const index = scene.elements.findIndex((entry) => entry.id === elementId);
     if (index === -1) throw httpError(404, 'Élément introuvable');
-    const previous = scene.elements[index];
-    const item = { ...previous, ...patch, id: previous.id, data: { ...previous.data, ...(patch.data || {}) } };
+    const item = applyElementPatch(state, scene.elements[index], patch);
     scene.elements[index] = item;
     scene.board = expandBoardForElement(scene.board, item);
     return clone(item);
   });
 }
 
+/** Applique un lot de patchs en une seule mutation (une seule revision). */
+export function patchElements(roomId, patches, sceneId = null) {
+  if (!Array.isArray(patches)) throw httpError(400, 'patches doit être un tableau');
+  return mutateScene(roomId, sceneId, (state, scene) => {
+    const updated = [];
+    for (const entry of patches.slice(0, 500)) {
+      if (!entry || typeof entry !== 'object') continue;
+      const { id, patch } = entry;
+      if (typeof id !== 'string' || !patch || typeof patch !== 'object' || Array.isArray(patch)) continue;
+      const index = scene.elements.findIndex((item) => item.id === id);
+      if (index === -1) continue;
+      const item = applyElementPatch(state, scene.elements[index], patch);
+      scene.elements[index] = item;
+      scene.board = expandBoardForElement(scene.board, item);
+      updated.push(item);
+    }
+    return updated;
+  });
+}
+
 export function deleteElement(roomId, elementId, sceneId = null) {
   return mutateScene(roomId, sceneId, (state, scene) => {
-    const exists = scene.elements.some((entry) => entry.id === elementId);
-    if (!exists) throw httpError(404, 'Élément introuvable');
+    const element = scene.elements.find((entry) => entry.id === elementId);
+    if (!element) throw httpError(404, 'Élément introuvable');
     scene.elements = scene.elements.filter((entry) => entry.id !== elementId);
+    if (element.type === 'card' && element.data?.noteId) {
+      const note = state.notes.find((entry) => entry.id === element.data.noteId && entry.kind === 'card');
+      if (note) {
+        state.notes = state.notes.filter((entry) => entry.id !== note.id);
+        return { id: elementId, deletedNoteId: note.id };
+      }
+    }
     return { id: elementId };
   });
 }
@@ -165,9 +285,41 @@ export function updateBoard(roomId, patch, sceneId = null) {
 export function replaceElements(roomId, elements, sceneId = null) {
   if (!Array.isArray(elements)) throw httpError(400, 'elements doit être un tableau');
   return mutateScene(roomId, sceneId, (state, scene) => {
-    scene.elements = clone(elements);
+    const previousById = new Map(
+      scene.elements.filter((entry) => entry && typeof entry === 'object').map((entry) => [entry.id, entry]),
+    );
+    scene.elements = elements
+      .filter((entry) => entry && typeof entry === 'object' && !Array.isArray(entry))
+      .map((entry) => {
+        const item = clone(entry);
+        const previous = previousById.get(item.id);
+        // Un élément verrouillé conserve silencieusement sa géométrie précédente.
+        if (previous && previous.locked === true && item.locked !== false) {
+          for (const field of GEOMETRY_FIELDS) item[field] = previous[field];
+          if (previous.type === 'draw' && Array.isArray(previous.data?.points)) {
+            item.data = { ...item.data, points: clone(previous.data.points) };
+          }
+        }
+        return item;
+      });
     scene.board = expandBoardForElements(scene.board, scene.elements);
-    return clone(scene.elements);
+    // Ramasse-miettes : une note carte n'est conservée que si un élément carte
+    // la référence dans au moins une scène de la campagne.
+    const referencedNoteIds = new Set();
+    for (const entry of state.scenes) {
+      for (const element of entry.elements || []) {
+        if (element && element.type === 'card' && element.data?.noteId) referencedNoteIds.add(element.data.noteId);
+      }
+    }
+    const deletedNoteIds = [];
+    state.notes = state.notes.filter((note) => {
+      if (note.kind === 'card' && !referencedNoteIds.has(note.id)) {
+        deletedNoteIds.push(note.id);
+        return false;
+      }
+      return true;
+    });
+    return { elements: clone(scene.elements), deletedNoteIds };
   });
 }
 
@@ -388,8 +540,11 @@ export function upsertNote(roomId, payload = {}, author = 'Aventurier') {
 
 export function deleteNote(roomId, noteId) {
   return mutateRoom(roomId, (state) => {
-    const exists = state.notes.some((entry) => entry.id === noteId);
-    if (!exists) throw httpError(404, 'Note introuvable');
+    const note = state.notes.find((entry) => entry.id === noteId);
+    if (!note) throw httpError(404, 'Note introuvable');
+    if (note.kind === 'card') {
+      throw httpError(400, 'Cette note est liée à une carte : supprimez la carte depuis le tableau');
+    }
     state.notes = state.notes.filter((entry) => entry.id !== noteId);
     return { id: noteId };
   });

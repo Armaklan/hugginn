@@ -114,3 +114,11 @@
   .game-panel{top:calc(8px + var(--panel-offset-mobile));right:calc(60px + var(--panel-offset-mobile));bottom:8px;left:8px;width:auto}
   .selection-float{right:56px;bottom:46px;left:12px;max-width:none}
 }
+
+/* --- Barre de sélection enrichie (verrou, z-order, groupes) --- */
+.selection-float{flex-wrap:wrap;row-gap:6px}
+.selection-float-group{display:flex;align-items:center;gap:2px;padding:2px;background:#12151c;border:1px solid #2c3140;border-radius:6px}
+.selection-float-group button{display:grid;place-items:center;width:24px;height:24px;margin:0;padding:0;color:#9296a5;background:transparent;border:0;border-radius:4px;cursor:pointer}
+.selection-float-group button:hover{color:#e8e0cd;background:#b9a0f122}
+.icon-button:disabled{opacity:.4;cursor:default}
+.icon-button:disabled:hover{color:#9296a5;background:transparent}

@@ -78,6 +78,7 @@ test('les anciens résultats personnage et élément sont conservés et les comm
 
 test('la recherche permet de basculer chaque panel et indique son état et son raccourci', () => {
   const results = buildSearchResults(room, 'panel', false, ['chat']);
+  // Six panels à raccourci : le panel Carte ne s'ouvre que depuis une carte du board.
   assert.equal(results.length, 6);
   assert.ok(results.every((result) => result.kind === 'panel' && result.action === 'toggle'));
   assert.equal(results[0].panelId, 'chat');
@@ -88,4 +89,24 @@ test('la recherche permet de basculer chaque panel et indique son état et son r
   const shortcut = buildSearchResults(room, 'F4');
   assert.equal(shortcut.length, 1);
   assert.equal(shortcut[0].panelId, 'journal');
+});
+
+test('les notes de contenu des cartes ne polluent pas les résultats du journal', () => {
+  const withCard = {
+    ...room,
+    notes: [
+      ...room.notes,
+      { id: 'note-card-1', title: 'Les runes', author: 'MJ', content: 'Contenu secret de la carte.', kind: 'card' },
+    ],
+    elements: [
+      ...room.elements,
+      { id: 'card-1', type: 'card', data: { label: 'Pierre runique', tags: ['indice', 'porte'], noteId: 'note-card-1' } },
+    ],
+  };
+  const journalResults = buildSearchResults(withCard, 'runes');
+  assert.ok(journalResults.some((result) => result.kind === 'journal' && result.id === 'note-1'));
+  assert.equal(journalResults.some((result) => result.kind === 'journal' && result.id === 'note-card-1'), false);
+  // La carte reste trouvable comme élément, par son nom ou ses tags.
+  assert.ok(buildSearchResults(withCard, 'runique').some((result) => result.kind === 'element' && result.id === 'card-1'));
+  assert.ok(buildSearchResults(withCard, 'indice').some((result) => result.kind === 'element' && result.id === 'card-1'));
 });

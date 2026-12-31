@@ -1,7 +1,7 @@
 /** Disposition personnalisable des panneaux flottants : géométrie pure et
  *  persistance locale, independantes du rendu React pour rester testables. */
 
-export type PanelId = 'chat' | 'dice' | 'characters' | 'journal' | 'scenes' | 'players';
+export type PanelId = 'chat' | 'dice' | 'characters' | 'journal' | 'scenes' | 'players' | 'card';
 
 export interface PanelRect {
   x: number;

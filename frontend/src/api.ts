@@ -1,4 +1,4 @@
-import type { AdminOverview, BoardElement, Campaign, Character, CharacterTemplate, JournalNote, RoomState, SceneSummary, SceneVisibility, User } from './types';
+import type { AdminOverview, BoardElement, Campaign, Character, CharacterTemplate, ElementPatch, JournalNote, RoomState, SceneSummary, SceneVisibility, User } from './types';
 
 const API_ROOT = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 const TOKEN_KEY = 'hugginn.session';
@@ -45,6 +45,15 @@ export const createElement = (roomId: string, element: Partial<BoardElement>, sc
 export const updateElementRequest = (roomId: string, id: string, patch: Partial<BoardElement>, sceneId?: string | null) => apiRequest<BoardElement>(withScene(`/api/rooms/${roomId}/elements/${id}`, sceneId), { method: 'PATCH', body: JSON.stringify(patch) });
 export const deleteElementRequest = (roomId: string, id: string, sceneId?: string | null) => apiRequest<{ id: string }>(withScene(`/api/rooms/${roomId}/elements/${id}`, sceneId), { method: 'DELETE' });
 export const replaceElementsRequest = (roomId: string, elements: BoardElement[], sceneId?: string | null) => apiRequest<RoomState>(withScene(`/api/rooms/${roomId}/elements`, sceneId), { method: 'PUT', body: JSON.stringify({ elements }) });
+
+/** Repli HTTP du message WebSocket elements:patch : PATCH unitaires séquentiels. */
+export const patchElementsRequest = async (roomId: string, patches: ElementPatch[], sceneId?: string | null) => {
+  const updated: BoardElement[] = [];
+  for (const { id, patch } of patches) {
+    updated.push(await updateElementRequest(roomId, id, patch, sceneId));
+  }
+  return updated;
+};
 export const updateBoardRequest = (roomId: string, patch: Partial<RoomState['board']>, sceneId?: string | null) => apiRequest<RoomState>(withScene(`/api/rooms/${roomId}/board`, sceneId), { method: 'PUT', body: JSON.stringify(patch) });
 export const rollRequest = (roomId: string, formula: string, author: string, diceColor?: string) => apiRequest(`/api/rooms/${roomId}/rolls`, { method: 'POST', body: JSON.stringify({ formula, author, ...(diceColor ? { diceColor } : {}) }) });
 

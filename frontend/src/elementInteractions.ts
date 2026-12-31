@@ -5,11 +5,13 @@ export interface Point { x: number; y: number }
 export const MIN_ELEMENT_SIZE = 24;
 export const MIN_NOTE_WIDTH = 120;
 export const MIN_NOTE_HEIGHT = 90;
+export const MIN_CARD_WIDTH = 160;
+export const MIN_CARD_HEIGHT = 100;
 
 export function getMinimumElementSize(element: Pick<BoardElement, 'type'>) {
-  return element.type === 'note'
-    ? { width: MIN_NOTE_WIDTH, height: MIN_NOTE_HEIGHT }
-    : { width: MIN_ELEMENT_SIZE, height: MIN_ELEMENT_SIZE };
+  if (element.type === 'note') return { width: MIN_NOTE_WIDTH, height: MIN_NOTE_HEIGHT };
+  if (element.type === 'card') return { width: MIN_CARD_WIDTH, height: MIN_CARD_HEIGHT };
+  return { width: MIN_ELEMENT_SIZE, height: MIN_ELEMENT_SIZE };
 }
 
 export function getDragPatch(element: BoardElement, start: Point, point: Point): Partial<BoardElement> {

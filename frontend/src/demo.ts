@@ -19,6 +19,7 @@ export function createDemoRoom(): RoomState {
       { id: 'note-runes', type: 'note', x: 1030, y: 710, width: 245, height: 154, rotation: -3, z: 6, data: { text: 'La porte est scellée.\nTrois runes à trouver avant\nque la lune ne se lève.', color: '#e7c76d', author: 'Note du MJ' } },
       { id: 'chest-1', type: 'image', x: 1260, y: 570, width: 94, height: 94, rotation: 0, z: 4, data: { image: '/assets/chest.svg', label: 'Coffre ancien', color: '#d7b46a' } },
       { id: 'label-entree', type: 'text', x: 190, y: 820, width: 220, height: 40, rotation: 0, z: 3, data: { text: 'ENTRÉE DE LA CRYPTE', color: '#c5b28a', fontSize: 15, align: 'left' } },
+      { id: 'card-runes', type: 'card', x: 1180, y: 760, width: 280, height: 170, rotation: 0, z: 7, data: { label: 'Les trois runes', color: '#9b87b8', tags: ['indice', 'porte'], noteId: 'note-card-runes' } },
     ],
     characters: [
       { id: 'lyra', name: 'Lyra Valen', class: 'Rôdeuse', level: 7, player: 'Armand', avatar: '/avatars/lyra.svg', color: '#d7b46a', hp: 32, maxHp: 38, status: 'À vous de jouer', stats: { FOR: 14, DEX: 18, CON: 14, INT: 12, SAG: 16, CHA: 10 } },
@@ -33,6 +34,7 @@ export function createDemoRoom(): RoomState {
     rolls: [{ id: 'roll-welcome', author: 'Léa', avatar: '/avatars/nyx.svg', color: '#9b87b8', formula: '1d20 + 5', results: [16], modifier: 5, total: 21, createdAt: now }],
     notes: [
       { id: 'note-demo-runes', title: 'Les trois runes', content: 'La porte est scellée par trois runes.\nÀ trouver avant que la lune ne se lève.', author: 'MJ', createdAt: now, updatedAt: now },
+      { id: 'note-card-runes', title: 'Les trois runes', content: 'Trois runes scandent la porte : ** lune **, ** lame ** et ** larme **.\nLes joueurs doivent les associer aux statues de la crypte.', author: 'MJ', createdAt: now, updatedAt: now, kind: 'card' },
     ],
   };
 }

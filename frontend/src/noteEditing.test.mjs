@@ -62,9 +62,10 @@ function pointer(target, type, { x = 0, y = 0, buttons = 1, id = 1 } = {}) {
 
 function boardElement(overrides = {}) {
   return React.createElement(Board, {
-    room, tool: 'select', selectedId: null, onSelect: () => undefined, camera: { x: 0, y: 0, scale: 1 }, onCameraChange: () => undefined,
+    room, tool: 'select', selectedIds: [], onSelect: () => undefined, camera: { x: 0, y: 0, scale: 1 }, onCameraChange: () => undefined,
     fitSignal: 0, presence: [], self: null, onAddElement: () => undefined, onUpdateElement: () => undefined,
-    onEditElement: () => undefined, onOpenLibrary: () => undefined, onDropFiles: () => undefined, onDropAsset: () => undefined,
+    onPatchElements: () => undefined, onEditElement: () => undefined, onOpenCard: () => undefined,
+    onOpenLibrary: () => undefined, onDropFiles: () => undefined, onDropAsset: () => undefined,
     onCursor: () => undefined, onNotify: () => undefined, ...overrides,
   });
 }
@@ -81,8 +82,8 @@ test('un simple clic ne capture pas le pointeur et le double-clic ouvre la note'
   const edits = [];
   const updates = [];
   function Harness() {
-    const [selectedId, setSelectedId] = React.useState(null);
-    return boardElement({ selectedId, onSelect: setSelectedId, onEditElement: (id) => edits.push(id), onUpdateElement: (...args) => updates.push(args) });
+    const [selectedIds, setSelectedIds] = React.useState([]);
+    return boardElement({ selectedIds, onSelect: setSelectedIds, onEditElement: (id) => edits.push(id), onUpdateElement: (...args) => updates.push(args) });
   }
   const view = await render(React.createElement(Harness));
   const element = view.container.querySelector('.element-note');
@@ -103,7 +104,7 @@ test('un simple clic ne capture pas le pointeur et le double-clic ouvre la note'
 test('les huit poignées du post-it sont hors du calque plié et redimensionnent', async () => {
   captureCalls = 0;
   const updates = [];
-  const view = await render(boardElement({ selectedId: 'note-1', onUpdateElement: (...args) => updates.push(args) }));
+  const view = await render(boardElement({ selectedIds: ['note-1'], onUpdateElement: (...args) => updates.push(args) }));
   const element = view.container.querySelector('.element-note');
   const surface = element.querySelector('.note-surface');
   const handles = element.querySelectorAll('[data-resize-handle]');

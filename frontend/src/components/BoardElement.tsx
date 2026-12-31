@@ -1,4 +1,5 @@
 import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
+import { Lock } from 'lucide-react';
 import type { BoardElement as BoardElementModel, Tool } from '../types';
 
 import type { ResizeHandle } from '../elementInteractions';
@@ -10,6 +11,8 @@ interface BoardElementProps {
   origin: Origin;
   selected: boolean;
   tool: Tool;
+  /** Aperçu texte du contenu d'une carte (issu de sa note liée). */
+  cardPreview?: string;
   onPointerDown: (event: ReactPointerEvent, element: BoardElementModel) => void;
   onDoubleClick: (id: string) => void;
   onResizeStart: (event: ReactPointerEvent, element: BoardElementModel, handle: ResizeHandle) => void;
@@ -26,7 +29,7 @@ const handles: { id: ResizeHandle; label: string }[] = [
   { id: 'lc', label: 'bord gauche' },
 ];
 
-export default function BoardElementView({ element, origin, selected, tool, onPointerDown, onDoubleClick, onResizeStart }: BoardElementProps) {
+export default function BoardElementView({ element, origin, selected, tool, cardPreview, onPointerDown, onDoubleClick, onResizeStart }: BoardElementProps) {
   const data = element.data as Record<string, any>;
   const width = Math.max(1, element.width);
   const height = Math.max(1, element.height);
@@ -39,12 +42,15 @@ export default function BoardElementView({ element, origin, selected, tool, onPo
     transform: `rotate(${element.rotation || 0}deg)`,
   };
   const common = {
-    className: `board-element element-${element.type} ${selected ? 'selected' : ''} ${tool === 'select' ? 'movable' : ''}`,
+    className: `board-element element-${element.type} ${selected ? 'selected' : ''} ${tool === 'select' && !element.locked ? 'movable' : ''} ${element.locked ? 'locked' : ''}`,
     style,
     onPointerDown: (event: ReactPointerEvent) => onPointerDown(event, element),
     onDoubleClick: (event: ReactMouseEvent) => { event.stopPropagation(); onDoubleClick(element.id); },
   };
-  const renderHandles = () => selected && tool === 'select' ? <>
+  const lockBadge = element.locked
+    ? <span className="element-lock-badge" title="Position verrouillée"><Lock size={10} strokeWidth={2.5} /></span>
+    : null;
+  const renderHandles = () => selected && tool === 'select' && !element.locked ? <>
     {handles.map((handle) => <button
       key={handle.id}
       type="button"
@@ -74,6 +80,7 @@ export default function BoardElementView({ element, origin, selected, tool, onPo
           onPointerDown={(event) => { event.stopPropagation(); onPointerDown(event, element); }}
         />
       </svg>
+      {lockBadge}
       {renderHandles()}
     </div>;
   }
@@ -88,6 +95,12 @@ export default function BoardElementView({ element, origin, selected, tool, onPo
     </>}
     {element.type === 'shape' && <><div className="shape-fill" style={{ border: `${data.strokeWidth || 2}px ${data.dashed ? 'dashed' : 'solid'} ${data.color || '#b99c62'}`, background: data.fill || 'transparent', borderRadius: data.shape === 'ellipse' ? '50%' : '8px' }} />{data.label && <span className="shape-label" style={{ color: data.color }}>{data.label}</span>}</>}
     {element.type === 'text' && <div className="board-text" style={{ color: data.color || '#e8e0cd', fontSize: data.fontSize || 18, textAlign: data.align || 'left' }}>{data.text}</div>}
+    {element.type === 'card' && <div className="card-surface" style={{ borderLeftColor: data.color || '#d7b46a' }}>
+      <strong className="card-title">{data.label || 'Carte'}</strong>
+      {cardPreview ? <p className="card-preview">{cardPreview}</p> : null}
+      {Array.isArray(data.tags) && data.tags.length > 0 && <div className="card-tags">{data.tags.map((tag: string) => <span key={tag} className="card-tag">{tag}</span>)}</div>}
+    </div>}
+    {lockBadge}
     {renderHandles()}
   </div>;
 }

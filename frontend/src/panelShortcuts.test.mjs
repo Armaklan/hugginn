@@ -22,7 +22,9 @@ test('la touche est résolue sans tenir compte de la casse et les autres touches
   assert.equal(panelForShortcut('F1'), 'chat');
   assert.equal(panelForShortcut('f6'), 'players');
   assert.equal(panelForShortcut(' F4 '), 'journal');
+  // Le panel Carte n’a ni bouton rail ni raccourci : il s’ouvre depuis une carte du board.
   assert.equal(panelForShortcut('F7'), null);
+  assert.equal(shortcutForPanel('card'), '');
   assert.equal(panelForShortcut('Space'), null);
   assert.equal(shortcutForPanel('dice'), 'F2');
 });

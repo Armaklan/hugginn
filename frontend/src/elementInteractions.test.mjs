@@ -97,3 +97,9 @@ test('centrer une image trouvée place son centre au milieu du viewport sans cha
   assert.equal(camera.x + center.x * camera.scale, 500);
   assert.equal(camera.y + center.y * camera.scale, 400);
 });
+
+test('une carte conserve une zone minimale lisible de 160 × 100', () => {
+  const patch = getResizePatch(element({ type: 'card', width: 280, height: 170 }), 'br', { x: 380, y: 270 }, { x: 0, y: 0 });
+  assert.equal(patch.width, 160);
+  assert.equal(patch.height, 100);
+});

@@ -241,3 +241,63 @@ test('couleur de dés : présence enrichie, changement temps réel, droits MJ et
   assert.equal(httpRollDefault.status, 201);
   assert.equal(httpRollDefault.body.diceColor, '#abcdef');
 });
+
+test('elements:patch applique un lot atomique et le verrou bloque la géométrie en WebSocket', { timeout: 20000 }, async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hugginn-realtime-patch-'));
+  const port = 39000 + Math.floor(Math.random() * 1000);
+  const child = spawn(process.execPath, ['src/index.js'], { cwd: backendRoot, env: { ...process.env, PORT: String(port), DATA_DIR: directory, ADMIN_LOGIN: 'admin', ADMIN_PASSWORD: 'mot-de-passe-test' }, stdio: 'ignore' });
+  let alice;
+  let bob;
+  t.after(async () => {
+    alice?.ws.close(); bob?.ws.close();
+    if (child.exitCode === null) { child.kill('SIGTERM'); await once(child, 'exit').catch(() => undefined); }
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  await waitForHealth(port);
+  const token = await login(port, 'admin', 'mot-de-passe-test');
+  alice = await connect(port, 'Alice', token);
+  bob = await connect(port, 'Bob', token);
+  const sceneId = alice.initial.state.sceneId;
+  const send = (ws, payload) => ws.send(JSON.stringify({ ...payload, sceneId }));
+
+  for (const id of ['patch-a', 'patch-b']) {
+    const seen = nextState(bob.ws, (state) => state.elements.some((element) => element.id === id));
+    send(alice.ws, { type: 'element:add', element: { id, type: 'note', x: 0, y: 0, width: 100, height: 80, rotation: 0, z: 1, data: {} } });
+    await seen;
+  }
+
+  // Un seul message pour déplacer, empiler, grouper et verrouiller : une révision.
+  const revisionBefore = (await api(port, '/api/rooms/integration', { token })).body.revision;
+  const bobSeesPatch = nextState(bob.ws, (state) => {
+    const a = state.elements.find((element) => element.id === 'patch-a');
+    const b = state.elements.find((element) => element.id === 'patch-b');
+    return a?.x === 50 && a?.groupId === 'g-ws' && b?.locked === true && b?.x === 250;
+  });
+  send(alice.ws, { type: 'elements:patch', patches: [
+    { id: 'patch-a', patch: { x: 50, y: 60, z: 5, groupId: 'g-ws' } },
+    { id: 'patch-b', patch: { x: 250, y: 60, groupId: 'g-ws', locked: true } },
+  ] });
+  const patched = await bobSeesPatch;
+  assert.equal(patched.elements.find((element) => element.id === 'patch-a').z, 5);
+  assert.equal(patched.revision, revisionBefore + 1, 'le lot ne doit incrémenter la révision que d’un cran');
+
+  // Le verrou est appliqué par le serveur sur le canal WebSocket aussi
+  // (l'erreur n'est renvoyée qu'à l'émetteur du message fautif).
+  const errorMessage = nextMessage(alice.ws, (message) => message.type === 'error' && message.error.includes('verrouillé'), 'Erreur de verrou non reçue');
+  send(alice.ws, { type: 'element:update', id: 'patch-b', patch: { x: 999 } });
+  await errorMessage;
+  const stillLocked = await api(port, '/api/rooms/integration', { token });
+  assert.equal(stillLocked.body.elements.find((element) => element.id === 'patch-b').x, 250);
+
+  // Une carte créée par WebSocket reçoit sa note de contenu, supprimée avec elle.
+  const bobSeesCard = nextState(bob.ws, (state) => state.elements.some((element) => element.id === 'patch-card' && element.data.noteId === 'patch-card-note'));
+  send(alice.ws, { type: 'element:add', element: { id: 'patch-card', type: 'card', x: 10, y: 10, width: 280, height: 170, rotation: 0, z: 1, data: { label: 'Carte WS', color: '#9b87b8', tags: ['indice'], noteId: 'patch-card-note' } } });
+  const cardState = await bobSeesCard;
+  const cardNote = cardState.notes.find((note) => note.id === 'patch-card-note');
+  assert.equal(cardNote.kind, 'card');
+  assert.equal(cardState.elements.find((element) => element.id === 'patch-card').data.label, 'Carte WS');
+
+  const bobSeesDelete = nextState(bob.ws, (state) => !state.elements.some((element) => element.id === 'patch-card') && !state.notes.some((note) => note.id === 'patch-card-note'));
+  send(alice.ws, { type: 'element:delete', id: 'patch-card' });
+  await bobSeesDelete;
+});

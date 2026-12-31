@@ -9,8 +9,10 @@ Table de jeu de rôle collaborative en temps réel. Le projet contient un **fron
 - **Choix de campagne à la connexion** : chaque utilisateur ne voit que les campagnes qui lui ont été associées. Une fois dans une campagne (lien fixe `/campaign/<id>`), aucune information sur les autres campagnes n’est accessible, côté interface comme côté API et WebSocket.
 - **Scènes multiples par campagne** : chaque scène possède son propre tableau blanc éditable. Les scènes publiques apparaissent dans la navigation des joueurs ; les scènes privées ne sont visibles que par leur administrateur créateur. L’admin peut activer une scène publique pour y déplacer tous les joueurs connectés, puis la réactiver pour les ramener.
 - Board de campagne **extensible sans limite fixe** avec carte, grille, zoom, déplacement de la vue et curseurs distants. Les bornes suivent les éléments dans les quatre directions, y compris en coordonnées négatives, sans rétrécir lorsqu’un élément revient dans la zone initiale.
-- Éléments partagés : jetons, images, notes, textes, formes et traits dessinés.
+- Éléments partagés : jetons, images, notes, textes, formes, traits dessinés et **cartes**.
 - Déplacement et **redimensionnement à huit poignées** des éléments, ou saisie précise de leur position et de leurs dimensions dans la fenêtre d’édition. Ajout d’images par **glisser-déposer** depuis l’ordinateur.
+- **Sélection multiple** au Maj+clic ou par **rectangle** sur le fond, **groupes** (Ctrl+G / Ctrl+Maj+G) déplaçables ensemble, **verrouillage de position** (le serveur refuse toute modification géométrique d’un élément verrouillé) et **ordre d’affichage** : premier plan, dernier plan, avancer, reculer (Ctrl+[/], Ctrl+Maj+[/]).
+- **Cartes façon Miro** (outil Carte, touche C) : nom, couleur de bordure gauche et tags sur le board ; un clic sur une carte ouvre son panel dédié avec un éditeur riche **identique à celui du journal** (Crepe/Milkdown + Yjs, collaboratif en direct). Ce panel n’a **pas de bouton dans le rail** : il ne s’ouvre que depuis une carte du tableau. Le contenu de chaque carte vit dans une note liée (`kind: "card"`), masquée dans le journal et la recherche, et supprimée avec la carte.
 - Post-it éditables par **double-clic**, par leur bouton crayon ou par toute la carte « Sélection ». Texte, couleur et dimensions (`120 × 90` minimum) sont enregistrés après confirmation de l’API ; une erreur laisse la fenêtre ouverte pour réessayer.
 - Bibliothèque d’images et import par URL ou par fichier.
 - **Journal collaboratif enrichi** : les notes du panel Journal s’éditent avec **Crepe** (éditeur WYSIWYG Markdown de l’écosystème Milkdown). Plusieurs personnes peuvent éditer la même note **en même temps** — le contenu est synchronisé en direct via **Yjs** (canal WebSocket `/yjs/<noteId>`, authentifié comme `/ws`), curseurs distants compris, et l’état est persisté dans la salle. Le bouton **Détacher** ouvre un journal synchronisé dans une fenêtre déplaçable ou, avec Ctrl/Cmd+clic, dans un second onglet (`/campaign/<id>/journal/<noteId>`).
@@ -21,7 +23,7 @@ Table de jeu de rôle collaborative en temps réel. Le projet contient un **fron
 
 ## Navigation et recherche
 
-Le rail latéral permet d’ouvrir **plusieurs panneaux simultanément** (chat, dés, personnages, journal, scènes et joueurs). Chaque panneau conserve sa position et sa taille, peut être déplacé ou redimensionné indépendamment, et passe au premier plan lorsqu’on l’utilise. Un clic sur son icône ou sur sa croix le replie sans fermer les autres.
+Le rail latéral permet d’ouvrir **plusieurs panneaux simultanément** (chat, dés, personnages, journal, scènes et joueurs). Chaque panneau conserve sa position et sa taille, peut être déplacé ou redimensionné indépendamment, et passe au premier plan lorsqu’on l’utilise. Un clic sur son icône ou sur sa croix le replie sans fermer les autres. Le panel d’édition des **cartes** s’y ajoute lorsqu’on clique une carte du tableau, sans bouton dédié dans le rail.
 
 Les touches **F1 à F6** basculent respectivement **Chat**, **Tour à dés**, **Personnages**, **Journal**, **Scène** et **Joueurs**. Ces panels peuvent aussi être ouverts ou fermés depuis la palette de recherche.
 
@@ -169,7 +171,9 @@ curl -X POST http://localhost:3001/api/rooms/aldor/elements \
   }'
 ```
 
-Types acceptés par le frontend : `token`, `image`, `note`, `shape`, `text`, `draw`.
+Types acceptés par le frontend : `token`, `image`, `note`, `shape`, `text`, `draw`, `card`.
+
+Chaque élément peut porter `locked: true` (position verrouillée : le serveur refuse les `PATCH` qui modifient `x`, `y`, `width`, `height`, `rotation` ou les points d’un dessin tant que `locked` n’est pas repassé à `false`) et `groupId` (identifiant de groupe partagé ; `groupId: null` dissocie l’élément). Une carte (`type: "card"`) porte dans `data` : `label` (nom, aligné sur le titre de sa note liée), `color` (bordure gauche, format `#rrggbb`), `tags` (tableau de chaînes) et `noteId` (note de contenu, créée automatiquement à l’ajout si absente).
 
 ### Modifier, déplacer ou supprimer un élément
 
@@ -236,7 +240,7 @@ Le client se connecte à (jeton de session obligatoire ; une clé API valide en 
 /ws?room=aldor&name=Armand&token=<jeton-de-session>&scene=SCENE_ID
 ```
 
-Le paramètre `scene` initial est facultatif. Messages client pris en charge : `scene:join` (navigation individuelle), `scene:activate` (admin), `element:add`, `element:update`, `element:delete`, `elements:replace`, `board:update`, `message:add`, `roll`, `character:update`, `cursor`, `ping`.
+Le paramètre `scene` initial est facultatif. Messages client pris en charge : `scene:join` (navigation individuelle), `scene:activate` (admin), `element:add`, `element:update`, `element:delete`, `elements:patch` (patchs unitaires groupés `{ patches: [{ id, patch }] }`, une seule révision), `elements:replace`, `board:update`, `message:add`, `roll`, `character:update`, `cursor`, `ping`.
 
 Le serveur envoie à chaque client une projection `state` filtrée pour sa scène courante et ses permissions, jamais la collection complète des tableaux blancs. `scene:activated` force la bascule collective, y compris lors d’une réactivation du même identifiant. Les présences et curseurs sont isolés par scène. Le serveur conserve une présence technique par connexion pour les curseurs, tandis que les compteurs et la liste du rail frontend sont agrégés par `userId` : les onglets multiples d’un même compte ne sont donc pas comptés plusieurs fois. Cette approche simple privilégie la cohérence de la démonstration ; une évolution vers des opérations CRDT pourra être ajoutée pour des boards très volumineux.
 

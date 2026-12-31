@@ -120,11 +120,18 @@ test('plusieurs panneaux restent ouverts simultanément et ont chacun leur état
   assert.ok(documentFragment.querySelector('.dice-section'));
 });
 
-test('les raccourcis F1 à F6 sont exposés dans le rail', () => {
+test('les raccourcis F1 à F6 sont exposés dans le rail (le panel Carte n’a pas de bouton)', () => {
   const documentFragment = fragment(rail(null, []));
   const shortcuts = [...documentFragment.querySelectorAll('.game-rail-button[aria-keyshortcuts]')]
     .map((button) => button.getAttribute('aria-keyshortcuts'));
   assert.deepEqual(shortcuts, ['F1', 'F2', 'F3', 'F4', 'F5', 'F6']);
+});
+
+test('le panel Carte ouvert depuis le board s’affiche sans bouton dans le rail', () => {
+  const documentFragment = fragment(rail(null, ['card']));
+  assert.ok(documentFragment.querySelector('[data-panel-id="card"]'), 'le panel ouvert reste rendu');
+  const railLabels = [...documentFragment.querySelectorAll('.game-rail-button')].map((button) => button.getAttribute('aria-label'));
+  assert.equal(railLabels.includes('Carte'), false, 'aucun bouton Carte dans le rail');
 });
 
 test('les statuts et mentions purement informatifs sont retirés des panels', () => {

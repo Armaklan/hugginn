@@ -4,7 +4,7 @@ import cors from 'cors';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
   getRoom, getRoomForUser, addElement, updateElement, deleteElement, updateBoard,
-  replaceElements, addMessage, addRoll, createCharacter, updateCharacter, assignCharacterOwner, upsertNote, deleteNote,
+  replaceElements, patchElements, addMessage, addRoll, createCharacter, updateCharacter, assignCharacterOwner, upsertNote, deleteNote,
   createScene, updateScene, activateScene, flush, DATA_DIR,
 } from './store.js';
 import { canAccessScene, canManageScene, getScene, httpError, projectCharacter, projectTemplate } from './roomModel.js';
@@ -254,7 +254,7 @@ app.put('/api/rooms/:roomId/board', (req, res, next) => {
 app.post('/api/rooms/:roomId/elements', (req, res, next) => {
   try {
     const scene = sceneForRequest(req);
-    const element = addElement(roomId(req), req.body || {}, scene.id);
+    const element = addElement(roomId(req), req.body || {}, scene.id, req.user?.displayName);
     broadcastState(roomId(req), scene.id);
     res.status(201).json(element);
   } catch (error) { next(error); }
@@ -271,6 +271,7 @@ app.delete('/api/rooms/:roomId/elements/:elementId', (req, res, next) => {
   try {
     const scene = sceneForRequest(req);
     const result = deleteElement(roomId(req), req.params.elementId, scene.id);
+    if (result.deletedNoteId) destroyJournalDoc(roomId(req), result.deletedNoteId);
     broadcastState(roomId(req), scene.id);
     res.json(result);
   } catch (error) { next(error); }
@@ -278,7 +279,8 @@ app.delete('/api/rooms/:roomId/elements/:elementId', (req, res, next) => {
 app.put('/api/rooms/:roomId/elements', (req, res, next) => {
   try {
     const scene = sceneForRequest(req);
-    replaceElements(roomId(req), req.body?.elements, scene.id);
+    const result = replaceElements(roomId(req), req.body?.elements, scene.id);
+    for (const noteId of result.deletedNoteIds || []) destroyJournalDoc(roomId(req), noteId);
     broadcastState(roomId(req), scene.id);
     res.json(projectRequestRoom(req, scene.id));
   } catch (error) { next(error); }
@@ -521,15 +523,21 @@ wss.on('connection', (ws, request) => {
         }
         case 'element:add': {
           const scene = sceneForSocket(ws, message.sceneId);
-          addElement(room, message.element || {}, scene.id); broadcastState(room, scene.id); break;
+          addElement(room, message.element || {}, scene.id, roomClients.get(room).get(ws)?.name); broadcastState(room, scene.id); break;
         }
         case 'element:update': {
           const scene = sceneForSocket(ws, message.sceneId);
           updateElement(room, message.id, message.patch || {}, scene.id); broadcastState(room, scene.id); break;
         }
+        case 'elements:patch': {
+          const scene = sceneForSocket(ws, message.sceneId);
+          patchElements(room, message.patches, scene.id); broadcastState(room, scene.id); break;
+        }
         case 'element:delete': {
           const scene = sceneForSocket(ws, message.sceneId);
-          deleteElement(room, message.id, scene.id); broadcastState(room, scene.id); break;
+          const result = deleteElement(room, message.id, scene.id);
+          if (result.deletedNoteId) destroyJournalDoc(room, result.deletedNoteId);
+          broadcastState(room, scene.id); break;
         }
         case 'board:update': {
           const scene = sceneForSocket(ws, message.sceneId);
@@ -537,7 +545,9 @@ wss.on('connection', (ws, request) => {
         }
         case 'elements:replace': {
           const scene = sceneForSocket(ws, message.sceneId);
-          replaceElements(room, message.elements, scene.id); broadcastState(room, scene.id); break;
+          const result = replaceElements(room, message.elements, scene.id);
+          for (const noteId of result.deletedNoteIds || []) destroyJournalDoc(room, noteId);
+          broadcastState(room, scene.id); break;
         }
         case 'message:add': {
           const text = cleanText(message.text);

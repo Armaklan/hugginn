@@ -39,3 +39,14 @@
 .journal-popout-page .journal-editor-root{min-height:0}
 .journal-popout-page .journal-editor-root .milkdown .ProseMirror{padding:20px 26px 60px;font-size:14px;line-height:1.7}
 .journal-popout-page .note-editor-title{height:40px;font-size:15px}
+
+/* --- Panel Carte (contenu riche d'une carte du tableau) --- */
+.card-panel{display:flex;flex:1;flex-direction:column;gap:10px;min-height:0;padding:14px;overflow:hidden}
+.card-panel-fields{display:flex;align-items:flex-end;gap:10px}
+.card-color-field{display:flex;flex:0 0 auto;flex-direction:column;gap:4px}
+.card-color-field input[type=color]{width:46px;height:28px;padding:0;background:transparent;border:1px solid #3b3548;border-radius:6px;cursor:pointer}
+.card-tags-field{display:flex;flex:1;flex-direction:column;gap:4px;min-width:0}
+.card-tags-field input{width:100%;box-sizing:border-box;padding:5px 8px;color:#d9d9e2;background:#11141b;border:1px solid #383b48;border-radius:6px;font-size:11px}
+.card-tags-field input:focus{border-color:#8b6fc2;outline:none}
+.card-panel .note-editor{flex:1;min-height:0;padding:0;overflow:hidden}
+.card-panel .empty-copy{margin:0}

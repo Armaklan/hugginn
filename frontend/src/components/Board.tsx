@@ -2,21 +2,25 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, ty
 import { Navigation, Upload, X } from 'lucide-react';
 import BoardElementView from './BoardElement';
 import { getDragPatch, getResizePatch, type ResizeHandle } from '../elementInteractions';
-import { boundsSize, centerCameraOnElement, getBoardBounds, unionBounds } from '../boardGeometry';
-import type { BoardBounds, BoardCenterRequest, BoardElement, Camera, Presence, RoomState, Tool } from '../types';
+import { boundsSize, centerCameraOnElement, getBoardBounds, getElementBounds, unionBounds } from '../boardGeometry';
+import { expandIdsToGroups, groupMembers } from '../elementGroups';
+import { notePreview } from '../journalPreview';
+import type { BoardBounds, BoardCenterRequest, BoardElement, Camera, ElementPatch, Presence, RoomState, Tool } from '../types';
 
 interface Point { x: number; y: number }
-interface DragState { id: string; element: BoardElement; start: Point; startClient: Point; pointerId: number; moved: boolean; lastPatch: Partial<BoardElement> }
+interface DragItem { id: string; element: BoardElement }
+interface DragState { pressedId: string; start: Point; startClient: Point; pointerId: number; moved: boolean; items: DragItem[]; lastPatches: Map<string, Partial<BoardElement>> }
 interface ResizeState { id: string; element: BoardElement; handle: ResizeHandle; start: Point; lastPatch: Partial<BoardElement> }
 interface PanState { startX: number; startY: number; camera: Camera }
+interface RectState { start: Point; startClient: Point; current: Point; pointerId: number; additive: boolean }
 interface AssetDrop { src: string; label?: string; type?: string; kind?: string; color?: string }
 
 interface BoardProps {
   room: RoomState;
   tool: Tool;
   onToolChange: (tool: Tool) => void;
-  selectedId: string | null;
-  onSelect: (id: string | null) => void;
+  selectedIds: string[];
+  onSelect: (ids: string[]) => void;
   camera: Camera;
   onCameraChange: (camera: Camera) => void;
   fitSignal: number;
@@ -25,7 +29,9 @@ interface BoardProps {
   self: Presence | null;
   onAddElement: (element: BoardElement) => void;
   onUpdateElement: (id: string, patch: Partial<BoardElement>, sync?: boolean) => void;
+  onPatchElements: (patches: ElementPatch[], sync?: boolean) => void;
   onEditElement: (id: string) => void;
+  onOpenCard: (id: string) => void;
   onOpenLibrary: () => void;
   onDropFiles: (files: File[], point: Point) => void;
   onDropAsset: (asset: AssetDrop, point: Point) => void;
@@ -37,21 +43,25 @@ const uid = () => typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.ra
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const MIN_SCALE = 0.05;
 const MAX_SCALE = 4;
+/** En deçà de ce déplacement (pixels écran), un appui est traité comme un clic. */
+const CLICK_TOLERANCE_PX = 4;
 
 function copyElement(element: BoardElement): BoardElement {
   return { ...element, data: { ...element.data, points: element.data.points?.map((point) => [point[0], point[1]] as [number, number]) } };
 }
 
-export default function Board({ room, tool, onToolChange, selectedId, onSelect, camera, onCameraChange, fitSignal, centerRequest, presence, self, onAddElement, onUpdateElement, onEditElement, onOpenLibrary, onDropFiles, onDropAsset, onCursor, onNotify }: BoardProps) {
+export default function Board({ room, tool, onToolChange, selectedIds, onSelect, camera, onCameraChange, fitSignal, centerRequest, presence, self, onAddElement, onUpdateElement, onPatchElements, onEditElement, onOpenCard, onOpenLibrary, onDropFiles, onDropAsset, onCursor, onNotify }: BoardProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const cameraRef = useRef(camera);
   const dragRef = useRef<DragState | null>(null);
   const resizeRef = useRef<ResizeState | null>(null);
   const panRef = useRef<PanState | null>(null);
   const drawRef = useRef<BoardElement | null>(null);
+  const rectRef = useRef<RectState | null>(null);
   const spaceRef = useRef(false);
   const lastSyncRef = useRef(0);
   const [draft, setDraft] = useState<BoardElement | null>(null);
+  const [rectDraft, setRectDraft] = useState<{ start: Point; current: Point } | null>(null);
   const [dropActive, setDropActive] = useState(false);
   const [spacePressed, setSpacePressed] = useState(false);
   const [hintVisible, setHintVisible] = useState(true);
@@ -104,7 +114,14 @@ export default function Board({ room, tool, onToolChange, selectedId, onSelect, 
     }
     if (event.button !== 0) return;
     const point = pointFromEvent(event);
-    if (tool === 'select') { onSelect(null); return; }
+    if (tool === 'select') {
+      // Glisser sur le fond dessine un rectangle de sélection ; un simple clic
+      // (détecté au relâchement) vide la sélection.
+      rectRef.current = { start: point, startClient: { x: event.clientX, y: event.clientY }, current: point, pointerId: event.pointerId, additive: event.shiftKey };
+      dragRef.current = null;
+      viewportRef.current?.setPointerCapture(event.pointerId);
+      return;
+    }
     if (tool === 'image') { onOpenLibrary(); return; }
     if (tool === 'draw') {
       const element: BoardElement = { id: uid(), type: 'draw', x: point.x, y: point.y, width: 1, height: 1, rotation: 0, z: room.elements.length + 1, data: { color: '#d7b46a', strokeWidth: 4, points: [[point.x, point.y]] } };
@@ -114,30 +131,45 @@ export default function Board({ room, tool, onToolChange, selectedId, onSelect, 
     let element: BoardElement;
     if (tool === 'note') element = { ...base, type: 'note', width: 230, height: 150, data: { text: 'Nouvelle note\nCliquez deux fois pour modifier.', color: '#e7c76d', author: 'Note du MJ' } };
     else if (tool === 'text') element = { ...base, type: 'text', width: 260, height: 48, data: { text: 'Nouveau texte', color: '#e8e0cd', fontSize: 20 } };
+    else if (tool === 'card') element = { ...base, type: 'card', width: 280, height: 170, data: { label: 'Nouvelle carte', color: '#d7b46a', tags: [], noteId: uid() } };
     else element = { ...base, type: 'shape', width: 180, height: 140, data: { shape: 'rect', color: '#b99c62', fill: 'rgba(185,156,98,0.08)', strokeWidth: 2 } };
-    onAddElement(element); onSelect(element.id); onToolChange('select');
+    onAddElement(element); onSelect([element.id]); onToolChange('select');
   };
 
   const handleElementPointerDown = (event: ReactPointerEvent, element: BoardElement) => {
     if (tool !== 'select' || event.button !== 0) return;
-    event.stopPropagation(); onSelect(element.id);
+    event.stopPropagation();
+    rectRef.current = null;
+    const unit = groupMembers(room.elements, element.id);
+    if (event.shiftKey) {
+      // Maj+clic : bascule l'unité (l'élément ou son groupe) dans la sélection.
+      const allSelected = unit.every((id) => selectedIds.includes(id));
+      onSelect(allSelected ? selectedIds.filter((id) => !unit.includes(id)) : [...new Set([...selectedIds, ...unit])]);
+      return;
+    }
+    // Clic sur un élément déjà sélectionné : on conserve la sélection pour
+    // permettre le glisser groupé ; sinon on sélectionne son unité.
+    const nextSelection = selectedIds.includes(element.id) ? selectedIds : unit;
+    if (nextSelection !== selectedIds) onSelect(nextSelection);
+    const items = room.elements
+      .filter((entry) => nextSelection.includes(entry.id) && !entry.locked)
+      .map((entry) => ({ id: entry.id, element: copyElement(entry) }));
     dragRef.current = {
-      id: element.id,
-      element: copyElement(element),
+      pressedId: element.id,
       start: pointFromEvent(event),
       startClient: { x: event.clientX, y: event.clientY },
       pointerId: event.pointerId,
       moved: false,
-      lastPatch: { x: element.x, y: element.y },
+      items,
+      lastPatches: new Map(items.map((item) => [item.id, { x: item.element.x, y: item.element.y }])),
     };
     resizeRef.current = null;
     // Ne capturer qu’au début du glisser : un simple clic doit pouvoir devenir un dblclick.
-
   };
 
   const handleResizeStart = (event: ReactPointerEvent, element: BoardElement, handle: ResizeHandle) => {
-    if (tool !== 'select' || event.button !== 0) return;
-    event.preventDefault(); event.stopPropagation(); onSelect(element.id);
+    if (tool !== 'select' || event.button !== 0 || element.locked) return;
+    event.preventDefault(); event.stopPropagation(); onSelect([element.id]);
     resizeRef.current = { id: element.id, element: copyElement(element), handle, start: pointFromEvent(event), lastPatch: { x: element.x, y: element.y, width: element.width, height: element.height } };
     dragRef.current = null;
     viewportRef.current?.setPointerCapture(event.pointerId);
@@ -149,18 +181,27 @@ export default function Board({ room, tool, onToolChange, selectedId, onSelect, 
       const pan = panRef.current;
       onCameraChange({ ...pan.camera, x: pan.camera.x + event.clientX - pan.startX, y: pan.camera.y + event.clientY - pan.startY }); return;
     }
+    if (rectRef.current) {
+      const rect = rectRef.current;
+      if (event.pointerId !== rect.pointerId) return;
+      rect.current = point;
+      setRectDraft({ start: rect.start, current: point });
+      return;
+    }
     if (dragRef.current) {
       const drag = dragRef.current;
       if (event.buttons === 0) { dragRef.current = null; return; }
       const distance = Math.hypot(event.clientX - drag.startClient.x, event.clientY - drag.startClient.y);
-      if (!drag.moved && distance < 4) return;
+      if (!drag.moved && distance < CLICK_TOLERANCE_PX) return;
       if (!drag.moved) {
         drag.moved = true;
         viewportRef.current?.setPointerCapture(drag.pointerId);
       }
-      const patch = getDragPatch(drag.element, drag.start, point);
-      drag.lastPatch = patch; onUpdateElement(drag.id, patch, false);
-      if (Date.now() - lastSyncRef.current > 45) { lastSyncRef.current = Date.now(); onUpdateElement(drag.id, patch, true); }
+      if (!drag.items.length) return;
+      const patches: ElementPatch[] = drag.items.map((item) => ({ id: item.id, patch: getDragPatch(item.element, drag.start, point) }));
+      drag.lastPatches = new Map(patches.map((entry) => [entry.id, entry.patch]));
+      onPatchElements(patches, false);
+      if (Date.now() - lastSyncRef.current > 45) { lastSyncRef.current = Date.now(); onPatchElements(patches, true); }
       return;
     }
     if (resizeRef.current) {
@@ -187,15 +228,49 @@ export default function Board({ room, tool, onToolChange, selectedId, onSelect, 
   };
 
   const handlePointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (rectRef.current) {
+      const rect = rectRef.current;
+      rectRef.current = null;
+      setRectDraft(null);
+      const distance = Math.hypot(event.clientX - rect.startClient.x, event.clientY - rect.startClient.y);
+      if (distance < CLICK_TOLERANCE_PX) {
+        if (!rect.additive) onSelect([]);
+      } else {
+        const minX = Math.min(rect.start.x, rect.current.x);
+        const maxX = Math.max(rect.start.x, rect.current.x);
+        const minY = Math.min(rect.start.y, rect.current.y);
+        const maxY = Math.max(rect.start.y, rect.current.y);
+        const hit = room.elements
+          .filter((element) => {
+            const bounds = getElementBounds(element);
+            return bounds.minX <= maxX && bounds.maxX >= minX && bounds.minY <= maxY && bounds.maxY >= minY;
+          })
+          .map((element) => element.id);
+        const ids = expandIdsToGroups(room.elements, hit);
+        onSelect(rect.additive ? [...new Set([...selectedIds, ...ids])] : ids);
+      }
+    }
     if (dragRef.current) {
       const drag = dragRef.current;
-      if (drag.moved) onUpdateElement(drag.id, drag.lastPatch, true);
       dragRef.current = null;
+      if (drag.moved) {
+        if (drag.items.length) {
+          const patches: ElementPatch[] = drag.items.map((item) => ({ id: item.id, patch: drag.lastPatches.get(item.id) || { x: item.element.x, y: item.element.y } }));
+          onPatchElements(patches, true);
+        }
+      } else {
+        // Simple clic : réduire la sélection à l'unité pressée et ouvrir les cartes.
+        const pressed = room.elements.find((element) => element.id === drag.pressedId);
+        if (pressed) {
+          onSelect(groupMembers(room.elements, pressed.id));
+          if (pressed.type === 'card') onOpenCard(pressed.id);
+        }
+      }
     }
     if (resizeRef.current) { const resize = resizeRef.current; onUpdateElement(resize.id, resize.lastPatch, true); resizeRef.current = null; }
     if (drawRef.current) {
       const element = drawRef.current;
-      if ((element.data.points || []).length > 1) { onAddElement(element); onSelect(element.id); }
+      if ((element.data.points || []).length > 1) { onAddElement(element); onSelect([element.id]); }
       drawRef.current = null; setDraft(null); onToolChange('select');
     }
     panRef.current = null;
@@ -238,13 +313,26 @@ export default function Board({ room, tool, onToolChange, selectedId, onSelect, 
   const worldTransform = 'translate(' + (camera.x + renderBounds.minX * camera.scale) + 'px, ' + (camera.y + renderBounds.minY * camera.scale) + 'px) scale(' + camera.scale + ')';
   const sortedElements = [...room.elements].sort((a, b) => a.z - b.z);
   const remoteCursors = presence.filter((player) => player.id !== self?.id && player.cursor);
+  const notesById = new Map((room.notes || []).map((note) => [note.id, note]));
+  const cardPreviewFor = (element: BoardElement): string => {
+    const noteId = typeof element.data.noteId === 'string' ? element.data.noteId : null;
+    const note = noteId ? notesById.get(noteId) : undefined;
+    return note ? notePreview(note.content, 140) : '';
+  };
+  const rectStyle = rectDraft ? {
+    left: Math.min(rectDraft.start.x, rectDraft.current.x) - origin.x,
+    top: Math.min(rectDraft.start.y, rectDraft.current.y) - origin.y,
+    width: Math.abs(rectDraft.current.x - rectDraft.start.x),
+    height: Math.abs(rectDraft.current.y - rectDraft.start.y),
+  } : null;
 
   return <div ref={viewportRef} className={'board-viewport tool-' + tool + (spacePressed ? ' space-pressed' : '') + (dropActive ? ' is-dragging-file' : '')} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerUp} onPointerLeave={() => onCursor(null)} onWheel={handleWheel} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropActive(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropActive(false); }} onDrop={handleDrop}>
     <div className="board-world" style={{ width: size.width, height: size.height, background: room.board.backgroundColor, transform: worldTransform }}>
       {room.board.background && <img className="board-background" src={room.board.background} alt={`Carte de ${room.scene}`} draggable={false} style={{ left: -origin.x, top: -origin.y, width: room.board.width, height: room.board.height }} />}
       {room.board.gridVisible && <div className="board-grid" style={{ backgroundSize: room.board.gridSize + 'px ' + room.board.gridSize + 'px', backgroundPosition: (-origin.x) + 'px ' + (-origin.y) + 'px' }} />}
-      {sortedElements.map((element) => <BoardElementView key={element.id} element={element} origin={origin} selected={selectedId === element.id} tool={tool} onPointerDown={handleElementPointerDown} onDoubleClick={onEditElement} onResizeStart={handleResizeStart} />)}
+      {sortedElements.map((element) => <BoardElementView key={element.id} element={element} origin={origin} selected={selectedIds.includes(element.id)} tool={tool} cardPreview={element.type === 'card' ? cardPreviewFor(element) : undefined} onPointerDown={handleElementPointerDown} onDoubleClick={onEditElement} onResizeStart={handleResizeStart} />)}
       {draft && <BoardElementView element={draft} origin={origin} selected={false} tool={tool} onPointerDown={() => undefined} onDoubleClick={() => undefined} onResizeStart={() => undefined} />}
+      {rectStyle && <div className="selection-rectangle" style={rectStyle} />}
       {remoteCursors.map((player) => <div key={player.id} className="remote-cursor" style={{ left: player.cursor!.x - origin.x, top: player.cursor!.y - origin.y, color: player.color }}><Navigation size={17} fill="currentColor" /><span style={{ background: player.color }}>{player.name}</span></div>)}
     </div>
     {hintVisible && <div className="board-drop-hint"><div className="drop-hint-icon"><Upload size={17} /></div><div><strong>Ajoutez un élément à la table</strong><span>Glissez une image ici</span></div><button onClick={onOpenLibrary}>Parcourir</button><button className="hint-close" onClick={() => setHintVisible(false)} aria-label="Masquer l’astuce"><X size={13} /></button></div>}

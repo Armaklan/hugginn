@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { BookOpen, Dices, History, LogOut, Map as MapIcon, MessageSquare, RotateCcw, Search, Send, Shield, Sparkles, UserPlus, Users, UsersRound, X, ChevronRight } from 'lucide-react';
-import type { Character, DiceRoll, JournalNote, Presence, RoomState, User } from '../types';
+import { BookOpen, Dices, History, LogOut, Map as MapIcon, MessageSquare, RotateCcw, Search, Send, Shield, Sparkles, SquareKanban, UserPlus, Users, UsersRound, X, ChevronRight } from 'lucide-react';
+import type { BoardElement, Character, DiceRoll, JournalNote, Presence, RoomState, User } from '../types';
 import type { NotePayload } from '../api';
 import { contrastTextColor, DICE_COLORS, GM_DICE_COLOR } from '../diceColors';
 import { clampPanelRect, loadPanelLayouts, movePanelRect, resizePanelRect, savePanelLayouts, type PanelId, type PanelLayoutMap, type PanelRect } from '../panelLayout';
@@ -9,6 +9,7 @@ import { PANEL_SHORTCUTS, shortcutForPanel } from '../panelShortcuts';
 import { deduplicatePresence, presenceAccountKey } from '../presence';
 import ScenePanel from './ScenePanel';
 import JournalPanel from './JournalPanel';
+import CardPanel from './CardPanel';
 
 export type RailPanel = PanelId;
 
@@ -46,6 +47,11 @@ interface GameRailProps {
   onSaveNote: (note: NotePayload) => void;
   onDeleteNote: (id: string) => void;
   onCreateNote: () => Promise<JournalNote>;
+  /** Carte active du panel Carte (null si aucune). */
+  activeCard: BoardElement | null;
+  cardNote: JournalNote | undefined;
+  onPatchCard: (id: string, data: Record<string, unknown>) => void;
+  onDeleteCard: (id: string) => void;
   selectedNoteId?: string | null;
   onSelectNote?: (id: string | null) => void;
   onNotify?: (message: string) => void;
@@ -81,12 +87,20 @@ const tabIcons: Record<RailPanel, LucideIcon> = {
   journal: BookOpen,
   scenes: MapIcon,
   players: UsersRound,
+  card: SquareKanban,
 };
+// Boutons du rail : uniquement les panels à raccourci. Le panel Carte n'en a
+// pas — il s'ouvre uniquement en cliquant une carte du tableau.
 const tabs: { id: RailPanel; label: string; icon: LucideIcon }[] = PANEL_SHORTCUTS.map(({ panel, label }) => ({
   id: panel,
   label,
   icon: tabIcons[panel],
 }));
+// Panels affichables une fois ouverts (le panel Carte compris, sans bouton rail).
+const panelTabs: { id: RailPanel; label: string; icon: LucideIcon }[] = [
+  ...tabs,
+  { id: 'card', label: 'Carte', icon: tabIcons.card },
+];
 
 function CharacterRow({ character, onOpen }: { character: Character; onOpen: () => void }) {
   const hpPercent = character.maxHp > 0 ? Math.max(0, Math.min(100, (character.hp / character.maxHp) * 100)) : 0;
@@ -182,10 +196,10 @@ function PlayersPanel({ presence, self, user, onInvite, onDiceColor }: { presenc
   </div>;
 }
 
-export default function GameRail({ room, user, presence, self, unreadRolls, unreadMessages, activePanel, openPanels, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, onInvite, onSaveNote, onDeleteNote, onCreateNote, selectedNoteId, onSelectNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onSceneSettings, onSearch, onExit, onAdmin }: GameRailProps) {
+export default function GameRail({ room, user, presence, self, unreadRolls, unreadMessages, activePanel, openPanels, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, onInvite, onSaveNote, onDeleteNote, onCreateNote, activeCard, cardNote, onPatchCard, onDeleteCard, selectedNoteId, onSelectNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onSceneSettings, onSearch, onExit, onAdmin }: GameRailProps) {
   const visiblePanelIds = openPanels ?? (activePanel ? [activePanel] : []);
   const visibleTabs = visiblePanelIds.flatMap((id) => {
-    const tab = tabs.find((entry) => entry.id === id);
+    const tab = panelTabs.find((entry) => entry.id === id);
     return tab ? [tab] : [];
   });
   const multiPanel = openPanels !== undefined;
@@ -334,6 +348,7 @@ export default function GameRail({ room, user, presence, self, unreadRolls, unre
           {tab.id === 'dice' && <DicePanel room={room} onRoll={onRoll} />}
           {tab.id === 'characters' && <CharactersPanel room={room} onOpenCharacter={onOpenCharacter} onCreateCharacter={onCreateCharacter} />}
           {tab.id === 'journal' && <JournalPanel roomId={room.id} notes={room.notes ?? []} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onCreateNote={onCreateNote} onSave={onSaveNote} onDelete={onDeleteNote} selectedNoteId={selectedNoteId} onSelectNote={onSelectNote} onNotify={onNotify} />}
+          {tab.id === 'card' && <CardPanel key={activeCard?.id ?? 'no-card'} roomId={room.id} card={activeCard} note={cardNote} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onSaveProjection={onSaveNote} onPatchCard={onPatchCard} onDeleteCard={onDeleteCard} onNotify={onNotify} />}
           {tab.id === 'scenes' && <ScenePanel room={room} user={user} presence={visiblePresence} onJoinScene={onJoinScene} onCreateScene={onCreateScene} onEditScene={onEditScene} onActivateScene={onActivateScene} onSceneSettings={onSceneSettings} />}
           {tab.id === 'players' && <PlayersPanel presence={visiblePresence} self={self} user={user} onInvite={onInvite} onDiceColor={onDiceColor} />}
         </div>

@@ -69,7 +69,8 @@ export function buildSearchResults(room: RoomState, query: string, isAdmin = fal
 
   // Comme auparavant, les éléments recherchés sont ceux de la scène consultée.
   for (const element of room.elements ?? []) {
-    const haystack = `${String(element.data.label || '')} ${String(element.data.text || '')} ${element.type}`;
+    const tags = Array.isArray(element.data.tags) ? element.data.tags.join(' ') : '';
+    const haystack = `${String(element.data.label || '')} ${String(element.data.text || '')} ${tags} ${element.type}`;
     if (!matches(haystack, normalized)) continue;
     results.push({
       id: element.id,
@@ -109,6 +110,8 @@ export function buildSearchResults(room: RoomState, query: string, isAdmin = fal
   }
 
   for (const note of room.notes ?? []) {
+    // Les notes de contenu des cartes du tableau ne sont pas des entrées de journal.
+    if (note.kind === 'card') continue;
     if (!matches(`${note.title} ${note.author} ${note.content}`, normalized)) continue;
     const preview = String(note.content || '').replace(/\s+/g, ' ').trim().slice(0, 90);
     results.push({

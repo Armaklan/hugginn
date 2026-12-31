@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { AlertCircle, Check, Dices, Grid3X3, Hand, Image, Maximize2, Minus, MousePointer2, Pencil, Plus, Redo2, Square, StickyNote, Trash2, Type, Undo2, X } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, Check, Dices, Grid3X3, Group, Hand, Image, Lock, LockOpen, Maximize2, Minus, MousePointer2, Pencil, Plus, Redo2, Square, SquareKanban, StickyNote, Trash2, Type, Undo2, Ungroup, X } from 'lucide-react';
 import Board from './components/Board';
 import DiceThrowLayer from './components/DiceThrowLayer';
 import GameRail, { type RailPanel } from './components/GameRail';
@@ -10,13 +10,15 @@ import { panelForShortcut } from './panelShortcuts';
 import { CharacterModal, ElementModal, InviteModal, LibraryModal, type LibraryAsset } from './components/Modals';
 import CharacterCreateModal from './components/CharacterCreateModal';
 import SceneModal from './components/SceneModal';
-import { activateSceneRequest, apiRequest, assignCharacterOwnerRequest, createCharacterRequest, createElement, createSceneRequest, deleteElementRequest, deleteNoteRequest, getCampaignMembers, getCharacterTemplates, getRoom, replaceElementsRequest, rollRequest, saveNoteRequest, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateSceneRequest, type NotePayload } from './api';
+import { activateSceneRequest, apiRequest, assignCharacterOwnerRequest, createCharacterRequest, createElement, createSceneRequest, deleteElementRequest, deleteNoteRequest, getCampaignMembers, getCharacterTemplates, getRoom, patchElementsRequest, replaceElementsRequest, rollRequest, saveNoteRequest, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateSceneRequest, type NotePayload } from './api';
 import type { ScenePayload } from './api';
 import { isValidDiceColor } from './diceColors';
 import { createDemoRoom } from './demo';
 import { resolveInit } from './sceneSync';
 import { expandBoardForElement, expandBoardForElements } from './boardGeometry';
-import type { BoardCenterRequest, BoardElement, Camera, Character, CharacterTemplate, ChatMessage, DiceRoll, JournalNote, Presence, RoomState, Tool, ToastMessage, User } from './types';
+import { reorderElements, type ZOrderMode } from './elementOrders';
+import { expandIdsToGroups, groupPatches, ungroupPatches } from './elementGroups';
+import type { BoardCenterRequest, BoardElement, Camera, Character, CharacterTemplate, ChatMessage, DiceRoll, ElementPatch, JournalNote, Presence, RoomState, Tool, ToastMessage, User } from './types';
 import './styles.css';
 
 type ModalType = 'invite' | 'library' | 'character' | 'character-create' | 'element' | null;
@@ -33,6 +35,21 @@ function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
+/** Applique des patchs unitaires à la salle courante (optimiste, avant synchronisation). */
+function applyElementPatches(current: RoomState, sceneId: string, patches: ElementPatch[]): RoomState {
+  if (current.sceneId !== sceneId) return current;
+  const patchMap = new Map(patches.map((entry) => [entry.id, entry.patch]));
+  let changed = false;
+  const elements = current.elements.map((item) => {
+    const patch = patchMap.get(item.id);
+    if (!patch) return item;
+    changed = true;
+    return { ...item, ...patch, id: item.id, data: { ...item.data, ...(patch.data || {}) } };
+  });
+  if (!changed) return current;
+  return { ...current, elements, board: expandBoardForElements(current.board, elements.filter((item) => patchMap.has(item.id))) };
+}
+
 function ToolButton({ icon: Icon, label, active, onClick, disabled = false }: { icon: LucideIcon; label: string; active?: boolean; onClick: () => void; disabled?: boolean }) {
   return <button className={'tool-button ' + (active ? 'active' : '')} title={label} aria-label={label} aria-pressed={active} onClick={onClick} disabled={disabled}><Icon size={17} strokeWidth={1.8} /></button>;
 }
@@ -42,7 +59,12 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const roomRef = useRef<RoomState | null>(null);
   roomRef.current = room;
   const [tool, setTool] = useState<Tool>('select');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const selectedIdsRef = useRef<string[]>([]);
+  selectedIdsRef.current = selectedIds;
+  const [activeCardId, setActiveCardId] = useState<string | null>(null);
+  const activeCardIdRef = useRef<string | null>(null);
+  activeCardIdRef.current = activeCardId;
   const [openPanels, setOpenPanels] = useState<RailPanel[]>([]);
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalType>(null);
@@ -56,6 +78,8 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const [campaignMembersLoading, setCampaignMembersLoading] = useState(false);
   const campaignMembersRequestRef = useRef(0);
   const [editingElementId, setEditingElementId] = useState<string | null>(null);
+  const editingElementIdRef = useRef<string | null>(null);
+  editingElementIdRef.current = editingElementId;
   const [connected, setConnected] = useState(false);
   const [presence, setPresence] = useState<Presence[]>([]);
   const [self, setSelf] = useState<Presence | null>(null);
@@ -104,6 +128,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     if (panel === null) {
       setOpenPanels([]);
       setSelectedNoteId(null);
+      setActiveCardId(null);
       return;
     }
     if (openPanelsRef.current.includes(panel)) {
@@ -128,9 +153,10 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       // Un board est propre à sa scène : aucun état transitoire ne doit traverser.
       pastRef.current = [];
       futureRef.current = [];
-      setSelectedId(null);
+      setSelectedIds([]);
       setEditingElementId(null);
       setActiveCharacterId(null);
+      setActiveCardId(null);
       setModal(null);
       setSceneModal(null);
       setCenterRequest(null);
@@ -138,6 +164,14 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       setSelf((current) => current ? { ...current, sceneId: next.sceneId, cursor: null } : current);
       setFitSignal((value) => value + 1);
     }
+    // Purge les sélections qui ne pointent plus vers un élément existant
+    // (suppression par un autre joueur, changement de scène…).
+    setSelectedIds((current) => {
+      const next2 = current.filter((id) => next.elements.some((element) => element.id === id));
+      return next2.length === current.length ? current : next2;
+    });
+    setActiveCardId((current) => current && !next.elements.some((element) => element.id === current) ? null : current);
+    setEditingElementId((current) => current && !next.elements.some((element) => element.id === current) ? null : current);
     currentSceneIdRef.current = next.sceneId;
     setRoom((current) => !current || next.revision >= current.revision ? next : current);
   }, []);
@@ -284,13 +318,24 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     const sceneId = roomRef.current?.sceneId;
     if (!sceneId) { notify('Créez ou sélectionnez une scène avant de modifier le tableau.', 'error'); return; }
     remember();
-    setRoom((current) => current?.sceneId === sceneId ? {
-      ...current,
-      elements: [...current.elements.filter((item) => item.id !== element.id), element],
-      board: expandBoardForElement(current.board, element),
-    } : current);
+    // Une carte emporte sa note de contenu : l'ajouter localement dès la création
+    // pour que le panel puisse s'ouvrir avant la diffusion serveur.
+    const cardNoteId = element.type === 'card' && typeof element.data.noteId === 'string' ? element.data.noteId : null;
+    setRoom((current) => {
+      if (!current || current.sceneId !== sceneId) return current;
+      const next: RoomState = {
+        ...current,
+        elements: [...current.elements.filter((item) => item.id !== element.id), element],
+        board: expandBoardForElement(current.board, element),
+      };
+      if (cardNoteId && !current.notes.some((note) => note.id === cardNoteId)) {
+        const now = new Date().toISOString();
+        next.notes = [...current.notes, { id: cardNoteId, title: String(element.data.label || 'Nouvelle carte'), content: '', author: selfRef.current?.name || user.displayName, createdAt: now, updatedAt: now, kind: 'card' }];
+      }
+      return next;
+    });
     if (!send({ type: 'element:add', element, sceneId })) createElement(roomId, element, sceneId).catch((error) => notify(error.message, 'error'));
-  }, [remember, send, notify, roomId]);
+  }, [remember, send, notify, roomId, user.displayName]);
 
   const updateElement = useCallback((id: string, patch: Partial<BoardElement>, sync = true) => {
     const sceneId = roomRef.current?.sceneId;
@@ -332,13 +377,94 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     }
   }, [notify, roomId]);
 
-  const deleteElement = useCallback((id: string) => {
+  const deleteElements = useCallback((ids: string[]) => {
     const sceneId = roomRef.current?.sceneId;
-    if (!sceneId) return;
-    remember(); setSelectedId(null);
-    setRoom((current) => current?.sceneId === sceneId ? { ...current, elements: current.elements.filter((item) => item.id !== id) } : current);
-    if (!send({ type: 'element:delete', id, sceneId })) deleteElementRequest(roomId, id, sceneId).catch((error) => notify(error.message, 'error'));
+    if (!sceneId || !ids.length) return;
+    remember();
+    const current = roomRef.current;
+    // Les notes de contenu des cartes supprimées partent avec elles.
+    const removedNoteIds = new Set(
+      (current?.elements || [])
+        .filter((element) => ids.includes(element.id) && element.type === 'card' && typeof element.data.noteId === 'string')
+        .map((element) => String(element.data.noteId))
+        .filter((noteId) => current?.notes.some((note) => note.id === noteId && note.kind === 'card')),
+    );
+    setRoom((state) => state?.sceneId === sceneId ? {
+      ...state,
+      elements: state.elements.filter((item) => !ids.includes(item.id)),
+      notes: state.notes.filter((note) => !removedNoteIds.has(note.id)),
+    } : state);
+    setSelectedIds((state) => state.filter((id) => !ids.includes(id)));
+    if (activeCardIdRef.current && ids.includes(activeCardIdRef.current)) {
+      setActiveCardId(null);
+      setOpenPanels((panels) => panels.filter((panel) => panel !== 'card'));
+    }
+    if (editingElementIdRef.current && ids.includes(editingElementIdRef.current)) {
+      setEditingElementId(null);
+      setModal(null);
+    }
+    for (const id of ids) {
+      if (!send({ type: 'element:delete', id, sceneId })) deleteElementRequest(roomId, id, sceneId).catch((error) => notify(error.message, 'error'));
+    }
   }, [remember, send, notify, roomId]);
+
+  /** Patch groupé (glisser multi-éléments, z-order, groupes, verrou) : optimiste
+   *  local puis message elements:patch, avec repli HTTP unitaire. */
+  const patchElements = useCallback((patches: ElementPatch[], sync = true, record = false) => {
+    const sceneId = roomRef.current?.sceneId;
+    if (!sceneId || !patches.length) return;
+    if (record || (sync && patches.some((entry) => entry.patch.data))) remember();
+    setRoom((current) => (current ? applyElementPatches(current, sceneId, patches) : current));
+    if (!sync) return;
+    if (!send({ type: 'elements:patch', patches, sceneId })) {
+      patchElementsRequest(roomId, patches, sceneId).catch((error) => notify(error.message, 'error'));
+    }
+  }, [remember, send, notify, roomId]);
+
+  const selectedUnits = useCallback(() => {
+    const current = roomRef.current;
+    return current ? expandIdsToGroups(current.elements, selectedIdsRef.current) : [];
+  }, []);
+
+  const arrangeSelection = useCallback((mode: ZOrderMode) => {
+    const current = roomRef.current;
+    if (!current) return;
+    const ids = selectedUnits();
+    if (!ids.length) return;
+    const next = reorderElements(current.elements, ids, mode);
+    const previousZ = new Map(current.elements.map((element) => [element.id, element.z]));
+    const patches: ElementPatch[] = next
+      .filter((element) => element.z !== previousZ.get(element.id))
+      .map((element) => ({ id: element.id, patch: { z: element.z } }));
+    if (patches.length) patchElements(patches, true, true);
+  }, [patchElements, selectedUnits]);
+
+  const toggleLockSelection = useCallback(() => {
+    const current = roomRef.current;
+    if (!current) return;
+    const ids = selectedUnits();
+    if (!ids.length) return;
+    const allLocked = ids.every((id) => current.elements.find((element) => element.id === id)?.locked === true);
+    patchElements(ids.map((id) => ({ id, patch: { locked: !allLocked } })), true, true);
+  }, [patchElements, selectedUnits]);
+
+  const groupSelection = useCallback(() => {
+    const current = roomRef.current;
+    if (!current) return;
+    const ids = selectedUnits();
+    if (ids.length < 2) { notify('Sélectionnez au moins deux éléments à grouper (Maj+clic ou rectangle).', 'info'); return; }
+    const patches = groupPatches(current.elements, ids, makeId());
+    if (patches.length) { patchElements(patches, true, true); notify('Éléments groupés.', 'success'); }
+  }, [patchElements, selectedUnits, notify]);
+
+  const ungroupSelection = useCallback(() => {
+    const current = roomRef.current;
+    if (!current) return;
+    const patches = ungroupPatches(current.elements, selectedUnits());
+    if (!patches.length) { notify('Aucun groupe dans la sélection.', 'info'); return; }
+    patchElements(patches, true, true);
+    notify('Groupe dissous.', 'success');
+  }, [patchElements, selectedUnits, notify]);
 
   const commitElements = useCallback((elements: BoardElement[], record = true) => {
     const sceneId = roomRef.current?.sceneId;
@@ -490,7 +616,13 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       const notes = current.notes || [];
       const exists = notes.some((note) => note.id === optimisticId);
       const optimistic: JournalNote = { id: optimisticId, title: payload.title.trim() || 'Sans titre', content: payload.content, author, createdAt: now, updatedAt: now };
-      return { ...current, notes: exists ? notes.map((note) => note.id === optimisticId ? { ...note, ...optimistic, createdAt: note.createdAt } : note) : [...notes, optimistic] };
+      const nextNotes = exists ? notes.map((note) => note.id === optimisticId ? { ...note, ...optimistic, createdAt: note.createdAt } : note) : [...notes, optimistic];
+      // Le nom affiché d'une carte suit le titre de sa note liée.
+      const saved = nextNotes.find((note) => note.id === optimisticId);
+      const elements = saved?.kind === 'card'
+        ? current.elements.map((element) => element.type === 'card' && element.data.noteId === optimisticId ? { ...element, data: { ...element.data, label: saved.title } } : element)
+        : current.elements;
+      return { ...current, notes: nextNotes, elements };
     });
     // Par WebSocket, l'état diffusé par le serveur remplace l'optimiste ; sinon repli HTTP.
     if (send({ type: 'note:upsert', note: { ...payload, author } })) return;
@@ -583,7 +715,22 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     // dans l'admin est immédiatement visible, même sans quitter la campagne.
     void refreshCharacterTemplates();
   }, [refreshCharacterTemplates]);
-  const openElement = useCallback((id: string) => { setSelectedId(id); setEditingElementId(id); setModal('element'); }, []);
+  const openCard = useCallback((id: string) => {
+    const element = roomRef.current?.elements.find((entry) => entry.id === id);
+    if (!element || element.type !== 'card') return;
+    setActiveCardId(id);
+    setSelectedIds((current) => (current.includes(id) ? current : [...current, id]));
+    openPanel('card');
+  }, [openPanel]);
+  const openElement = useCallback((id: string) => {
+    const element = roomRef.current?.elements.find((entry) => entry.id === id);
+    // Une carte s'édite dans son panel dédié (contenu riche), pas dans la modale.
+    if (element?.type === 'card') { openCard(id); return; }
+    setSelectedIds([id]); setEditingElementId(id); setModal('element');
+  }, [openCard]);
+  const patchCardData = useCallback((id: string, data: Record<string, unknown>) => {
+    updateElement(id, { data }, true);
+  }, [updateElement]);
   const closeElementEditor = useCallback(() => { setModal(null); setEditingElementId(null); }, []);
   const centerOnElement = useCallback((elementId: string) => {
     const sceneId = roomRef.current?.sceneId;
@@ -598,7 +745,9 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     if (result.kind === 'panel' && result.panelId) handlePanel(result.panelId);
     else if (result.kind === 'character') openCharacter(result.id);
     else if (result.kind === 'element') {
-      setSelectedId(result.id);
+      const current = roomRef.current;
+      const ids = current ? expandIdsToGroups(current.elements, [result.id]) : [result.id];
+      setSelectedIds(ids);
       centerOnElement(result.id);
     }
     else if (result.kind === 'scene') {
@@ -644,19 +793,39 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       const target = event.target as HTMLElement;
       if (['INPUT', 'TEXTAREA'].includes(target.tagName) || target.isContentEditable) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); event.shiftKey ? redo() : undo(); return; }
-      if ((event.key === 'Delete' || event.key === 'Backspace') && selectedId) { event.preventDefault(); deleteElement(selectedId); return; }
-      if (event.key === 'Escape') { if (!modal) { setSelectedId(null); setEditingElementId(null); } return; }
-      const shortcuts: Record<string, Tool> = { v: 'select', h: 'pan', d: 'draw', n: 'note', t: 'text', r: 'shape', i: 'image' };
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'g') {
+        event.preventDefault();
+        if (!event.repeat) { event.shiftKey ? ungroupSelection() : groupSelection(); }
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && (event.code === 'BracketRight' || event.code === 'BracketLeft')) {
+        event.preventDefault();
+        if (!event.repeat) {
+          const forward = event.code === 'BracketRight';
+          arrangeSelection(event.shiftKey ? (forward ? 'front' : 'back') : (forward ? 'forward' : 'backward'));
+        }
+        return;
+      }
+      if ((event.key === 'Delete' || event.key === 'Backspace') && selectedIds.length) { event.preventDefault(); deleteElements(selectedIds); return; }
+      if (event.key === 'Escape') { if (!modal) { setSelectedIds([]); setEditingElementId(null); } return; }
+      const shortcuts: Record<string, Tool> = { v: 'select', h: 'pan', d: 'draw', n: 'note', t: 'text', r: 'shape', i: 'image', c: 'card' };
       const nextTool = shortcuts[event.key.toLowerCase()];
       if (nextTool) { setTool(nextTool); if (nextTool === 'image') setModal('library'); }
     };
     window.addEventListener('keydown', handler); return () => window.removeEventListener('keydown', handler);
-  }, [selectedId, deleteElement, undo, redo, modal, searchOpen, closeSearch, handlePanel]);
+  }, [selectedIds, deleteElements, groupSelection, ungroupSelection, arrangeSelection, undo, redo, modal, searchOpen, closeSearch, handlePanel]);
 
   if (!room) return <div className="app-loading"><div className="loading-brand"><span>◆</span><h1>HUGGINN</h1></div><p>Ouverture de votre table…</p><div className="loading-line"><span /></div></div>;
 
-  const selectedElement = room.elements.find((element) => element.id === selectedId);
+  const selectedElements = room.elements.filter((element) => selectedIds.includes(element.id));
+  const selectedElement = selectedElements.length === 1 ? selectedElements[0] : null;
+  const allSelectedLocked = selectedElements.length > 0 && selectedElements.every((element) => element.locked === true);
+  const hasGroupedSelection = selectedElements.some((element) => Boolean(element.groupId));
   const editingElement = room.elements.find((element) => element.id === editingElementId);
+  const activeCard = activeCardId ? room.elements.find((element) => element.id === activeCardId && element.type === 'card') ?? null : null;
+  const activeCardNote = activeCard && typeof activeCard.data.noteId === 'string'
+    ? room.notes.find((note) => note.id === activeCard.data.noteId)
+    : undefined;
   const activeCharacter = room.characters.find((character) => character.id === activeCharacterId);
   const editingScene = sceneModal?.mode === 'edit' ? room.scenes.find((scene) => scene.id === sceneModal.sceneId) : null;
   const searchCommand = parseSearchCommand(searchQuery);
@@ -665,18 +834,28 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   return <div className="app-shell game-shell">
     <main className="main-shell game-main">
       <section className="board-column game-board-column">
-        <div className="board-toolbar"><div className="tool-group"><ToolButton icon={MousePointer2} label="Sélection (V)" active={tool === 'select'} onClick={() => setTool('select')} /><ToolButton icon={Hand} label="Déplacer la vue (H)" active={tool === 'pan'} onClick={() => setTool('pan')} /><span className="toolbar-divider" /><ToolButton icon={Pencil} label="Dessiner (D)" active={tool === 'draw'} onClick={() => setTool('draw')} /><ToolButton icon={Square} label="Forme (R)" active={tool === 'shape'} onClick={() => setTool('shape')} /><ToolButton icon={StickyNote} label="Note (N)" active={tool === 'note'} onClick={() => setTool('note')} /><ToolButton icon={Type} label="Texte (T)" active={tool === 'text'} onClick={() => setTool('text')} /><ToolButton icon={Image} label="Image / bibliothèque (I)" active={tool === 'image'} onClick={() => { setTool('image'); setModal('library'); }} /><span className="toolbar-divider" /><ToolButton icon={Trash2} label="Supprimer la sélection (Suppr)" disabled={!selectedId} onClick={() => selectedId && deleteElement(selectedId)} /></div><div className="tool-group toolbar-right"><ToolButton icon={Undo2} label="Annuler (Ctrl+Z)" onClick={undo} /><ToolButton icon={Redo2} label="Rétablir (Ctrl+Maj+Z)" onClick={redo} /><span className="toolbar-divider" /><ToolButton icon={Grid3X3} label="Afficher ou masquer la grille" active={room.board.gridVisible} onClick={() => updateBoard({ gridVisible: !room.board.gridVisible })} /><ToolButton icon={Maximize2} label="Ajuster la carte à l’écran" onClick={() => setFitSignal((value) => value + 1)} /></div></div>
-        <Board key={room.sceneId || 'no-scene'} room={room} tool={tool} onToolChange={setTool} selectedId={selectedId} onSelect={setSelectedId} camera={camera} onCameraChange={setCamera} fitSignal={fitSignal} centerRequest={centerRequest} presence={presence} self={self} onAddElement={addElement} onUpdateElement={updateElement} onEditElement={openElement} onOpenLibrary={() => setModal('library')} onDropFiles={handleFiles} onDropAsset={(asset, point) => addAsset({ id: makeId(), name: asset.label || 'Élément importé', src: asset.src, kind: asset.kind === 'token' || asset.type === 'token' ? 'token' : 'image', label: asset.label, color: asset.color }, point)} onCursor={handleCursor} onNotify={notify} />
+        <div className="board-toolbar"><div className="tool-group"><ToolButton icon={MousePointer2} label="Sélection (V)" active={tool === 'select'} onClick={() => setTool('select')} /><ToolButton icon={Hand} label="Déplacer la vue (H)" active={tool === 'pan'} onClick={() => setTool('pan')} /><span className="toolbar-divider" /><ToolButton icon={Pencil} label="Dessiner (D)" active={tool === 'draw'} onClick={() => setTool('draw')} /><ToolButton icon={Square} label="Forme (R)" active={tool === 'shape'} onClick={() => setTool('shape')} /><ToolButton icon={StickyNote} label="Note (N)" active={tool === 'note'} onClick={() => setTool('note')} /><ToolButton icon={Type} label="Texte (T)" active={tool === 'text'} onClick={() => setTool('text')} /><ToolButton icon={SquareKanban} label="Carte (C)" active={tool === 'card'} onClick={() => setTool('card')} /><ToolButton icon={Image} label="Image / bibliothèque (I)" active={tool === 'image'} onClick={() => { setTool('image'); setModal('library'); }} /><span className="toolbar-divider" /><ToolButton icon={Trash2} label="Supprimer la sélection (Suppr)" disabled={!selectedIds.length} onClick={() => deleteElements(selectedIds)} /></div><div className="tool-group toolbar-right"><ToolButton icon={Undo2} label="Annuler (Ctrl+Z)" onClick={undo} /><ToolButton icon={Redo2} label="Rétablir (Ctrl+Maj+Z)" onClick={redo} /><span className="toolbar-divider" /><ToolButton icon={Grid3X3} label="Afficher ou masquer la grille" active={room.board.gridVisible} onClick={() => updateBoard({ gridVisible: !room.board.gridVisible })} /><ToolButton icon={Maximize2} label="Ajuster la carte à l’écran" onClick={() => setFitSignal((value) => value + 1)} /></div></div>
+        <Board key={room.sceneId || 'no-scene'} room={room} tool={tool} onToolChange={setTool} selectedIds={selectedIds} onSelect={setSelectedIds} camera={camera} onCameraChange={setCamera} fitSignal={fitSignal} centerRequest={centerRequest} presence={presence} self={self} onAddElement={addElement} onUpdateElement={updateElement} onPatchElements={patchElements} onEditElement={openElement} onOpenCard={openCard} onOpenLibrary={() => setModal('library')} onDropFiles={handleFiles} onDropAsset={(asset, point) => addAsset({ id: makeId(), name: asset.label || 'Élément importé', src: asset.src, kind: asset.kind === 'token' || asset.type === 'token' ? 'token' : 'image', label: asset.label, color: asset.color }, point)} onCursor={handleCursor} onNotify={notify} />
         <div className="board-statusbar"><div><span>{room.elements.length} éléments</span><i /><span>Grille {room.board.gridSize} px</span><i /><span>{room.scene}</span></div><div className="zoom-controls"><button onClick={() => zoomBy(0.85)} title="Zoom arrière"><Minus size={14} /></button><button className="zoom-value" onClick={() => setFitSignal((value) => value + 1)}>{Math.round(camera.scale * 100)}%</button><button onClick={() => zoomBy(1.18)} title="Zoom avant"><Plus size={14} /></button><span className="toolbar-divider" /><button onClick={() => setFitSignal((value) => value + 1)} title="Ajuster"><Maximize2 size={14} /></button></div></div>
       </section>
 
-      {selectedElement && <div className="selection-float">
-        <button type="button" className="selected-element-open" aria-label="Modifier l’élément sélectionné" title="Modifier l’élément sélectionné" onClick={() => openElement(selectedElement.id)}>
-          <div className="selected-element-icon">{selectedElement.type === 'token' ? '♙' : selectedElement.type === 'note' ? '▤' : selectedElement.type === 'image' ? '▧' : '◇'}</div>
+      {selectedElements.length > 0 && <div className="selection-float">
+        {selectedElement ? <button type="button" className="selected-element-open" aria-label="Modifier l’élément sélectionné" title="Modifier l’élément sélectionné" onClick={() => openElement(selectedElement.id)}>
+          <div className="selected-element-icon">{selectedElement.type === 'token' ? '♙' : selectedElement.type === 'note' ? '▤' : selectedElement.type === 'image' ? '▧' : selectedElement.type === 'card' ? '▣' : '◇'}</div>
           <div className="selection-float-copy"><strong>{String(selectedElement.data.label || selectedElement.data.text || selectedElement.type)}</strong><span>{selectedElement.type} · {Math.round(selectedElement.width)} × {Math.round(selectedElement.height)}</span></div>
-        </button>
-        <button className="icon-button tiny" title="Supprimer l’élément" onClick={() => deleteElement(selectedElement.id)}><Trash2 size={14} /></button>
-        <button className="icon-button tiny" title="Désélectionner" onClick={() => setSelectedId(null)}><X size={14} /></button>
+        </button> : <div className="selection-float-copy"><strong>{selectedElements.length} éléments sélectionnés</strong><span>Maj+clic ou rectangle pour ajuster</span></div>}
+        <span className="toolbar-divider" />
+        <button className="icon-button tiny" title={allSelectedLocked ? 'Déverrouiller la position' : 'Verrouiller la position'} aria-label={allSelectedLocked ? 'Déverrouiller la position' : 'Verrouiller la position'} aria-pressed={allSelectedLocked} onClick={toggleLockSelection}>{allSelectedLocked ? <LockOpen size={14} /> : <Lock size={14} />}</button>
+        <div className="selection-float-group" role="group" aria-label="Ordre d’affichage">
+          <button type="button" title="Premier plan (Ctrl+Maj+])" aria-label="Premier plan" onClick={() => arrangeSelection('front')}><ArrowUpToLine size={14} /></button>
+          <button type="button" title="Avancer d’un plan (Ctrl+])" aria-label="Avancer d’un plan" onClick={() => arrangeSelection('forward')}><ArrowUp size={14} /></button>
+          <button type="button" title="Reculer d’un plan (Ctrl+[)" aria-label="Reculer d’un plan" onClick={() => arrangeSelection('backward')}><ArrowDown size={14} /></button>
+          <button type="button" title="Dernier plan (Ctrl+Maj+[)" aria-label="Dernier plan" onClick={() => arrangeSelection('back')}><ArrowDownToLine size={14} /></button>
+        </div>
+        <button className="icon-button tiny" title="Grouper (Ctrl+G)" aria-label="Grouper" disabled={selectedElements.length < 2} onClick={groupSelection}><Group size={14} /></button>
+        <button className="icon-button tiny" title="Dégrouper (Ctrl+Maj+G)" aria-label="Dégrouper" disabled={!hasGroupedSelection} onClick={ungroupSelection}><Ungroup size={14} /></button>
+        <button className="icon-button tiny" title="Supprimer la sélection" aria-label="Supprimer la sélection" onClick={() => deleteElements(selectedIds)}><Trash2 size={14} /></button>
+        <button className="icon-button tiny" title="Désélectionner" aria-label="Désélectionner" onClick={() => setSelectedIds([])}><X size={14} /></button>
       </div>}
 
       <GameRail
@@ -687,6 +866,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         onCreateCharacter={openCharacterCreate}
         onInvite={() => setModal('invite')}
         onSaveNote={saveNote} onDeleteNote={deleteNote} onCreateNote={createNote}
+        activeCard={activeCard} cardNote={activeCardNote} onPatchCard={patchCardData} onDeleteCard={(id) => deleteElements([id])}
         onNotify={(message) => notify(message, 'error')}
         onJoinScene={joinScene}
         onCreateScene={() => setSceneModal({ mode: 'create' })}

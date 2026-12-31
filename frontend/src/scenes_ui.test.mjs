@@ -135,9 +135,9 @@ test('une nouvelle scène affiche un tableau blanc sans image de fond cassée', 
   const blankRoom = { ...room, scene: 'Nouvelle scène', sceneId: 'new-scene', board: { ...room.board, background: '' } };
   const noop = () => undefined;
   const view = await render(React.createElement(Board, {
-    room: blankRoom, tool: 'select', onToolChange: noop, selectedId: null, onSelect: noop,
+    room: blankRoom, tool: 'select', onToolChange: noop, selectedIds: [], onSelect: noop,
     camera: { x: 0, y: 0, scale: 1 }, onCameraChange: noop, fitSignal: 0, presence: [], self: null,
-    onAddElement: noop, onUpdateElement: noop, onEditElement: noop, onOpenLibrary: noop,
+    onAddElement: noop, onUpdateElement: noop, onPatchElements: noop, onEditElement: noop, onOpenCard: noop, onOpenLibrary: noop,
     onDropFiles: noop, onDropAsset: noop, onCursor: noop, onNotify: noop,
   }));
   assert.equal(view.container.querySelector('.board-background'), null);
@@ -156,10 +156,10 @@ test('une demande de centrage déplace la caméra sur l’image dans le viewport
   let view;
   try {
     view = await render(React.createElement(Board, {
-      room: { ...room, elements: [image] }, tool: 'select', onToolChange: noop, selectedId: image.id, onSelect: noop,
+      room: { ...room, elements: [image] }, tool: 'select', onToolChange: noop, selectedIds: [image.id], onSelect: noop,
       camera: { x: 0, y: 0, scale: 2 }, onCameraChange: (camera) => changes.push(camera), fitSignal: 0,
       centerRequest: { elementId: image.id, sceneId: room.sceneId }, presence: [], self: null,
-      onAddElement: noop, onUpdateElement: noop, onEditElement: noop, onOpenLibrary: noop,
+      onAddElement: noop, onUpdateElement: noop, onPatchElements: noop, onEditElement: noop, onOpenCard: noop, onOpenLibrary: noop,
       onDropFiles: noop, onDropAsset: noop, onCursor: noop, onNotify: noop,
     }));
     assert.deepEqual(changes[0], { x: 100, y: 100, scale: 2 });
