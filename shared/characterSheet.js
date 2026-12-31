@@ -320,7 +320,38 @@ function validateDependencies(schema, elements) {
       }
     }
   }
-  for (const action of schema.actions) check(action.expression, rollReferences(action.expression), action.gmOnly, `Action ${action.id}`);
+  for (const action of schema.actions) {
+    // Les références qui désignent un paramètre sont résolues sur sa valeur :
+    // elles ne sont pas validées contre les éléments de la fiche (les paramètres
+    // masquent les éléments de même identifiant, comme les colonnes de table).
+    const paramIds = new Set((action.params || []).map((param) => param.id));
+    for (const reference of rollReferences(action.expression)) {
+      const [id, property] = reference.split('.');
+      if (paramIds.has(id)) {
+        if (property) fail(`Action ${action.id}`, `le paramètre « ${id} » est scalaire : référence « ${reference} » invalide`);
+        continue;
+      }
+      if (!elements.has(id)) fail(`Action ${action.id}`, `référence inconnue « ${reference} »`);
+      if (hidden.has(id) && !action.gmOnly) fail(`Action ${action.id}`, `un élément public ne peut pas dépendre du champ MJ « ${id} »`);
+    }
+  }
+  for (const state of schema.states || []) {
+    for (const modifier of state.modifiers) {
+      const target = elements.get(modifier.target);
+      if (!target) fail(`État ${state.id}`, `cible inconnue « ${modifier.target} »`);
+      if (!['number', 'select', 'boolean', 'computed', 'resource'].includes(target.type)) {
+        fail(`État ${state.id}`, `la cible « ${modifier.target} » n'est pas numérique`);
+      }
+      if (target.type === 'select' && !target.optionsFrom && target.options.every((option) => typeof option.value === 'string')) {
+        fail(`État ${state.id}`, `la cible « ${modifier.target} » n'est pas numérique`);
+      }
+      // Comme les formules et jets publics, un état ne peut pas cibler un
+      // champ réservé au MJ (sinon sa puce révélerait l'existence du champ).
+      if (hidden.has(modifier.target)) {
+        fail(`État ${state.id}`, `un état ne peut pas cibler le champ MJ « ${modifier.target} »`);
+      }
+    }
+  }
   for (const [key, reference] of Object.entries(schema.summary || {})) {
     if (typeof reference === 'string' && hidden.has(reference)) fail(`summary.${key}`, 'un champ résumé ne peut pas être réservé au MJ');
   }
@@ -334,14 +365,14 @@ function validateDependencies(schema, elements) {
 // Appelé après l'analyse de toutes les sections, avant createInitialValues.
 function resolveOptionsFrom(schema) {
   const sectionMap = new Map(schema.sections.map((section) => [section.id, section]));
-  const resolveSelect = (element, path) => {
+  const resolveSelect = (element, path, ownerGmOnly = element.gmOnly) => {
     if (element.type !== 'select' || !element.optionsFrom) return;
     const target = sectionMap.get(element.optionsFrom);
     if (!target) fail(path, `section inconnue « ${element.optionsFrom} » dans optionsFrom`);
     if (target.elements.length === 0) fail(path, `la section « ${element.optionsFrom} » ne contient aucun élément`);
     // Une section MJ ne peut pas alimenter les options d'un champ public.
     const targetHidden = target.gmOnly || target.elements.every((el) => el.gmOnly);
-    if (targetHidden && !element.gmOnly) fail(path, `optionsFrom « ${element.optionsFrom} » référence une section réservée au MJ`);
+    if (targetHidden && !ownerGmOnly) fail(path, `optionsFrom « ${element.optionsFrom} » référence une section réservée au MJ`);
     element.options = target.elements.map((el) => ({ value: el.id, label: el.label }));
     if (!element.default) element.default = element.options[0].value;
     scalarValue(element, element.default, `${path}.default`);
@@ -357,6 +388,11 @@ function resolveOptionsFrom(schema) {
       resolveSelect(element, `élément ${element.id}`);
     }
   }
+  for (const action of schema.actions) {
+    for (const param of action.params || []) {
+      resolveSelect(param, `paramètre ${param.id} de l’action ${action.id}`, action.gmOnly);
+    }
+  }
 }
 
 export function validateSheetSchema(input) {
@@ -370,6 +406,7 @@ export function validateSheetSchema(input) {
     name: string(raw.name, 'name', { max: 80 }).trim(),
     sections: [],
     actions: [],
+    states: [],
   };
   if (raw.description !== undefined) schema.description = string(raw.description, 'description', { max: 2000, allowEmpty: true });
   if (raw.authors !== undefined) {
@@ -425,12 +462,67 @@ export function validateSheetSchema(input) {
       const id = identifier(action.id, `${path}.id`);
       if (actionIds.has(id)) fail(`${path}.id`, 'identifiant d’action dupliqué');
       actionIds.add(id);
+      // Paramètres demandés dans une modale avant le jet. Ils sont normalisés
+      // comme des colonnes de table (text, number, select, boolean) : un select
+      // à optionsFrom enregistre l'identifiant d'un élément, résolu indirectement.
+      let params;
+      if (action.params !== undefined) {
+        if (!Array.isArray(action.params) || action.params.length < 1 || action.params.length > 20) {
+          fail(`${path}.params`, 'tableau de 1 à 20 paramètres attendu');
+        }
+        const paramIds = new Set();
+        params = action.params.map((paramInput, paramIndex) => {
+          const paramPath = `${path}.params[${paramIndex}]`;
+          const normalized = normalizeElement(paramInput, paramPath, true);
+          if (normalized.type === 'longtext') fail(paramPath, 'paramètre invalide (text, number, select ou boolean uniquement)');
+          if (normalized.detail) fail(`${paramPath}.detail`, 'réservé aux colonnes des tables');
+          if (paramIds.has(normalized.id)) fail(`${paramPath}.id`, 'identifiant de paramètre dupliqué');
+          paramIds.add(normalized.id);
+          return normalized;
+        });
+      }
       return {
         id,
         label: string(action.label, `${path}.label`, { max: 120 }),
         expression: string(action.expression, `${path}.expression`, { max: 500 }),
         gmOnly: boolean(action.gmOnly, `${path}.gmOnly`),
+        ...(params ? { params } : {}),
         ...(action.description !== undefined ? { description: string(action.description, `${path}.description`, { max: 500, allowEmpty: true }) } : {}),
+      };
+    });
+  }
+  if (raw.states !== undefined) {
+    if (!Array.isArray(raw.states) || raw.states.length > 50) fail('states', 'tableau de 50 états maximum attendu');
+    const stateIds = new Set();
+    // Les états n'ont pas de réserve MJ : toute personne pouvant modifier la
+    // fiche peut appliquer ou retirer n'importe quel état.
+    for (const [index, stateInput] of raw.states.entries()) {
+      if (isObject(stateInput) && stateInput.gmOnly !== undefined) {
+        fail(`states[${index}].gmOnly`, 'non pris en charge sur les états : les états sont modifiables par toute personne pouvant éditer la fiche');
+      }
+    }
+    schema.states = raw.states.map((stateInput, index) => {
+      const path = `states[${index}]`;
+      const state = object(stateInput, path);
+      const id = identifier(state.id, `${path}.id`);
+      if (stateIds.has(id)) fail(`${path}.id`, 'identifiant d’état dupliqué');
+      stateIds.add(id);
+      if (!Array.isArray(state.modifiers) || state.modifiers.length < 1 || state.modifiers.length > 20) {
+        fail(`${path}.modifiers`, 'tableau de 1 à 20 modificateurs attendu');
+      }
+      const modifiers = state.modifiers.map((modifierInput, modifierIndex) => {
+        const modifierPath = `${path}.modifiers[${modifierIndex}]`;
+        const modifier = object(modifierInput, modifierPath);
+        return {
+          target: identifier(modifier.target, `${modifierPath}.target`),
+          delta: finite(modifier.delta, `${modifierPath}.delta`),
+        };
+      });
+      return {
+        id,
+        label: string(state.label, `${path}.label`, { max: 120 }),
+        modifiers,
+        ...(state.description !== undefined ? { description: string(state.description, `${path}.description`, { max: 500, allowEmpty: true }) } : {}),
       };
     });
   }
@@ -462,7 +554,11 @@ export function validateSheetSchema(input) {
       resolveTableRowRoll(element.roll.expression, element, sampleRow, schema, initial);
     }
   }
-  for (const action of schema.actions) resolveRollExpression(action.expression, schema, initial);
+  for (const action of schema.actions) {
+    // Valide l'expression avec une entrée remplie des défauts des paramètres.
+    const sampleParams = Object.fromEntries((action.params || []).map((param) => [param.id, param.default]));
+    resolveActionRoll(action, sampleParams, schema, initial);
+  }
   return schema;
 }
 
@@ -571,11 +667,23 @@ export function migrateSheetValues(values, schema) {
   }
 }
 
-export function evaluateSheet(schema, values) {
+export function evaluateSheet(schema, values, activeStates = []) {
   const entries = listSheetElements(schema);
   const elements = new Map(entries.map(({ element }) => [element.id, element]));
   const cache = new Map();
   const resolving = new Set();
+
+  // Modificateurs des états actifs : somme des deltas par élément cible. Les
+  // états agissent comme un filtre sur l'évaluation (formules, jets, résumé) :
+  // les valeurs stockées ne sont jamais modifiées.
+  const modifiers = new Map();
+  const activeIds = new Set(Array.isArray(activeStates) ? activeStates : []);
+  for (const state of Array.isArray(schema.states) ? schema.states : []) {
+    if (!activeIds.has(state.id)) continue;
+    for (const modifier of state.modifiers) {
+      modifiers.set(modifier.target, (modifiers.get(modifier.target) || 0) + modifier.delta);
+    }
+  }
 
   function resolve(reference) {
     if (cache.has(reference)) return cache.get(reference);
@@ -639,6 +747,12 @@ export function evaluateSheet(schema, values) {
         error.status = 400;
         throw error;
       }
+      // Modificateur d'état : s'ajoute à la valeur de base de l'élément cible
+      // (pour une ressource, « pv » et « pv.current » désignent le courant ;
+      // « pv.max » n'est pas modifié directement, mais les formules qui
+      // référencent la cible le sont).
+      const modifierKey = property ? (property === 'current' || property === 'value' ? id : null) : id;
+      if (modifierKey !== null && modifiers.has(modifierKey)) result += modifiers.get(modifierKey);
       if (!Number.isFinite(result)) {
         const error = new Error(`Valeur numérique invalide pour « ${reference} »`);
         error.status = 400;
@@ -667,9 +781,9 @@ export function evaluateSheet(schema, values) {
   return { computed, resources, resolve };
 }
 
-export function resolveRollExpression(expression, schema, values) {
+export function resolveRollExpression(expression, schema, values, activeStates = []) {
   const source = string(expression, 'expression', { max: 500 });
-  const evaluation = evaluateSheet(schema, values);
+  const evaluation = evaluateSheet(schema, values, activeStates);
   let resolved = source.replace(/\{([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\}/g, (_, reference) => String(evaluation.resolve(reference)));
   if (/[{}]/.test(resolved)) {
     const error = new Error('Expression de jet invalide : accolades ou référence mal formée');
@@ -682,27 +796,28 @@ export function resolveRollExpression(expression, schema, values) {
 }
 
 /**
- * Résout l'expression de jet d'une ligne de table. Les références `{colonne}`
- * lisent la valeur de la ligne : pour un select à `optionsFrom`, la valeur est
- * l'identifiant d'un élément de la fiche, résolu indirectement (ex. « dex » → 8,
- * d'où `1d{attribut1}` → `1d8`). Les autres références sont résolues au niveau
- * de la fiche, comme pour resolveRollExpression.
+ * Cœur de résolution des jets à portée locale (ligne de table, paramètres
+ * d'action). Les références `{id}` désignant un élément de la portée lisent sa
+ * valeur : pour un select à `optionsFrom`, la valeur est l'identifiant d'un
+ * élément de la fiche, résolu indirectement (ex. « dex » → 8, d'où
+ * `1d{attribut1}` → `1d8`). Les autres références sont résolues au niveau de
+ * la fiche, comme pour resolveRollExpression.
  */
-export function resolveTableRowRoll(expression, table, row, schema, values) {
+function resolveScopedRoll(expression, scopeElements, scopeValues, schema, values, activeStates) {
   const source = string(expression, 'expression', { max: 500 });
-  const evaluation = evaluateSheet(schema, values);
-  const columnMap = new Map(table.columns.map((column) => [column.id, column]));
+  const evaluation = evaluateSheet(schema, values, activeStates);
+  const scopeMap = new Map(scopeElements.map((element) => [element.id, element]));
   const elementIds = new Set(listSheetElements(schema).map(({ element }) => element.id));
 
   const resolveReference = (reference) => {
     const [id, property] = reference.split('.');
-    if (!property && columnMap.has(id)) {
-      const column = columnMap.get(id);
-      const cellValue = row && hasOwn(row, id) ? row[id] : column.default;
+    if (!property && scopeMap.has(id)) {
+      const scopeElement = scopeMap.get(id);
+      const cellValue = scopeValues && hasOwn(scopeValues, id) ? scopeValues[id] : scopeElement.default;
       // Select à optionsFrom : la valeur stockée est l'id d'un élément de la fiche.
-      if (column.type === 'select' && column.optionsFrom && typeof cellValue === 'string') {
+      if (scopeElement.type === 'select' && scopeElement.optionsFrom && typeof cellValue === 'string') {
         if (!elementIds.has(cellValue)) {
-          const error = new Error(`Élément inconnu « ${cellValue} » référencé par la colonne « ${id} »`);
+          const error = new Error(`Élément inconnu « ${cellValue} » référencé par « ${id} »`);
           error.status = 400;
           throw error;
         }
@@ -710,7 +825,7 @@ export function resolveTableRowRoll(expression, table, row, schema, values) {
       }
       if (typeof cellValue === 'number' && Number.isFinite(cellValue)) return cellValue;
       if (typeof cellValue === 'boolean') return Number(cellValue);
-      const error = new Error(`Valeur non numérique pour la colonne « ${id} »`);
+      const error = new Error(`Valeur non numérique pour « ${id} »`);
       error.status = 400;
       throw error;
     }
@@ -727,8 +842,39 @@ export function resolveTableRowRoll(expression, table, row, schema, values) {
   return resolved;
 }
 
-export function getSheetSummary(schema, values) {
-  const evaluation = evaluateSheet(schema, values);
+/**
+ * Résout l'expression de jet d'une ligne de table (voir resolveScopedRoll).
+ */
+export function resolveTableRowRoll(expression, table, row, schema, values, activeStates = []) {
+  return resolveScopedRoll(expression, table.columns, row, schema, values, activeStates);
+}
+
+/**
+ * Résout l'expression de jet d'une action paramétrée : les références `{param}`
+ * lisent les valeurs saisies dans la modale (défaut si absentes), les autres
+ * références sont résolues au niveau de la fiche.
+ */
+export function resolveActionRoll(action, paramValues, schema, values, activeStates = []) {
+  return resolveScopedRoll(action.expression, action.params || [], paramValues, schema, values, activeStates);
+}
+
+/**
+ * Valide et normalise les valeurs des paramètres d'une action (défaut si
+ * absente). Un select à optionsFrom doit recevoir l'identifiant d'un élément
+ * de sa liste d'options.
+ */
+export function validateActionParams(action, input) {
+  const source = input === undefined ? {} : object(input, 'params');
+  const values = {};
+  for (const param of action.params || []) {
+    const value = hasOwn(source, param.id) ? source[param.id] : param.default;
+    values[param.id] = scalarValue(param, value, `params.${param.id}`);
+  }
+  return values;
+}
+
+export function getSheetSummary(schema, values, activeStates = []) {
+  const evaluation = evaluateSheet(schema, values, activeStates);
   const summary = schema.summary || {};
   const rawName = summary.name ? values[summary.name] : undefined;
   const rawSubtitle = summary.subtitle ? values[summary.subtitle] : undefined;
@@ -768,6 +914,27 @@ export function getHiddenElementIds(schema) {
   return new Set(listSheetElements(schema).filter(({ section, element }) => section.gmOnly || element.gmOnly).map(({ element }) => element.id));
 }
 
+/**
+ * Valide une liste d'états actifs contre le schéma : identifiants connus,
+ * dédoublonnés. En mode non strict (migration de template), les états
+ * inconnus sont ignorés au lieu de provoquer une erreur.
+ */
+export function normalizeActiveStates(schema, input, { strict = true } = {}) {
+  if (input === undefined || input === null) return [];
+  if (!Array.isArray(input)) fail('states', 'tableau d’identifiants d’états attendu');
+  const known = new Set((Array.isArray(schema.states) ? schema.states : []).map((state) => state.id));
+  const result = [];
+  for (const [index, id] of input.entries()) {
+    const normalized = identifier(id, `states[${index}]`);
+    if (!known.has(normalized)) {
+      if (strict) fail(`states[${index}]`, `état inconnu « ${normalized} »`);
+      continue;
+    }
+    if (!result.includes(normalized)) result.push(normalized);
+  }
+  return result;
+}
+
 export function projectSheetData(schema, values, includeGm) {
   if (includeGm) return { schema: clone(schema), values: clone(values || {}) };
   const visibleIds = new Set();
@@ -780,6 +947,9 @@ export function projectSheetData(schema, values, includeGm) {
     ...clone(schema),
     sections,
     actions: clone(schema.actions.filter((action) => !action.gmOnly)),
+    // Les états ne sont pas filtrés : ils sont visibles et modifiables par
+    // toute personne pouvant éditer la fiche.
+    states: clone(Array.isArray(schema.states) ? schema.states : []),
   };
   const projectedValues = {};
   for (const id of visibleIds) {

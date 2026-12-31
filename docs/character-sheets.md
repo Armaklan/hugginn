@@ -202,9 +202,48 @@ Un élément peut avoir un `roll`, et le template peut déclarer des `actions` g
 
 Les références entre accolades sont résolues au moment du clic, y compris avec les modifications pas encore enregistrées. Avec `dex: 8` et `intu: 10`, le premier jet devient `1d8 + 1d10`.
 
+### Actions paramétrées (modale intermédiaire)
+
+Une action peut déclarer des **`params`** : au clic, une modale demande leur saisie avant de lancer le jet, au lieu de rouler immédiatement. Les paramètres acceptent les types `text`, `number`, `select` et `boolean` (un `select` accepte `options` ou `optionsFrom`, comme les colonnes de table) :
+
+```json
+{
+  "id": "test_attribut",
+  "label": "Test d'attribut",
+  "expression": "1d{attr1} + 1d{attr2} + {bonus}",
+  "params": [
+    { "id": "attr1", "label": "Attribut 1", "type": "select", "optionsFrom": "attributs" },
+    { "id": "attr2", "label": "Attribut 2", "type": "select", "optionsFrom": "attributs" },
+    { "id": "bonus", "label": "Bonus / Malus", "type": "number", "default": 0 }
+  ]
+}
+```
+
+À la validation de la modale, les références `{param}` lisent la valeur saisie : pour un `select` à `optionsFrom`, la valeur est l'identifiant d'un élément de la fiche, **résolu indirectement** (choisir « DEX » avec `dex: 8` donne `1d8`). Les autres références de l'expression sont résolues au niveau de la fiche, et les modificateurs des **états actifs** s'appliquent (voir ci-dessous). Un paramètre masque un élément de même identifiant, comme les colonnes de table. Sans `params`, l'action roule immédiatement comme avant. Le template Fabula fournit l'action **Test d'attribut** sur ce modèle.
+
+## États
+
+Un template peut déclarer des **`states`** : des états qu'on applique ou retire sur un personnage (Ralenti, Empoisonné…). Chaque état possède un nom, une description facultative et des **modificateurs** qui bonus/malusent des éléments de la fiche :
+
+```json
+"states": [
+  { "id": "ralenti", "label": "Ralenti", "description": "Dextérité diminuée de 2 faces.",
+    "modifiers": [{ "target": "dex", "delta": -2 }] },
+  { "id": "enrage", "label": "Enragé",
+    "modifiers": [{ "target": "dex", "delta": -2 }, { "target": "intu", "delta": -2 }] }
+]
+```
+
+- `modifiers[].target` désigne un élément **numérique** (`number`, `select` à valeurs numériques ou à `optionsFrom`, `boolean`, `computed`, `resource`) ; `delta` est le modificateur ajouté à sa valeur résolue tant que l'état est actif. Les deltas de plusieurs états actifs **se cumulent**.
+- Les états agissent comme un **filtre sur l'évaluation** : les valeurs stockées ne changent jamais. Les formules (`computed`, maximums de ressources), les jets (éléments, actions, lignes de table) et le résumé (liste des personnages) reflètent les modificateurs — retirer l'état rétablit tout. Exemple Fabula : **Affaibli** (`pui -2`) fait passer `pv.max = niveau + 5 * pui + bonus_pv` de 45 à 35.
+- Pour une ressource ciblée, le modificateur s'applique à sa valeur **courante** (`pv`, `pv.current`), pas directement à son maximum — mais une formule de maximum qui référence la cible en hérite.
+- Dans la fiche, les états actifs apparaissent en **tags en haut de la fiche** (avec le détail de leurs modificateurs), chacun portant une petite **croix** pour le retirer. Un bouton **Ajouter un état**, placé dans l'en-tête à côté d'**Éditer**, ouvre une modale de choix parmi les états pas encore actifs. En lecture, ajout et retrait sont **enregistrés aussitôt** ; en édition, ils partent avec l'enregistrement du formulaire. Les états actifs sont stockés dans `states` sur le personnage (liste d'identifiants), séparément des `values`.
+- **Pas de règle de droit spécifique** : toute personne pouvant modifier la fiche (propriétaire ou admin) peut appliquer ou retirer n'importe quel état, y compris ceux posés par le MJ. Les états sont visibles par tous les membres de la campagne ; `gmOnly` n'est pas pris en charge sur les états.
+- À la **migration** d'un template, les états actifs qui n'existent plus dans la nouvelle version sont retirés de la fiche.
+
 ## Champs réservés au MJ
 
-`gmOnly: true` peut être posé sur une section, un élément ou une action. Le serveur retire ces éléments et leurs valeurs des projections destinées aux joueurs ; un joueur ne peut pas les modifier via l'API ou le WebSocket. Une formule ou un jet public ne peut pas référencer un champ réservé au MJ.
+`gmOnly: true` peut être posé sur une section, un élément ou une action. Le serveur retire ces éléments et leurs valeurs des projections destinées aux joueurs ; un joueur ne peut pas les modifier via l'API ou le WebSocket. Une formule ou un jet public ne peut pas référencer un champ réservé au MJ, et un état ne peut pas cibler un champ réservé au MJ (sa puce révélerait l'existence du champ).
 
 ## Lecture, édition et propriétaire
 
@@ -238,6 +277,7 @@ Règles de migration des valeurs :
 - les cellules des **tables** sont migrées colonne par colonne (une cellule invalide retourne au défaut de sa colonne sans perdre la ligne) ;
 - une **ressource** est bornée au nouveau maximum calculé ;
 - un élément **retiré** du template voit sa valeur supprimée ; un élément **ajouté** est initialisé à son défaut ;
+- les **états actifs** dont l'identifiant n'existe plus dans le nouveau template sont retirés de la fiche ;
 - le résumé (nom, niveau, PV) est recalculé et `templateName` est mis à jour.
 
 Un template **supprimé** ou devenu **invalide** ne déclenche aucune migration : les fiches conservent leur snapshot, comme avant. Un template rechargé à l'identique ne déclenche rien non plus (comparaison structurelle des schémas, pas seulement des dates).
@@ -264,6 +304,6 @@ Routes ajoutées :
 - `POST /api/rooms/:roomId/characters` : `{ "templateId": "...", "name": "..." }`, avec un template obligatoirement associé ; le joueur créateur devient `ownerId` ;
 - `GET /api/rooms/:roomId/members` : membres associables aux personnages (administrateur) ;
 - `PATCH /api/rooms/:roomId/characters/:characterId/owner` : `{ "ownerId": "..." }` ou `{ "ownerId": null }` pour associer ou dissocier (administrateur) ;
-- `PATCH /api/rooms/:roomId/characters/:characterId` : notamment `{ "values": { "dex": 10 } }`, réservé au propriétaire ou à l'administrateur.
+- `PATCH /api/rooms/:roomId/characters/:characterId` : notamment `{ "values": { "dex": 10 } }` ou `{ "states": ["ralenti"] }` (états actifs, liste complète validée contre le template), réservé au propriétaire ou à l'administrateur — le droit d'éditer la fiche suffit pour modifier les états, sans règle spécifique.
 
 Le format v1 se concentre sur les feuilles de personnages. Les presets, bestiaires et conditions de l'exemple initial ne font pas encore partie de ce format.

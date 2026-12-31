@@ -216,6 +216,25 @@
   ],
   "actions": [
     { "id": "test_dex_int", "label": "Test DEX + INT", "expression": "1d{dex} + 1d{intu}" },
-    { "id": "initiative", "label": "Initiative", "expression": "2d6 + {init_mod}" }
+    { "id": "initiative", "label": "Initiative", "expression": "2d6 + {init_mod}" },
+    {
+      "id": "test_attribut",
+      "label": "Test d'attribut",
+      "description": "Choisir deux attributs et un bonus/malus : la modale demande les paramètres puis lance DéAttribut1 + DéAttribut2 + Bonus/Malus.",
+      "expression": "1d{attr1} + 1d{attr2} + {bonus}",
+      "params": [
+        { "id": "attr1", "label": "Attribut 1", "type": "select", "optionsFrom": "attributs" },
+        { "id": "attr2", "label": "Attribut 2", "type": "select", "optionsFrom": "attributs" },
+        { "id": "bonus", "label": "Bonus / Malus", "type": "number", "default": 0 }
+      ]
+    }
+  ],
+  "states": [
+    { "id": "ralenti", "label": "Ralenti", "description": "Dextérité diminuée de 2 faces.", "modifiers": [{ "target": "dex", "delta": -2 }] },
+    { "id": "etourdi", "label": "Étourdi", "description": "Intuition diminuée de 2 faces.", "modifiers": [{ "target": "intu", "delta": -2 }] },
+    { "id": "affaibli", "label": "Affaibli", "description": "Puissance diminuée de 2 faces.", "modifiers": [{ "target": "pui", "delta": -2 }] },
+    { "id": "traumatise", "label": "Traumatisé", "description": "Volonté diminuée de 2 faces.", "modifiers": [{ "target": "vol", "delta": -2 }] },
+    { "id": "enrage", "label": "Enragé", "description": "Dextérité et Intuition diminuées de 2 faces.", "modifiers": [{ "target": "dex", "delta": -2 }, { "target": "intu", "delta": -2 }] },
+    { "id": "empoisonne", "label": "Empoisonné", "description": "Puissance et Volonté diminuées de 2 faces.", "modifiers": [{ "target": "pui", "delta": -2 }, { "target": "vol", "delta": -2 }] }
   ]
 }

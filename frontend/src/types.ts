@@ -3,6 +3,7 @@ import type { CharacterSheet, SheetValues } from '../../shared/characterSheet.js
 export type {
   CharacterSheet, SheetValues, SheetElement, SheetSection, SheetAction,
   SheetSelectOption, SheetColumnElement, SheetScalar, SheetRow,
+  SheetState, SheetStateModifier, SheetParamElement,
 } from '../../shared/characterSheet.js';
 
 export type ElementType = 'token' | 'image' | 'note' | 'shape' | 'text' | 'draw' | 'card';
@@ -91,6 +92,8 @@ export interface Character {
   templateName?: string;
   sheet?: CharacterSheet;
   values?: SheetValues;
+  /** États actifs (ids d'états du template) ; absents sur les fiches historiques. */
+  states?: string[];
 }
 
 export interface ChatMessage {

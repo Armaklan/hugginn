@@ -1,11 +1,12 @@
 import { Fragment, Suspense, lazy, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Dices, ImagePlus, Plus, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, Dices, ImagePlus, Plus, Trash2, X } from 'lucide-react';
 import {
-  evaluateSheet, getResourceColors, listSheetElements, resolveRollExpression, resolveTableRowRoll, validateSheetValues,
+  evaluateSheet, getResourceColors, listSheetElements, resolveActionRoll, resolveRollExpression, resolveTableRowRoll,
+  validateActionParams, validateSheetValues,
 } from '../../../shared/characterSheet.js';
 import type {
-  CharacterSheet, SheetColumnElement, SheetElement, SheetRow,
-  SheetScalar, SheetSection, SheetValues,
+  CharacterSheet, SheetAction, SheetColumnElement, SheetElement, SheetRow,
+  SheetScalar, SheetSection, SheetState, SheetValues,
 } from '../types';
 import { readAvatarFile } from '../avatarImage';
 import type { CharacterSheetSharedProps } from './characterSheetShared';
@@ -167,15 +168,23 @@ export default function DynamicCharacterModal({
 }: DynamicCharacterModalProps) {
   const [draft, setDraft] = useState<SheetValues>(() => copy(initialValues));
   const [draftAvatar, setDraftAvatar] = useState(character.avatar);
+  const [draftStates, setDraftStates] = useState<string[]>(() => (Array.isArray(character.states) ? character.states : []));
   const [saving, setSaving] = useState(false);
   const [resourceSaving, setResourceSaving] = useState<string | null>(null);
   const [avatarSaving, setAvatarSaving] = useState(false);
+  const [stateSaving, setStateSaving] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState('');
+  // Action paramétrée en attente de saisie dans sa modale de paramètres.
+  const [pendingAction, setPendingAction] = useState<SheetAction | null>(null);
+  const [paramDraft, setParamDraft] = useState<Record<string, SheetScalar>>({});
+  const [paramError, setParamError] = useState('');
+  // Modale de choix d'un état à appliquer.
+  const [statePickerOpen, setStatePickerOpen] = useState(false);
   const dirtyRef = useRef(false);
   const characterIdRef = useRef(character.id);
   const avatarInputRef = useRef<HTMLInputElement>(null);
-  const busy = saving || resourceSaving !== null || avatarSaving;
+  const busy = saving || resourceSaving !== null || avatarSaving || stateSaving;
 
   useEffect(() => {
     if (characterIdRef.current !== character.id) {
@@ -183,10 +192,14 @@ export default function DynamicCharacterModal({
       dirtyRef.current = false;
       setDraft(copy(initialValues));
       setDraftAvatar(character.avatar);
+      setDraftStates(Array.isArray(character.states) ? character.states : []);
+      setPendingAction(null);
+      setStatePickerOpen(false);
       setError('');
     } else if (!dirtyRef.current) {
       setDraft(copy(initialValues));
       setDraftAvatar(character.avatar);
+      setDraftStates(Array.isArray(character.states) ? character.states : []);
     }
   }, [character, initialValues]);
 
@@ -195,13 +208,29 @@ export default function DynamicCharacterModal({
       dirtyRef.current = false;
       setDraft(copy(initialValues));
       setDraftAvatar(character.avatar);
+      setDraftStates(Array.isArray(character.states) ? character.states : []);
     }
   }, [canEdit, mode, initialValues]);
 
+  // Échap ferme la modale superposée (paramètres d'action ou choix d'état)
+  // sans fermer la fiche (capture : la modale parente écoute aussi Échap en bubble).
+  useEffect(() => {
+    if (!pendingAction && !statePickerOpen) return;
+    const handler = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setPendingAction(null);
+        setStatePickerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handler, true);
+    return () => window.removeEventListener('keydown', handler, true);
+  }, [pendingAction, statePickerOpen]);
+
   const evaluation = useMemo(() => {
-    try { return { result: evaluateSheet(sheet, draft), error: '' }; }
+    try { return { result: evaluateSheet(sheet, draft, draftStates), error: '' }; }
     catch (cause) { return { result: null, error: errorMessage(cause) }; }
-  }, [sheet, draft]);
+  }, [sheet, draft, draftStates]);
 
   const update = (id: string, value: SheetValues[string]) => {
     if (mode !== 'edit' || !canEdit) return;
@@ -211,15 +240,67 @@ export default function DynamicCharacterModal({
 
   const runRoll = (expression: string) => {
     try {
-      onRoll(resolveRollExpression(expression, sheet, draft));
+      onRoll(resolveRollExpression(expression, sheet, draft, draftStates));
       setError('');
     } catch (cause) { setError(errorMessage(cause)); }
+  };
+
+  /** Clic sur une action : jet immédiat, ou modale de paramètres si l'action en déclare. */
+  const openAction = (action: SheetAction) => {
+    setStatePickerOpen(false);
+    if (action.params && action.params.length > 0) {
+      setParamDraft(Object.fromEntries(action.params.map((param) => [param.id, copy(param.default)])));
+      setParamError('');
+      setPendingAction(action);
+      return;
+    }
+    runRoll(action.expression);
+  };
+
+  const launchAction = () => {
+    if (!pendingAction) return;
+    try {
+      const paramValues = validateActionParams(pendingAction, paramDraft);
+      onRoll(resolveActionRoll(pendingAction, paramValues, sheet, draft, draftStates));
+      setPendingAction(null);
+      setError('');
+    } catch (cause) { setParamError(errorMessage(cause)); }
+  };
+
+  /**
+   * Applique / retire un état. En lecture, la bascule est enregistrée
+   * aussitôt (comme les boutons de ressource) ; en édition, elle rejoint le
+   * brouillon et part à l'enregistrement du formulaire.
+   */
+  const toggleState = async (stateId: string) => {
+    if (!canEdit || busy) return;
+    const current = draftStates;
+    const next = current.includes(stateId) ? current.filter((id) => id !== stateId) : [...current, stateId];
+    if (mode === 'edit') {
+      dirtyRef.current = true;
+      setDraftStates(next);
+      return;
+    }
+    dirtyRef.current = true;
+    setStateSaving(true);
+    setError('');
+    setDraftStates(next);
+    try {
+      await onSave({ states: next });
+    } catch (cause) {
+      setDraftStates(current);
+      setError(errorMessage(cause));
+    } finally {
+      dirtyRef.current = false;
+      setStateSaving(false);
+    }
   };
 
   const cancelEdit = () => {
     dirtyRef.current = false;
     setDraft(copy(initialValues));
     setDraftAvatar(character.avatar);
+    setDraftStates(Array.isArray(character.states) ? character.states : []);
     setError('');
     onExitEdit();
   };
@@ -230,7 +311,7 @@ export default function DynamicCharacterModal({
     setError('');
     try {
       const values = validateSheetValues(sheet, draft, { base: initialValues });
-      await onSave({ values, ...(draftAvatar !== character.avatar ? { avatar: draftAvatar } : {}) });
+      await onSave({ values, states: draftStates, ...(draftAvatar !== character.avatar ? { avatar: draftAvatar } : {}) });
       dirtyRef.current = false;
       setDraft(values);
       onExitEdit();
@@ -316,6 +397,15 @@ export default function DynamicCharacterModal({
   ), [nameId, sheet]);
   // Couleur de chaque jauge : template ou affectation automatique.
   const resourceColors = useMemo(() => getResourceColors(sheet), [sheet]);
+  // États déclarés par le template, visibles et modifiables par tout éditeur de la fiche.
+  const sheetStates = useMemo(() => (Array.isArray(sheet.states) ? sheet.states : []), [sheet]);
+  const activeStateObjects = useMemo(() => sheetStates.filter((state) => draftStates.includes(state.id)), [sheetStates, draftStates]);
+  const availableStates = useMemo(() => sheetStates.filter((state) => !draftStates.includes(state.id)), [sheetStates, draftStates]);
+  const elementLabels = useMemo(() => new Map(listSheetElements(sheet).map(({ element }) => [element.id, element.label])), [sheet]);
+  const modifierSummary = (state: SheetState) => state.modifiers
+    .map((modifier) => `${elementLabels.get(modifier.target) || modifier.target} ${modifier.delta > 0 ? '+' : ''}${modifier.delta}`)
+    .join(' · ');
+  const stateTitle = (state: SheetState) => [state.description, modifierSummary(state)].filter(Boolean).join(' — ');
 
   // Nom éditable directement dans le header de la popup (mode édition).
   const headerNameEditor = mode === 'edit' && canEdit && nameElement ? (
@@ -369,7 +459,7 @@ export default function DynamicCharacterModal({
         : element.type === 'table' ? <TableEditor key={`${character.id}-${element.id}`} element={element} disabled={mode === 'read'} value={value} onChange={(rows) => update(element.id, rows)}
           onRollRow={element.roll ? (row) => {
             try {
-              onRoll(resolveTableRowRoll(element.roll!.expression, element, row, sheet, draft));
+              onRoll(resolveTableRowRoll(element.roll!.expression, element, row, sheet, draft, draftStates));
               setError('');
             } catch (cause) { setError(errorMessage(cause)); }
           } : undefined}
@@ -380,7 +470,13 @@ export default function DynamicCharacterModal({
   };
 
   return <ModalShell title={displayName} titleContent={headerNameEditor} eyebrow={character.templateName || sheet.name} onClose={busy ? () => undefined : onClose} wide
-    headerActions={<CharacterHeaderActions characterId={character.id} roomId={roomId} mode={mode} canEdit={canEdit} busy={busy} onStartEdit={onStartEdit} onPopoutError={onPopoutError} />}>
+    headerActions={<><CharacterHeaderActions characterId={character.id} roomId={roomId} mode={mode} canEdit={canEdit} busy={busy} onStartEdit={onStartEdit} onPopoutError={onPopoutError} />
+      {canEdit && sheetStates.length > 0 && <button type="button" className="secondary-button compact character-state-apply-button"
+        disabled={busy || availableStates.length === 0}
+        title={availableStates.length === 0 ? 'Tous les états sont déjà actifs' : 'Choisir un état à ajouter'}
+        onClick={() => { setPendingAction(null); setStatePickerOpen(true); }}>
+        <Plus size={14} />Ajouter un état
+      </button>}</>}>
     <div className="character-sheet dynamic-character-sheet">
       <div className="sheet-hero dynamic-sheet-hero">
         <div className={`dynamic-avatar${canEdit && !busy ? ' dynamic-avatar-editable' : ''}${dragActive ? ' dynamic-avatar-drag' : ''}`}
@@ -396,14 +492,22 @@ export default function DynamicCharacterModal({
         </div>
         <input ref={avatarInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden
           onChange={(event) => { void changeAvatar(event.target.files?.[0]); event.target.value = ''; }} />
-        <div><p>{character.class} · Joué par {character.player}</p><div className="sheet-tags">{sheet.summary?.level && <span>Niveau {level}</span>}<span>{character.status}</span><span className="character-mode-badge">{mode === 'edit' ? 'Édition' : canEdit ? 'Lecture' : 'Lecture seule'}</span></div></div>
+        <div><p>{character.class} · Joué par {character.player}</p>{sheet.summary?.level && <div className="sheet-tags"><span>Niveau {level}</span></div>}</div>
       </div>
+      {activeStateObjects.length > 0 && <div className="dynamic-active-states" role="group" aria-label="États">
+        {activeStateObjects.map((state) => <span key={state.id} className="dynamic-state-tag" title={stateTitle(state)}>
+          {state.label}
+          <span className="dynamic-state-modifiers">{modifierSummary(state)}</span>
+          {canEdit && <button type="button" className="dynamic-state-tag-remove" aria-label={`Retirer l’état ${state.label}`}
+            title={`Retirer ${state.label}`} disabled={busy} onClick={() => void toggleState(state.id)}><X size={11} /></button>}
+        </span>)}
+      </div>}
       {summaryResources.length > 0 && <div className="dynamic-summary-resources">{summaryResources.map((element) => <div key={element.id} className="dynamic-summary-resource">
         <span className="dynamic-summary-resource-label">{element.label}</span>
         {renderResourceControl(element, `sheet-${character.id}-summary-${element.id}`)}
       </div>)}</div>}
       {canAssign && onAssignOwner && <CharacterOwnerSelect character={character} users={assignableUsers} loading={assignableUsersLoading} onAssign={onAssignOwner} />}
-      {sheet.actions.length > 0 && <div className="dynamic-actions">{sheet.actions.map((action) => <button type="button" key={action.id} className="secondary-button compact" title={action.description || action.expression} onClick={() => runRoll(action.expression)}><Dices size={14} />{action.label}{action.gmOnly && <span className="dynamic-gm-badge">MJ</span>}</button>)}</div>}
+      {sheet.actions.length > 0 && <div className="dynamic-actions">{sheet.actions.map((action) => <button type="button" key={action.id} className="secondary-button compact" title={`${action.description || action.expression}${action.params?.length ? ' — paramètres demandés' : ''}`} onClick={() => openAction(action)}><Dices size={14} />{action.label}{action.gmOnly && <span className="dynamic-gm-badge">MJ</span>}</button>)}</div>}
       {evaluation.error && <p className="dynamic-sheet-error" role="alert">{evaluation.error}</p>}
       <div className="dynamic-sections">{sheet.sections.map((section) => {
         const elements = section.elements.filter((element) => !hiddenElementIds.has(element.id));
@@ -416,6 +520,44 @@ export default function DynamicCharacterModal({
       {error && <p className="dynamic-sheet-error" role="alert">{error}</p>}
       {!canEdit && mode === 'read' && <div className="sheet-note"><p>Vous n’êtes pas associé à ce personnage : aucune modification n’est autorisée.</p></div>}
     </div>
+    {pendingAction && <div className="action-params-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setPendingAction(null); }}>
+      <section className="action-params-modal" role="dialog" aria-modal="true" aria-label={pendingAction.label}>
+        <h3>{pendingAction.label}</h3>
+        {pendingAction.description && <p className="action-params-description">{pendingAction.description}</p>}
+        <div className="action-params-grid">
+          {(pendingAction.params || []).map((param) => {
+            const inputId = `action-param-${pendingAction.id}-${param.id}`;
+            return <div key={param.id} className="dynamic-field">
+              <div className="dynamic-field-label"><label htmlFor={inputId}>{param.label}</label></div>
+              <ScalarInput id={inputId} element={param} value={paramDraft[param.id]} label={param.label}
+                onChange={(value) => setParamDraft((current) => ({ ...current, [param.id]: value }))} />
+            </div>;
+          })}
+        </div>
+        {paramError && <p className="dynamic-sheet-error" role="alert">{paramError}</p>}
+        <div className="action-params-footer">
+          <button type="button" className="text-button" onClick={() => setPendingAction(null)}>Annuler</button>
+          <button type="button" className="primary-button" onClick={launchAction}><Dices size={15} />Lancer le jet</button>
+        </div>
+      </section>
+    </div>}
+    {statePickerOpen && <div className="state-picker-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setStatePickerOpen(false); }}>
+      <section className="state-picker-modal" role="dialog" aria-modal="true" aria-label="Ajouter un état">
+        <h3>Ajouter un état</h3>
+        <div className="state-picker-list">
+          {availableStates.map((state) => <button key={state.id} type="button" className="state-picker-option"
+            onClick={() => { setStatePickerOpen(false); void toggleState(state.id); }}>
+            <span className="state-picker-option-label">{state.label}</span>
+            <span className="dynamic-state-modifiers">{modifierSummary(state)}</span>
+            {state.description && <span className="state-picker-option-description">{state.description}</span>}
+          </button>)}
+        </div>
+        {availableStates.length === 0 && <p className="state-picker-empty">Tous les états sont déjà actifs.</p>}
+        <div className="action-params-footer">
+          <button type="button" className="text-button" onClick={() => setStatePickerOpen(false)}>Annuler</button>
+        </div>
+      </section>
+    </div>}
     <footer className="modal-footer">
       {mode === 'edit' ? <>
         <button type="button" className="text-button" disabled={saving} onClick={cancelEdit}>Annuler</button>

@@ -9,7 +9,7 @@ import {
 } from './roomModel.js';
 import {
   createInitialValues, getHiddenElementIds, getSheetSummary, migrateSheetValues,
-  validateSheetSchema, validateSheetValues,
+  normalizeActiveStates, validateSheetSchema, validateSheetValues,
 } from '../../shared/characterSheet.js';
 
 const DEFAULT_DATA_DIR = fileURLToPath(new URL('../../data/', import.meta.url));
@@ -146,6 +146,8 @@ function migrateCharacter(character) {
     templateName: String(catalog.name || catalog.schema.name).slice(0, 80),
     sheet: catalog.schema,
     values: migrateSheetValues(character.values, catalog.schema),
+    // Les états actifs qui n'existent plus dans le nouveau template sont retirés.
+    states: normalizeActiveStates(catalog.schema, character.states, { strict: false }),
   });
   return { character: migrated, migrated: true };
 }
@@ -484,7 +486,7 @@ function validateAvatarPatch(value) {
 }
 
 function syncDynamicSummary(character) {
-  const summary = getSheetSummary(character.sheet, character.values);
+  const summary = getSheetSummary(character.sheet, character.values, character.states);
   return {
     ...character,
     name: character.sheet.summary?.name ? summary.name : character.name,
@@ -518,6 +520,7 @@ export function createCharacter(roomId, template, payload = {}) {
     templateName: String(template.name || schema.name).slice(0, 80),
     sheet: schema,
     values,
+    states: [],
   };
   return mutateRoom(roomId, (state) => {
     const created = syncDynamicSummary(character);
@@ -548,10 +551,18 @@ export function updateCharacter(roomId, characterId, patch, { user = null } = {}
           throw httpError(403, 'Certaines valeurs sont réservées au Maître du jeu');
         }
       }
+      // États actifs : liste complète validée contre le schéma. Comme les
+      // valeurs, ils sont modifiables par toute personne ayant le droit
+      // d'éditer la fiche (propriétaire ou admin), sans règle spécifique.
+      let states = Array.isArray(current.states) ? current.states : [];
+      if (patch.states !== undefined) {
+        states = normalizeActiveStates(schema, patch.states);
+      }
       const values = validateSheetValues(schema, patch.values === undefined ? {} : patch.values, { base: current.values });
       const updated = {
         ...current,
         values,
+        states,
         status: patch.status === undefined ? current.status : String(patch.status).trim().slice(0, 80),
         ...(patch.avatar !== undefined ? { avatar: validateAvatarPatch(patch.avatar) } : {}),
       };
@@ -561,7 +572,7 @@ export function updateCharacter(roomId, characterId, patch, { user = null } = {}
     } else {
       // Compatibilité avec les fiches historiques à stats numériques. Les champs
       // réservés aux snapshots dynamiques ne peuvent pas y être injectés.
-      const { sheet, values, templateId, templateName, ownerId, canEdit, ...legacyPatch } = patch;
+      const { sheet, values, templateId, templateName, ownerId, canEdit, states, ...legacyPatch } = patch;
       if (legacyPatch.avatar !== undefined) legacyPatch.avatar = validateAvatarPatch(legacyPatch.avatar);
       state.characters[index] = { ...previous, ...legacyPatch, id: previous.id, stats: { ...previous.stats, ...(patch.stats || {}) } };
     }

@@ -166,7 +166,8 @@ test('un joueur non associé est en lecture seule sans contrôles de modificatio
   assert.equal(view.container.querySelector('select[aria-label="DEX (Dextérité)"]').disabled, true);
   assert.equal(view.container.querySelector('button[aria-label="Points Fabula plus 1"]'), null);
   assert.equal(view.container.querySelector('.character-edit-button'), null);
-  assert.ok(view.container.textContent.includes('Lecture seule'));
+  assert.equal(view.container.querySelector('.character-mode-badge'), null, 'badge de mode retiré');
+  assert.ok(view.container.textContent.includes('aucune modification'), 'note de lecture seule conservée');
   await view.unmount();
 });
 
@@ -181,6 +182,8 @@ test('les libellés de mode sont retirés et Éditer est placé dans le header d
     assert.ok(edit);
     assert.ok(edit.textContent.includes('Éditer'));
     assert.equal(view.container.querySelector('.modal-footer .character-edit-button'), null);
+    assert.equal(view.container.querySelector('.character-mode-badge'), null, 'badge Lecture/Édition retiré');
+    assert.equal(view.container.querySelector('.sheet-hero').textContent.includes('Prêt'), false, 'tag de statut retiré');
     for (const label of ['MODE LECTURE', 'MODE ÉDITION', 'Ressources : − / +', 'PV : − / +', 'Les ressources peuvent être modifiées', 'Les PV peuvent être modifiés', 'Enregistrez pour confirmer']) {
       assert.equal(view.container.textContent.includes(label), false, label);
     }
@@ -577,5 +580,128 @@ test('ressource sans maximum : score seul sans jauge et +5 sans plafond', async 
   assert.equal(saves[0].values.jetons.current, 5);
   assert.equal(score(), '5');
   assert.equal(view.container.querySelector('button[aria-label="Jetons moins 1"]').disabled, false);
+  await view.unmount();
+});
+
+test('les états s’appliquent via une modale et se retirent par la croix du tag', async () => {
+  const saves = [];
+  const base = makeCharacter(false);
+  const character = { ...base, values: { ...base.values, dex: 12 } };
+  const view = await render(modal(character, { onSave: async (patch) => { saves.push(patch); } }));
+  const defense = () => view.container.querySelector('output[aria-label="Défense"]').textContent;
+  assert.equal(defense(), '12', 'Défense = dex 12 + bonus_def 0');
+  assert.equal(view.container.querySelector('.dynamic-state-tag'), null, 'aucun état actif au départ');
+
+  // Bouton « Ajouter un état » dans le header, à côté d'Éditer → modale de choix.
+  const applyButton = view.container.querySelector('.modal-header .character-state-apply-button');
+  assert.ok(applyButton, 'bouton Ajouter un état présent dans le header');
+  assert.ok(applyButton.textContent.includes('Ajouter un état'));
+  assert.ok(view.container.querySelector('.modal-header .character-edit-button'), 'à côté du bouton Éditer');
+  await act(async () => { applyButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+  const picker = view.container.querySelector('.state-picker-modal');
+  assert.ok(picker, 'modale de choix ouverte');
+  const options = [...picker.querySelectorAll('.state-picker-option')];
+  assert.equal(options.length, 6, 'les six états du template Fabula sont proposés');
+  const ralentiOption = options.find((option) => option.textContent.includes('Ralenti'));
+  await act(async () => {
+    ralentiOption.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve(); await Promise.resolve();
+  });
+  assert.deepEqual(saves, [{ states: ['ralenti'] }], 'application enregistrée aussitôt en lecture');
+  assert.equal(view.container.querySelector('.state-picker-modal'), null, 'modale refermée après le choix');
+  const tag = view.container.querySelector('.dynamic-state-tag');
+  assert.ok(tag, 'tag de l’état appliqué en haut de la fiche');
+  assert.ok(tag.textContent.includes('Ralenti'));
+  assert.equal(defense(), '10', 'Ralenti retire 2 à la Dextérité résolue');
+
+  // Retrait par la petite croix du tag.
+  const remove = tag.querySelector('.dynamic-state-tag-remove');
+  assert.ok(remove, 'croix de retrait sur le tag');
+  await act(async () => {
+    remove.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve(); await Promise.resolve();
+  });
+  assert.deepEqual(saves[1], { states: [] }, 'retrait enregistré');
+  assert.equal(view.container.querySelector('.dynamic-state-tag'), null, 'tag retiré');
+  assert.equal(defense(), '12');
+  await view.unmount();
+});
+
+test('un état actif apparaît en tag et alimente les jets ; la modale ignore les états déjà actifs', async () => {
+  const rolls = [];
+  const base = makeCharacter(false);
+  const character = { ...base, values: { ...base.values, dex: 12 }, states: ['ralenti'] };
+  const view = await render(modal(character, { onRoll: (formula) => { rolls.push(formula); } }));
+  const tag = view.container.querySelector('.dynamic-state-tag');
+  assert.ok(tag.textContent.includes('Ralenti'), 'tag visible depuis les états du personnage');
+  assert.equal(view.container.querySelector('output[aria-label="Défense"]').textContent, '10');
+  const rollButton = [...view.container.querySelectorAll('.dynamic-actions button')].find((button) => button.textContent.includes('Test DEX + INT'));
+  await act(async () => { rollButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+  assert.deepEqual(rolls, ['1d10 + 1d8'], 'jet résolu avec le modificateur d’état');
+
+  // La modale ne propose pas les états déjà actifs, et Échap la ferme sans fermer la fiche.
+  const applyButton = view.container.querySelector('.modal-header .character-state-apply-button');
+  await act(async () => { applyButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+  const options = [...view.container.querySelectorAll('.state-picker-option')];
+  assert.equal(options.length, 5, 'Ralenti déjà actif n’est pas proposé');
+  assert.equal(options.some((option) => option.textContent.includes('Ralenti')), false);
+  await act(async () => {
+    document.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  });
+  assert.equal(view.container.querySelector('.state-picker-modal'), null, 'modale fermée par Échap');
+  assert.ok(view.container.querySelector('.dynamic-character-sheet'), 'la fiche reste ouverte');
+  await view.unmount();
+});
+
+test('les états sont en lecture seule pour un non-associé', async () => {
+  const base = makeCharacter(true);
+  const view = await render(modal({ ...base, states: ['ralenti'] }, { canEdit: false }));
+  const tag = view.container.querySelector('.dynamic-state-tag');
+  assert.ok(tag, 'le tag de l’état reste visible');
+  assert.equal(tag.querySelector('.dynamic-state-tag-remove'), null, 'pas de croix de retrait');
+  assert.equal(view.container.querySelector('.character-state-apply-button'), null, 'pas de bouton d’ajout');
+  await view.unmount();
+});
+
+test('une action paramétrée ouvre une modale puis lance le jet résolu', async () => {
+  const rolls = [];
+  const base = makeCharacter(false);
+  const character = { ...base, values: { ...base.values, dex: 12 } };
+  const view = await render(modal(character, { onRoll: (formula) => { rolls.push(formula); } }));
+  const actionButton = [...view.container.querySelectorAll('.dynamic-actions button')].find((button) => button.textContent.includes("Test d'attribut"));
+  assert.ok(actionButton, "bouton Test d'attribut présent");
+  await act(async () => { actionButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+  const paramsModal = view.container.querySelector('.action-params-modal');
+  assert.ok(paramsModal, 'la modale de paramètres s’ouvre');
+  const selects = paramsModal.querySelectorAll('select');
+  assert.equal(selects.length, 2, 'deux sélecteurs d’attribut');
+  // Attribut 2 : INT (index 1) ; Attribut 1 reste DEX (défaut, dex = 12).
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(selects[1], '1');
+    selects[1].dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  const bonus = paramsModal.querySelector('input[type="number"]');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(bonus, '5');
+    bonus.dispatchEvent(new window.Event('input', { bubbles: true }));
+    bonus.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  const launch = [...paramsModal.querySelectorAll('button')].find((button) => button.textContent.includes('Lancer le jet'));
+  await act(async () => { launch.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+  assert.deepEqual(rolls, ['1d12 + 1d8 + 5'], 'DéAttribut1 + DéAttribut2 + Bonus/Malus');
+  assert.equal(view.container.querySelector('.action-params-modal'), null, 'modale refermée après le jet');
+  await view.unmount();
+});
+
+test('Échap ferme la modale de paramètres sans fermer la fiche', async () => {
+  const view = await render(modal(makeCharacter(false)));
+  const actionButton = [...view.container.querySelectorAll('.dynamic-actions button')].find((button) => button.textContent.includes("Test d'attribut"));
+  await act(async () => { actionButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+  assert.ok(view.container.querySelector('.action-params-modal'));
+  await act(async () => {
+    document.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  });
+  assert.equal(view.container.querySelector('.action-params-modal'), null, 'modale de paramètres fermée');
+  assert.ok(view.container.querySelector('.dynamic-character-sheet'), 'la fiche reste ouverte');
   await view.unmount();
 });

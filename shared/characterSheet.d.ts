@@ -81,12 +81,28 @@ export interface SheetSection {
   gmOnly: boolean;
   elements: SheetElement[];
 }
+/** Paramètre d'action demandé dans une modale avant le jet (text, number, select ou boolean). */
+export type SheetParamElement = SheetTextElement | SheetNumberElement | SheetSelectElement | SheetBooleanElement;
 export interface SheetAction {
   id: string;
   label: string;
   expression: string;
   description?: string;
   gmOnly: boolean;
+  /** Paramètres saisis dans une modale avant le jet ; absents = jet immédiat. */
+  params?: SheetParamElement[];
+}
+export interface SheetStateModifier {
+  /** Identifiant de l'élément ciblé (number, select, boolean, computed ou resource). */
+  target: string;
+  /** Delta ajouté à la valeur résolue de la cible tant que l'état est actif. */
+  delta: number;
+}
+export interface SheetState {
+  id: string;
+  label: string;
+  description?: string;
+  modifiers: SheetStateModifier[];
 }
 export interface SheetSummary {
   name?: string;
@@ -106,6 +122,8 @@ export interface CharacterSheet {
   summary?: SheetSummary;
   sections: SheetSection[];
   actions: SheetAction[];
+  /** États applicablables sur un personnage (absent des anciens snapshots). */
+  states?: SheetState[];
 }
 
 export type SheetRow = Record<string, SheetScalar>;
@@ -141,10 +159,17 @@ export function createInitialValues(schema: CharacterSheet): SheetValues;
 export function validateSheetValues(schema: CharacterSheet, input: unknown, options?: { base?: SheetValues; enforceRequired?: boolean }): SheetValues;
 /** Migre des valeurs vers un nouveau schéma : conserve les valeurs compatibles, défaut sinon. */
 export function migrateSheetValues(values: SheetValues | null, schema: CharacterSheet): SheetValues;
-export function evaluateSheet(schema: CharacterSheet, values: SheetValues): SheetEvaluation;
-export function resolveRollExpression(expression: string, schema: CharacterSheet, values: SheetValues): string;
-export function resolveTableRowRoll(expression: string, table: SheetTableElement, row: SheetRow | null, schema: CharacterSheet, values: SheetValues): string;
-export function getSheetSummary(schema: CharacterSheet, values: SheetValues): SheetSummaryValues;
+/** activeStates : identifiants des états actifs dont les modificateurs s'appliquent. */
+export function evaluateSheet(schema: CharacterSheet, values: SheetValues, activeStates?: string[]): SheetEvaluation;
+export function resolveRollExpression(expression: string, schema: CharacterSheet, values: SheetValues, activeStates?: string[]): string;
+export function resolveTableRowRoll(expression: string, table: SheetTableElement, row: SheetRow | null, schema: CharacterSheet, values: SheetValues, activeStates?: string[]): string;
+/** Résout le jet d'une action avec les valeurs de ses paramètres (modale). */
+export function resolveActionRoll(action: SheetAction, paramValues: Record<string, SheetScalar> | null, schema: CharacterSheet, values: SheetValues, activeStates?: string[]): string;
+/** Valide les valeurs des paramètres d'une action (défaut si absent). */
+export function validateActionParams(action: SheetAction, input: unknown): Record<string, SheetScalar>;
+/** Valide une liste d'états actifs ; en non strict, ignore les ids inconnus (migration). */
+export function normalizeActiveStates(schema: CharacterSheet, input: unknown, options?: { strict?: boolean }): string[];
+export function getSheetSummary(schema: CharacterSheet, values: SheetValues, activeStates?: string[]): SheetSummaryValues;
 export function listSheetElements(schema: CharacterSheet): Array<{ section: SheetSection; element: SheetElement }>;
 export const RESOURCE_COLORS: string[];
 export function getResourceColors(schema: CharacterSheet): Record<string, string>;

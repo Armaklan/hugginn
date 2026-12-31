@@ -148,6 +148,8 @@ export function projectCharacter(character, user) {
   const projectedCharacter = { ...copy, ownerId: copy.ownerId || null, canEdit };
   if (!copy.sheet) return projectedCharacter;
   const projected = projectSheetData(copy.sheet, copy.values, user?.role === 'admin');
+  // Les états actifs ne sont pas filtrés : toute personne pouvant éditer la
+  // fiche peut les modifier, y compris ceux posés par le MJ.
   return { ...projectedCharacter, sheet: projected.schema, values: projected.values };
 }
 

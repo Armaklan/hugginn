@@ -210,7 +210,8 @@ test('la page détachée sauvegarde la ressource et suit les droits distants par
   assert.equal(view.container.querySelector('output[aria-label="Points de vie actuels"]').textContent.replace(/\s+/g, ' ').trim(), '12 / 30');
   assert.equal(view.container.querySelector('button[aria-label="Points de vie plus 1"]'), null);
   assert.equal(view.container.querySelector('.character-edit-button'), null);
-  assert.ok(view.container.textContent.includes('Lecture seule'));
+  assert.equal(view.container.querySelector('.character-mode-badge'), null, 'badge de mode retiré');
+  assert.ok(view.container.textContent.includes('aucune modification'), 'note de lecture seule conservée');
   await view.unmount();
 });
 

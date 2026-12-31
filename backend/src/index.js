@@ -409,7 +409,7 @@ app.get('/api/openapi.json', (req, res) => res.json({
     '/api/rooms/{roomId}/members': { get: { summary: 'Lister les joueurs de la campagne (administrateur)', responses: { 200: { description: 'Membres associables aux personnages' } } } },
     '/api/rooms/{roomId}/character-templates': { get: { summary: 'Lister les templates associés à la campagne', responses: { 200: { description: 'Templates associés avec leur schéma projeté selon les droits' } } } },
     '/api/rooms/{roomId}/characters': { post: { summary: 'Créer un personnage depuis un template associé', responses: { 201: { description: 'Personnage créé et associé à son créateur joueur' } } } },
-    '/api/rooms/{roomId}/characters/{characterId}': { patch: { summary: 'Modifier une fiche par son propriétaire ou un administrateur', responses: { 200: { description: 'Personnage modifié' } } } },
+    '/api/rooms/{roomId}/characters/{characterId}': { patch: { summary: 'Modifier une fiche (valeurs, états actifs, avatar, statut) par son propriétaire ou un administrateur', responses: { 200: { description: 'Personnage modifié' } } } },
     '/api/rooms/{roomId}/characters/{characterId}/owner': { patch: { summary: 'Associer ou dissocier un personnage (administrateur)', responses: { 200: { description: 'Association ownerId mise à jour' } } } },
     '/api/rooms/{roomId}/notes': { post: { summary: 'Créer un bloc-note collaboratif du journal', responses: { 201: { description: 'Note créée' } } } },
     '/api/rooms/{roomId}/notes/{noteId}': { patch: { summary: 'Modifier un bloc-note du journal', responses: { 200: { description: 'Note modifiée' } } }, delete: { summary: 'Supprimer un bloc-note du journal', responses: { 200: { description: 'Note supprimée' } } } },

@@ -13,11 +13,12 @@ export function shortResourceLabel(label: string): string {
  * Ressources du `summary` à afficher dans la liste des personnages.
  * Tableau vide pour les fiches historiques, les templates sans `summary.resources`
  * ou si l'évaluation échoue : la liste ne doit jamais planter sur une fiche.
+ * Les modificateurs des états actifs sont pris en compte.
  */
-export function getCharacterResources(character: Pick<Character, 'sheet' | 'values'>): SheetSummaryResource[] {
+export function getCharacterResources(character: Pick<Character, 'sheet' | 'values' | 'states'>): SheetSummaryResource[] {
   if (!character.sheet || !character.values) return [];
   try {
-    return getSheetSummary(character.sheet, character.values).resources;
+    return getSheetSummary(character.sheet, character.values, character.states).resources;
   } catch {
     return [];
   }
