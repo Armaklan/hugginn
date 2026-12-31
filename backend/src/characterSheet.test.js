@@ -24,8 +24,12 @@ test('le template Fabula valide les dés, les ressources, les formules et les je
   assert.deepEqual(evaluation.resources.pi, { current: 6, min: 0, max: 6 });
   assert.equal(evaluation.resources.fabula.current, 0);
   assert.equal(evaluation.computed.defense, 8);
+  assert.equal(evaluation.computed.defense_magique, 8);
+  assert.equal(evaluation.computed.init_armure, 0);
   assert.equal(evaluation.computed.crise, 22);
-  assert.equal(resolveRollExpression(schema.actions[0].expression, schema, values), '1d8 + 1d8');
+  const initiative = schema.actions.find((action) => action.id === 'initiative');
+  assert.equal(resolveRollExpression(initiative.expression, schema, values), '1d8 + 1d8 + 0 + 0');
+  assert.equal(schema.actions.some((action) => action.id === 'test_dex_int'), false, 'l’action Test DEX + INT est retirée');
   const negativeRoll = resolveRollExpression('2d6 + {init_mod}', schema, { ...values, init_mod: -2 });
   assert.equal(negativeRoll, '2d6 - 2');
   assert.doesNotThrow(() => rollDice(negativeRoll));
@@ -93,7 +97,7 @@ test('les colonnes de détail pliable sont validées et leurs valeurs conservée
   const competences = schema.sections.find((section) => section.id === 'competences').elements[0];
   assert.equal(competences.columns[0].detail, undefined);
   assert.equal(competences.columns[1].type, 'number');
-  assert.equal(competences.columns[1].detail, true);
+  assert.equal(competences.columns[1].detail, undefined, 'le niveau reste visible même replié');
   assert.equal(competences.columns[1].default, 1);
   assert.equal(competences.columns[2].detail, true);
   const values = validateSheetValues(schema, {
@@ -111,8 +115,14 @@ test('les colonnes de détail pliable sont validées et leurs valeurs conservée
 
   const revalidated = validateSheetSchema(JSON.parse(JSON.stringify(schema)));
   const revalidatedCompetences = revalidated.sections.find((section) => section.id === 'competences').elements[0];
-  assert.equal(revalidatedCompetences.columns[1].detail, true, 'la re-validation conserve le niveau dépliable');
+  assert.equal(revalidatedCompetences.columns[1].detail, undefined, 'la re-validation conserve le niveau visible');
   assert.equal(revalidatedCompetences.columns[2].detail, true, 'la re-validation conserve le détail');
+
+  // La description des arcana est, elle, visible uniquement dépliée.
+  const arcana = schema.sections.find((section) => section.id === 'arcana').elements[0];
+  assert.equal(arcana.columns.find((column) => column.id === 'arcana_nom').detail, undefined);
+  assert.equal(arcana.columns.find((column) => column.id === 'arcana_pm').detail, undefined);
+  assert.equal(arcana.columns.find((column) => column.id === 'arcana_description').detail, true);
 
   const invalidProperty = structuredClone(example);
   invalidProperty.sections[0].elements[0].detail = true;
@@ -469,4 +479,100 @@ test('couleurs de ressources : template, validation et affectation automatique d
   });
   const summary = getSheetSummary(withSummary, createInitialValues(withSummary));
   assert.deepEqual(summary.resources.map((resource) => resource.color), ['#ff0000', RESOURCE_COLORS[0]]);
+});
+
+test('une armure équipée remplace les défenses et applique son malus d’initiative', () => {
+  const values = initial();
+  const initiative = schema.actions.find((action) => action.id === 'initiative');
+  // Sans armure équipée : défense = dé de DEX + bonus de la fiche.
+  const base = validateSheetValues(schema, { dex: 10, intu: 8, pui: 12, vol: 6, bonus_def: 2, bonus_defm: 1, init_mod: 1 }, { base: values });
+  assert.equal(evaluateSheet(schema, base).computed.defense, 12);
+  assert.equal(evaluateSheet(schema, base).computed.defense_magique, 9);
+  assert.equal(resolveRollExpression(initiative.expression, schema, base), '1d10 + 1d8 + 1 + 0');
+
+  // Armure équipée : valeur max du dé de l’attribut (d12 → 12) + bonus d’armure + bonus de la fiche.
+  const armure = { armure_type: 'Armure lourde', armure_def_attr: 'pui', armure_def_bonus: 3, armure_defm_attr: 'vol', armure_defm_bonus: 2, armure_equipee: true, armure_init_malus: -2 };
+  const equipped = validateSheetValues(schema, { armures: [armure] }, { base });
+  const evaluation = evaluateSheet(schema, equipped);
+  assert.equal(evaluation.computed.defense, 17, '12 (max d12) + 3 (armure) + 2 (fiche)');
+  assert.equal(evaluation.computed.defense_magique, 9, '6 (max d6) + 2 (armure) + 1 (fiche)');
+  assert.equal(evaluation.computed.init_armure, -2);
+  const roll = resolveRollExpression(initiative.expression, schema, equipped);
+  assert.equal(roll, '1d10 + 1d8 + 1 - 2', 'le malus d’armure s’applique au jet d’initiative');
+  assert.doesNotThrow(() => rollDice(roll));
+
+  // Armure présente mais non cochée : retour aux formules de base.
+  const stowed = validateSheetValues(schema, { armures: [{ ...armure, armure_equipee: false }] }, { base });
+  assert.equal(evaluateSheet(schema, stowed).computed.defense, 12);
+  assert.equal(evaluateSheet(schema, stowed).computed.init_armure, 0);
+
+  // Plusieurs armures cochées : dé d’attribut le plus grand, bonus et malus cumulés.
+  const stacked = validateSheetValues(schema, { armures: [
+    { ...armure, armure_def_attr: 'dex', armure_def_bonus: 1, armure_init_malus: -1 },
+    { ...armure, armure_def_bonus: 2, armure_init_malus: -3 },
+  ] }, { base });
+  const stackedEvaluation = evaluateSheet(schema, stacked);
+  assert.equal(stackedEvaluation.computed.defense, 17, 'max(10, 12) + 1 + 2 + 2 (fiche)');
+  assert.equal(stackedEvaluation.computed.init_armure, -4);
+
+  // Les états actifs s’appliquent à l’attribut résolu par l’armure.
+  const ralenti = evaluateSheet(schema, equipped, ['ralenti']);
+  assert.equal(ralenti.computed.defense, 17, 'l’armure utilise PUI, intact par Ralenti');
+  const ralentiSansArmure = evaluateSheet(schema, base, ['ralenti']);
+  assert.equal(ralentiSansArmure.computed.defense, 10, 'sans armure, DEX 10 - 2 + 2');
+});
+
+test('les formules acceptent comparaisons, si et agrégats de table', () => {
+  const build = (formula) => validateSheetSchema({
+    format: 'hugginn.character-sheet', version: 1, id: 'formules', name: 'Formules',
+    sections: [
+      { id: 'attributs', title: 'Attributs', elements: [
+        { id: 'dex', label: 'DEX', type: 'select', default: 8, options: [{ value: 6, label: 'd6' }, { value: 8, label: 'd8' }, { value: 10, label: 'd10' }] },
+      ] },
+      { id: 'main', title: 'Principal', elements: [
+        { id: 'bonus', label: 'Bonus', type: 'number', default: 2 },
+        { id: 'items', label: 'Items', type: 'table', columns: [
+          { id: 'item_nom', label: 'Nom', type: 'text' },
+          { id: 'item_attr', label: 'Attribut', type: 'select', optionsFrom: 'attributs' },
+          { id: 'item_qte', label: 'Quantité', type: 'number', default: 0 },
+          { id: 'item_actif', label: 'Actif', type: 'boolean', default: false },
+        ] },
+        { id: 'calc', label: 'Calcul', type: 'computed', formula },
+      ] },
+    ],
+  });
+  const values = (schema) => validateSheetValues(schema, { items: [
+    { item_nom: 'A', item_attr: 'dex', item_qte: 2, item_actif: true },
+    { item_nom: 'B', item_attr: 'dex', item_qte: 3, item_actif: false },
+  ] }, { base: createInitialValues(schema) });
+
+  // Comparaisons et if imbriqués.
+  const conditionnel = build('if(dex >= 8, if(bonus != 0, dex + bonus, 0), -1)');
+  assert.equal(evaluateSheet(conditionnel, createInitialValues(conditionnel)).computed.calc, 10);
+  const faible = validateSheetValues(conditionnel, { dex: 6, bonus: 0 }, { base: createInitialValues(conditionnel) });
+  assert.equal(evaluateSheet(conditionnel, faible).computed.calc, -1);
+  assert.equal(evaluateSheet(build('dex < 8'), createInitialValues(build('dex < 8'))).computed.calc, 0);
+  assert.equal(evaluateSheet(build('dex == 8'), createInitialValues(build('dex == 8'))).computed.calc, 1);
+
+  // Agrégats : filtre booléen, somme, max, indirection optionsFrom.
+  const aggregates = build('tableCountIf(items.item_actif) + tableSumIf(items.item_qte, items.item_actif) + tableMaxIf(items.item_attr, items.item_actif)');
+  assert.equal(evaluateSheet(aggregates, values(aggregates)).computed.calc, 1 + 2 + 8, '1 ligne active, qte 2, attribut dex 8');
+  const vide = build('tableSumIf(items.item_qte, items.item_actif)');
+  assert.equal(evaluateSheet(vide, createInitialValues(vide)).computed.calc, 0, 'aucune ligne : 0');
+  // Filtre numérique : nombre non nul.
+  const filtreNumerique = build('tableSumIf(items.item_qte, items.item_qte)');
+  assert.equal(evaluateSheet(filtreNumerique, values(filtreNumerique)).computed.calc, 5, '2 + 3 (toutes non nulles)');
+
+  // Refus à la validation du template.
+  assert.throws(() => build('tableSumIf(items.item_qte)'), /attend 2 argument/);
+  assert.throws(() => build('tableSumIf(items.item_qte, items.item_actif, items.item_qte)'), /attend 2 argument/);
+  assert.throws(() => build('tableSumIf(items.inexistant, items.item_actif)'), /colonne inconnue/);
+  assert.throws(() => build('tableSumIf(inexistant.item_qte, items.item_actif)'), /référence inconnue|pas une table/);
+  assert.throws(() => build('tableSumIf(items.item_qte, items.item_nom)'), /colonne de filtre/);
+  assert.throws(() => build('tableSumIf(items.item_nom, items.item_actif)'), /n'est pas numérique/);
+  assert.throws(() => build('tableSumIf(items.item_qte, items.item_attr)'), /colonne de filtre/);
+  assert.throws(() => build('tableCountIf(items.item_actif, items.item_qte)'), /attend 1 argument/);
+  assert.throws(() => build('if(dex > 6, 1)'), /if attend 3 arguments/);
+  assert.throws(() => build('dex = 8'), /inattendu/);
+  assert.throws(() => build('tableSumIf(items.item_qte + 1, items.item_actif)'), /inattendu|référence/);
 });

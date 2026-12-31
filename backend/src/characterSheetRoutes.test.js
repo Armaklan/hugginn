@@ -340,6 +340,82 @@ test('mise à jour et lecture d\'un template par l\'administrateur', { timeout: 
   assert.equal((await api(port, `/api/admin/templates/${templateId}`, { method: 'PUT', token: userToken, body: { name: 'X', schema: example } })).status, 403);
 });
 
+test('un template stocké invalide reste lisible pour édition et corrigeable', { timeout: 30000 }, async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hugginn-template-invalid-'));
+  const startServer = (port) => spawn(process.execPath, ['src/index.js'], {
+    cwd: backendRoot,
+    env: { ...process.env, PORT: String(port), DATA_DIR: directory, ADMIN_LOGIN: 'chef', ADMIN_PASSWORD: 'secret-admin' },
+    stdio: 'ignore',
+  });
+  const stopServer = async (child) => {
+    if (child.exitCode === null) { child.kill('SIGTERM'); await once(child, 'exit').catch(() => undefined); }
+  };
+  const children = [];
+  t.after(async () => {
+    for (const child of children) await stopServer(child);
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+
+  // Phase 1 : import d'un template valide, puis arrêt (flush sur SIGTERM).
+  const port1 = 46000 + Math.floor(Math.random() * 1000);
+  const first = startServer(port1);
+  children.push(first);
+  await waitForHealth(port1);
+  const adminToken = await login(port1, 'chef', 'secret-admin');
+  const imported = await api(port1, '/api/admin/templates', { method: 'POST', token: adminToken, body: { name: 'Fabula Ultima', schema: example } });
+  assert.equal(imported.status, 201);
+  const templateId = imported.body.id;
+  await stopServer(first);
+
+  // Le schéma stocké devient invalide (reste d'un travail ultérieur : gmOnly sur un état).
+  const authFile = path.join(directory, 'auth.json');
+  const saved = JSON.parse(fs.readFileSync(authFile, 'utf8'));
+  const stored = saved.templates.find((entry) => entry.id === templateId);
+  stored.schema.states[0].gmOnly = false;
+  fs.writeFileSync(authFile, JSON.stringify(saved, null, 2));
+
+  // Phase 2 : redémarrage sur les mêmes données.
+  const port2 = 47000 + Math.floor(Math.random() * 1000);
+  const second = startServer(port2);
+  children.push(second);
+  await waitForHealth(port2);
+  const token2 = await login(port2, 'chef', 'secret-admin');
+
+  // La liste signale le template invalide.
+  const list = await api(port2, '/api/admin/templates', { token: token2 });
+  assert.equal(list.body.find((entry) => entry.id === templateId).valid, false);
+
+  // La lecture pour édition ne bloque plus : schéma stocké brut + erreur de validation.
+  const fetched = await api(port2, `/api/admin/templates/${templateId}`, { token: token2 });
+  assert.equal(fetched.status, 200, 'un template invalide reste lisible pour être corrigé');
+  assert.equal(fetched.body.valid, false);
+  assert.match(fetched.body.validationError, /gmOnly/);
+  assert.equal(fetched.body.schema.states[0].gmOnly, false, 'le schéma stocké est retourné tel quel');
+  assert.equal(fetched.body.schema.id, 'fabula-ultima');
+
+  // L'enregistrement reste strict : le schéma invalide est refusé.
+  const stillInvalid = await api(port2, `/api/admin/templates/${templateId}`, {
+    method: 'PUT', token: token2, body: { name: 'Fabula Ultima', schema: fetched.body.schema },
+  });
+  assert.equal(stillInvalid.status, 400);
+
+  // Après correction (gmOnly retiré), l'enregistrement passe et la lecture redevient valide.
+  const corrected = JSON.parse(JSON.stringify(fetched.body.schema));
+  delete corrected.states[0].gmOnly;
+  const fixed = await api(port2, `/api/admin/templates/${templateId}`, {
+    method: 'PUT', token: token2, body: { name: 'Fabula Ultima', schema: corrected },
+  });
+  assert.equal(fixed.status, 200);
+  const refetched = await api(port2, `/api/admin/templates/${templateId}`, { token: token2 });
+  assert.equal(refetched.status, 200);
+  assert.equal(refetched.body.valid, true);
+  assert.equal(refetched.body.validationError, undefined);
+  assert.equal(refetched.body.schema.id, 'fabula-ultima');
+
+  // Template inconnu : toujours 404.
+  assert.equal((await api(port2, '/api/admin/templates/inconnu', { token: token2 })).status, 404);
+});
+
 test('la mise à jour d\'un template migre les fiches existantes en conservant leurs valeurs compatibles', { timeout: 30000 }, async (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hugginn-template-migrate-'));
   const port = 45000 + Math.floor(Math.random() * 1000);

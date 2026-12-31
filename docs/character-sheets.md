@@ -140,13 +140,13 @@ Une colonne de table peut déclarer **`detail: true`**. Elle est alors retirée 
   "maxRows": 30,
   "columns": [
     { "id": "competence_nom", "label": "Nom", "type": "text" },
-    { "id": "competence_niveau", "label": "Niveau", "type": "number", "min": 0, "max": 10, "integer": true, "default": 1, "detail": true },
+    { "id": "competence_niveau", "label": "Niveau", "type": "number", "min": 0, "max": 10, "integer": true, "default": 1 },
     { "id": "competence_detail", "label": "Détail de la compétence", "type": "longtext", "detail": true }
   ]
 }
 ```
 
-`detail` est un booléen réservé aux colonnes de table. Il peut être combiné avec les types `text`, `longtext`, `number`, `select` et `boolean`. Le template Fabula fournit une section **Compétences** utilisant ce mécanisme.
+`detail` est un booléen réservé aux colonnes de table. Il peut être combiné avec les types `text`, `longtext`, `number`, `select` et `boolean`. Le template Fabula fournit une section **Compétences** utilisant ce mécanisme : le nom et le niveau restent visibles dans la ligne principale, seule la description se déplie. La section **Arcana et Sorts** fonctionne de la même façon (nom et PM visibles, description dépliable).
 
 ## Types d'éléments
 
@@ -189,18 +189,42 @@ Les formules acceptent les opérateurs `+`, `-`, `*`, `/`, `%`, les parenthèses
 
 Pour une ressource, `pv` et `pv.current` désignent le courant ; `pv.max` et `pv.maximum` désignent le maximum. Les références circulaires et les références non numériques sont refusées.
 
+### Comparaisons, conditions et agrégats de table
+
+Les formules acceptent aussi les **comparaisons** `==`, `!=`, `<`, `<=`, `>`, `>=` (elles valent 1 ou 0) et la fonction **`if(condition, siVrai, siFaux)`** pour des calculs conditionnels :
+
+```json
+{ "id": "defense", "label": "Défense", "type": "computed", "formula": "if(dex >= 10, dex + bonus_def, dex)" }
+```
+
+Trois **fonctions d'agrégation** permettent de lire les lignes d'une **table** depuis une formule de fiche (élément `computed` ou maximum de ressource). Leurs arguments sont des références `table.colonne` :
+
+- `tableCountIf(table.colonneFiltre)` : nombre de lignes dont la colonne de filtre est **vraie** (booléen `true` ou nombre non nul) ;
+- `tableSumIf(table.colonneValeur, table.colonneFiltre)` : somme de la colonne de valeur sur les lignes retenues (0 si aucune) ;
+- `tableMaxIf(table.colonneValeur, table.colonneFiltre)` : maximum de la colonne de valeur sur les lignes retenues (0 si aucune).
+
+La colonne de filtre doit être `boolean` ou `number` ; la colonne de valeur doit être numérique (`number`, `boolean`, ou `select` à valeurs numériques). Un `select` à `optionsFrom` résout **l'élément visé** : si la cellule contient `"dex"` et que `dex` vaut 8 (un d8), la valeur lue est 8 — c'est-à-dire la **valeur max du dé** (le nombre de faces). Les modificateurs des **états actifs** s'appliquent à cette résolution.
+
+Exemple — la fiche Fabula calcule ses défenses via l'armure cochée « Équipée » (sinon repli sur les attributs) :
+
+```json
+{ "id": "defense", "label": "Défense", "type": "computed",
+  "formula": "if(tableCountIf(armures.armure_equipee) > 0, tableMaxIf(armures.armure_def_attr, armures.armure_equipee) + tableSumIf(armures.armure_def_bonus, armures.armure_equipee) + bonus_def, dex + bonus_def)" }
+```
+
+Avec une seule armure équipée, `tableMaxIf` lit le dé de son attribut et `tableSumIf` son bonus ; si plusieurs lignes sont cochées, le plus grand dé est retenu et les bonus/malus se cumulent. Les agrégats sont validés à l'import du template (table et colonne existantes, types compatibles, nombre d'arguments).
+
 ### Jets liés à la fiche
 
 Un élément peut avoir un `roll`, et le template peut déclarer des `actions` globales :
 
 ```json
 "actions": [
-  { "id": "test", "label": "Test DEX + INT", "expression": "1d{dex} + 1d{intu}" },
-  { "id": "initiative", "label": "Initiative", "expression": "2d6 + {init_mod}" }
+  { "id": "initiative", "label": "Initiative", "expression": "1d{dex} + 1d{intu} + {init_mod} + {init_armure}" }
 ]
 ```
 
-Les références entre accolades sont résolues au moment du clic, y compris avec les modifications pas encore enregistrées. Avec `dex: 8` et `intu: 10`, le premier jet devient `1d8 + 1d10`.
+Les références entre accolades sont résolues au moment du clic, y compris avec les modifications pas encore enregistrées. Avec `dex: 8` et `intu: 10`, le jet d'initiative devient `1d8 + 1d10 + ...`. L'exemple Fabula utilise un élément `computed` (`init_armure`) qui agrège le malus d'initiative de l'armure équipée via `tableSumIf` (voir « Comparaisons, conditions et agrégats de table »).
 
 ### Actions paramétrées (modale intermédiaire)
 
@@ -287,7 +311,7 @@ Limite connue : si un joueur a une fiche ouverte avec des modifications **non en
 ## Import, mise à jour et utilisation
 
 1. L'administrateur importe le JSON dans **Administration → Templates de personnages**. Le serveur valide la structure, les options, les valeurs par défaut, les formules et les références.
-2. Pour **modifier un template existant**, cliquer sur l'icône crayon : le schéma est chargé dans le formulaire, modifiable puis réenregistré. Les fiches déjà créées migrent vers la nouvelle version à leur prochaine ouverture ou édition.
+2. Pour **modifier un template existant**, cliquer sur l'icône crayon : le schéma est chargé dans le formulaire, modifiable puis réenregistré. Les fiches déjà créées migrent vers la nouvelle version à leur prochaine ouverture ou édition. **Un template devenu invalide reste éditable** : l'éditeur charge le schéma stocké tel quel et affiche l'erreur de validation pour le corriger ; seule la validation à l'enregistrement (import ou mise à jour) est stricte et refuse un schéma invalide. Un template invalide n'est pas proposé dans les campagnes (association et création de fiches).
 3. Dans **Administration → Campagnes**, cliquer sur **Templates** pour la campagne concernée et cocher les templates autorisés. Un template importé mais non associé n'apparaît pas dans la campagne.
 4. Dans la campagne, ouvrir **Personnages → Nouveau personnage**, choisir précisément l'un des templates associés et saisir le nom. La liste est rechargée à chaque ouverture de la modale.
 5. La fiche dynamique est alors modifiable et synchronisée avec les autres membres de la campagne. Retirer une association ou supprimer un template n'affecte pas les fiches déjà créées.

@@ -388,6 +388,31 @@ export function getTemplate(templateId) {
 }
 
 /**
+ * Accesseur pour l'édition administrateur : retourne le schéma validé si le
+ * template est valide, sinon le schéma stocké tel quel avec l'erreur de
+ * validation. Un template invalide doit rester éditable pour être corrigé ;
+ * la validation stricte s'applique à l'enregistrement (POST/PUT).
+ */
+export function getTemplateForEdit(templateId) {
+  const template = state.templates.find((entry) => entry.id === templateId);
+  if (!template) {
+    const error = new Error('Template introuvable');
+    error.status = 404;
+    throw error;
+  }
+  try {
+    return { ...template, schema: validateSheetSchema(template.schema), valid: true };
+  } catch (error) {
+    return {
+      ...template,
+      schema: template.schema === undefined ? undefined : JSON.parse(JSON.stringify(template.schema)),
+      valid: false,
+      validationError: error instanceof Error ? error.message : 'Schéma invalide',
+    };
+  }
+}
+
+/**
  * Accesseur non bloquant pour la migration des fiches : retourne le template
  * avec son schéma validé, ou null s'il est absent du catalogue ou invalide
  * (dans ce cas les fiches conservent leur snapshot).

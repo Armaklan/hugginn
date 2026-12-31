@@ -77,7 +77,7 @@ test('une action paramétrée résout ses paramètres puis les références de f
   assert.equal(resolveActionRoll(action, { attr1: 'dex', attr2: 'intu', bonus: 0 }, schema, values, ['ralenti']), '1d6 + 1d8 + 0');
   // Les références hors paramètres restent résolues au niveau de la fiche.
   const initiative = schema.actions.find((entry) => entry.id === 'initiative');
-  assert.equal(resolveActionRoll(initiative, {}, schema, { ...values, init_mod: 2 }), '2d6 + 2');
+  assert.equal(resolveActionRoll(initiative, {}, schema, { ...values, init_mod: 2 }), '1d8 + 1d8 + 2 + 0');
 });
 
 test('validateActionParams valide les valeurs contre les paramètres', () => {

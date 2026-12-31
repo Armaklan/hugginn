@@ -3,7 +3,7 @@
   "version": 1,
   "id": "fabula-ultima",
   "name": "Fabula Ultima",
-  "description": "Fiche communauté non officielle : identité, attributs en dés, ressources, défenses, classes, compétences, équipement et liens.",
+  "description": "Fiche communauté non officielle : identité, attributs en dés, ressources, défenses (armure équipée), classes, compétences, arcana et sorts, armes, armures, inventaire et liens.",
   "authors": ["Communauté Hugginn"],
   "summary": {
     "name": "name",
@@ -101,11 +101,27 @@
     {
       "id": "defenses",
       "title": "Défenses & initiative",
-      "columns": 4,
+      "columns": 5,
       "elements": [
-        { "id": "defense", "label": "Défense", "type": "computed", "formula": "dex + bonus_def" },
-        { "id": "defense_magique", "label": "Défense magique", "type": "computed", "formula": "intu + bonus_defm" },
-        { "id": "init_mod", "label": "Mod. d'initiative (armure)", "type": "number", "min": -10, "max": 10, "default": 0 },
+        {
+          "id": "defense",
+          "label": "Défense",
+          "type": "computed",
+          "formula": "if(tableCountIf(armures.armure_equipee) > 0, tableMaxIf(armures.armure_def_attr, armures.armure_equipee) + tableSumIf(armures.armure_def_bonus, armures.armure_equipee) + bonus_def, dex + bonus_def)"
+        },
+        {
+          "id": "defense_magique",
+          "label": "Défense magique",
+          "type": "computed",
+          "formula": "if(tableCountIf(armures.armure_equipee) > 0, tableMaxIf(armures.armure_defm_attr, armures.armure_equipee) + tableSumIf(armures.armure_defm_bonus, armures.armure_equipee) + bonus_defm, intu + bonus_defm)"
+        },
+        { "id": "init_mod", "label": "Mod. d'initiative (personnage)", "type": "number", "min": -10, "max": 10, "default": 0 },
+        {
+          "id": "init_armure",
+          "label": "Malus d'initiative (armure équipée)",
+          "type": "computed",
+          "formula": "tableSumIf(armures.armure_init_malus, armures.armure_equipee)"
+        },
         { "id": "crise", "label": "Seuil de Crise (PV max / 2)", "type": "computed", "formula": "floor(pv.max / 2)" }
       ]
     },
@@ -150,8 +166,26 @@
           "maxRows": 30,
           "columns": [
             { "id": "competence_nom", "label": "Nom", "type": "text" },
-            { "id": "competence_niveau", "label": "Niveau", "type": "number", "min": 0, "max": 10, "integer": true, "default": 1, "detail": true },
+            { "id": "competence_niveau", "label": "Niveau", "type": "number", "min": 0, "max": 10, "integer": true, "default": 1 },
             { "id": "competence_detail", "label": "Détail de la compétence", "type": "longtext", "detail": true }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "arcana",
+      "title": "Arcana et Sorts",
+      "columns": 1,
+      "elements": [
+        {
+          "id": "arcana",
+          "label": "Arcana et sorts",
+          "type": "table",
+          "maxRows": 30,
+          "columns": [
+            { "id": "arcana_nom", "label": "Nom", "type": "text" },
+            { "id": "arcana_pm", "label": "PM", "type": "number", "min": 0, "max": 999, "integer": true, "default": 0 },
+            { "id": "arcana_description", "label": "Description", "type": "longtext", "detail": true }
           ]
         }
       ]
@@ -179,6 +213,28 @@
       ]
     },
     {
+      "id": "armures",
+      "title": "Armure",
+      "columns": 1,
+      "elements": [
+        {
+          "id": "armures",
+          "label": "Armures",
+          "type": "table",
+          "maxRows": 20,
+          "columns": [
+            { "id": "armure_type", "label": "Type", "type": "text" },
+            { "id": "armure_def_attr", "label": "Défense (attribut)", "type": "select", "optionsFrom": "attributs" },
+            { "id": "armure_def_bonus", "label": "Défense (bonus)", "type": "number", "min": 0, "max": 99, "integer": true, "default": 0 },
+            { "id": "armure_defm_attr", "label": "Déf. magique (attribut)", "type": "select", "optionsFrom": "attributs" },
+            { "id": "armure_defm_bonus", "label": "Déf. magique (bonus)", "type": "number", "min": 0, "max": 99, "integer": true, "default": 0 },
+            { "id": "armure_equipee", "label": "Équipée", "type": "boolean", "default": false },
+            { "id": "armure_init_malus", "label": "Malus d'initiative", "type": "number", "min": -10, "max": 10, "integer": true, "default": 0 }
+          ]
+        }
+      ]
+    },
+    {
       "id": "liens",
       "title": "Liens",
       "columns": 1,
@@ -192,6 +248,22 @@
             { "id": "lien_nom", "label": "Personne / Groupe", "type": "text" },
             { "id": "lien_intensite", "label": "Intensité (1-3)", "type": "number", "min": 1, "max": 3, "integer": true, "default": 1 },
             { "id": "lien_emotions", "label": "Émotions", "type": "text" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "inventaire",
+      "title": "Inventaire",
+      "columns": 1,
+      "elements": [
+        {
+          "id": "inventaire",
+          "label": "Inventaire",
+          "type": "table",
+          "maxRows": 100,
+          "columns": [
+            { "id": "inventaire_item", "label": "Item", "type": "text" }
           ]
         }
       ]
@@ -215,8 +287,12 @@
     }
   ],
   "actions": [
-    { "id": "test_dex_int", "label": "Test DEX + INT", "expression": "1d{dex} + 1d{intu}" },
-    { "id": "initiative", "label": "Initiative", "expression": "2d6 + {init_mod}" },
+    {
+      "id": "initiative",
+      "label": "Initiative",
+      "description": "Dé de DEX + Dé de INT + bonus/malus d'initiative (personnage et armure équipée).",
+      "expression": "1d{dex} + 1d{intu} + {init_mod} + {init_armure}"
+    },
     {
       "id": "test_attribut",
       "label": "Test d'attribut",

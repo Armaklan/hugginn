@@ -256,7 +256,7 @@ test('le renderer affiche les dés, les calculs et respecte la projection joueur
   assert.equal(trackColors[0], normalizedColor('#d47b6d'), 'PV : rouge du template');
   assert.equal(trackColors[1], normalizedColor('#5b8dd9'), 'PM : bleu du template');
   assert.equal(trackColors[2], normalizedColor('#d7b46a'), 'PI : jaune du template');
-  assert.ok(documentFragment.textContent.includes('Test DEX + INT'));
+  assert.ok(documentFragment.textContent.includes('Initiative'));
   const gmNotes = documentFragment.querySelector('textarea[aria-label="Notes du MJ"]');
   assert.ok(gmNotes);
   assert.equal(gmNotes.value, 'Secret du MJ');
@@ -270,7 +270,7 @@ test('le renderer affiche les dés, les calculs et respecte la projection joueur
   await view.unmount();
 });
 
-test('les compétences affichent leur nom et déplient niveau et rich text indépendamment', async () => {
+test('les compétences affichent nom et niveau même repliées et déplient le rich text', async () => {
   const character = makeCharacter(false);
   character.values.competences = [
     { competence_nom: 'Magie arcanique', competence_niveau: 2, competence_detail: 'Premier détail' },
@@ -287,6 +287,8 @@ test('les compétences affichent leur nom et déplient niveau et rich text indé
   assert.equal(details[1].hidden, true);
   assert.equal(details[0].querySelector('textarea'), null, 'aucun éditeur riche n’est monté dans une ligne repliée');
   assert.equal(view.container.querySelector('input[aria-label="Nom, ligne 1"]').value, 'Magie arcanique');
+  assert.equal(view.container.querySelector('input[aria-label="Niveau, ligne 1"]').value, '2', 'le niveau reste visible même replié');
+  assert.equal(view.container.querySelector('input[aria-label="Niveau, ligne 2"]').value, '3');
 
   await act(async () => { toggles[0].dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
   assert.equal(toggles[0].getAttribute('aria-expanded'), 'true');
@@ -295,7 +297,7 @@ test('les compétences affichent leur nom et déplient niveau et rich text indé
   assert.equal(detailInput.value, 'Premier détail');
   assert.equal(detailInput.dataset.richText, 'crepe');
   assert.equal(detailInput.disabled, true);
-  assert.equal(details[0].querySelector('.dynamic-table-detail-field-number .dynamic-table-detail-value').textContent, '2');
+  assert.equal(details[0].querySelector('.dynamic-table-detail-field-number'), null, 'le niveau n’est plus dans la zone de détail');
   assert.equal(details[1].hidden, true, 'les autres lignes restent repliées');
   assert.equal(details[1].querySelector('textarea'), null);
 
@@ -306,7 +308,7 @@ test('les compétences affichent leur nom et déplient niveau et rich text indé
   await view.unmount();
 });
 
-test('un détail rich text et un niveau modifiés puis repliés sont sauvegardés', async () => {
+test('un niveau modifié et un détail rich text replié sont sauvegardés', async () => {
   const character = makeCharacter(false);
   character.values.competences = [
     { competence_nom: 'Magie arcanique', competence_niveau: 4, competence_detail: 'Description initiale' },
@@ -320,7 +322,7 @@ test('un détail rich text et un niveau modifiés puis repliés sont sauvegardé
   assert.ok(detailInput);
   assert.equal(detailInput.dataset.richText, 'crepe');
   assert.equal(detailInput.disabled, false);
-  const niveauInput = view.container.querySelector('input[aria-label="Niveau, détail ligne 1"]');
+  const niveauInput = view.container.querySelector('input[aria-label="Niveau, ligne 1"]');
   assert.equal(niveauInput.type, 'number');
   assert.equal(niveauInput.value, '4');
   await act(async () => {
@@ -367,9 +369,9 @@ test('la sélection d12 alimente le jet et la sauvegarde typée', async () => {
     dex.dispatchEvent(new window.Event('change', { bubbles: true }));
   });
   assert.equal(dex.value, '3');
-  const action = [...view.container.querySelectorAll('button')].find((button) => button.textContent.includes('Test DEX + INT'));
+  const action = [...view.container.querySelectorAll('button')].find((button) => button.textContent.includes('Initiative'));
   await act(async () => { action.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
-  assert.deepEqual(rolls, ['1d12 + 1d8']);
+  assert.deepEqual(rolls, ['1d12 + 1d8 + 0 + 0']);
   const save = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent.includes('Enregistrer'));
   await act(async () => {
     save.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -635,9 +637,9 @@ test('un état actif apparaît en tag et alimente les jets ; la modale ignore le
   const tag = view.container.querySelector('.dynamic-state-tag');
   assert.ok(tag.textContent.includes('Ralenti'), 'tag visible depuis les états du personnage');
   assert.equal(view.container.querySelector('output[aria-label="Défense"]').textContent, '10');
-  const rollButton = [...view.container.querySelectorAll('.dynamic-actions button')].find((button) => button.textContent.includes('Test DEX + INT'));
+  const rollButton = [...view.container.querySelectorAll('.dynamic-actions button')].find((button) => button.textContent.includes('Initiative'));
   await act(async () => { rollButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
-  assert.deepEqual(rolls, ['1d10 + 1d8'], 'jet résolu avec le modificateur d’état');
+  assert.deepEqual(rolls, ['1d10 + 1d8 + 0 + 0'], 'jet résolu avec le modificateur d’état');
 
   // La modale ne propose pas les états déjà actifs, et Échap la ferme sans fermer la fiche.
   const applyButton = view.container.querySelector('.modal-header .character-state-apply-button');
@@ -650,6 +652,37 @@ test('un état actif apparaît en tag et alimente les jets ; la modale ignore le
   });
   assert.equal(view.container.querySelector('.state-picker-modal'), null, 'modale fermée par Échap');
   assert.ok(view.container.querySelector('.dynamic-character-sheet'), 'la fiche reste ouverte');
+  await view.unmount();
+});
+
+test('une armure équipée remplace les défenses affichées et alimente le jet d’initiative', async () => {
+  const rolls = [];
+  const base = makeCharacter(false);
+  const character = { ...base, values: {
+    ...base.values,
+    dex: 10, intu: 8, pui: 12, vol: 6, bonus_def: 2, bonus_defm: 1, init_mod: 1,
+    armures: [{ armure_type: 'Armure lourde', armure_def_attr: 'pui', armure_def_bonus: 3, armure_defm_attr: 'vol', armure_defm_bonus: 2, armure_equipee: true, armure_init_malus: -2 }],
+  } };
+  const view = await render(modal(character, { onRoll: (formula) => { rolls.push(formula); } }));
+  assert.equal(view.container.querySelector('output[aria-label="Défense"]').textContent, '17', 'max du d12 de PUI (12) + bonus armure 3 + bonus fiche 2');
+  assert.equal(view.container.querySelector('output[aria-label="Défense magique"]').textContent, '9', 'max du d6 de VOL (6) + bonus armure 2 + bonus fiche 1');
+  assert.equal(view.container.querySelector('output[aria-label="Malus d\'initiative (armure équipée)"]').textContent, '-2');
+  const initiative = [...view.container.querySelectorAll('.dynamic-actions button')].find((button) => button.textContent.includes('Initiative'));
+  await act(async () => { initiative.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+  assert.deepEqual(rolls, ['1d10 + 1d8 + 1 - 2'], 'DEX + INT + mod personnage + malus armure');
+  await view.unmount();
+});
+
+test('sans armure cochée, les défenses reviennent aux attributs de base', async () => {
+  const base = makeCharacter(false);
+  const character = { ...base, values: {
+    ...base.values,
+    dex: 10, pui: 12, bonus_def: 2,
+    armures: [{ armure_type: 'Armure lourde', armure_def_attr: 'pui', armure_def_bonus: 3, armure_defm_attr: 'vol', armure_defm_bonus: 2, armure_equipee: false, armure_init_malus: -2 }],
+  } };
+  const view = await render(modal(character));
+  assert.equal(view.container.querySelector('output[aria-label="Défense"]').textContent, '12', 'DEX 10 + bonus fiche 2, armure non cochée ignorée');
+  assert.equal(view.container.querySelector('output[aria-label="Malus d\'initiative (armure équipée)"]').textContent, '0');
   await view.unmount();
 });
 

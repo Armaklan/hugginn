@@ -32,7 +32,13 @@ function tokenize(source) {
       index += identifier[0].length;
       continue;
     }
-    if ('+-*/%(),'.includes(rest[0])) {
+    const comparison = /^(?:==|!=|<=|>=)/.exec(rest);
+    if (comparison) {
+      tokens.push({ type: comparison[0], value: comparison[0] });
+      index += 2;
+      continue;
+    }
+    if ('+-*/%(),<>'.includes(rest[0])) {
       tokens.push({ type: rest[0], value: rest[0] });
       index += 1;
       continue;
@@ -45,10 +51,15 @@ function tokenize(source) {
 }
 
 /**
- * Évalue une petite langage arithmétique sans eval ni accès aux objets globaux.
+ * Évalue un petit langage arithmétique sans eval ni accès aux objets globaux.
  * Les identifiants sont résolus exclusivement par le callback fourni.
+ * Les comparaisons (==, !=, <, <=, >, >=) valent 1 ou 0 et la fonction if
+ * (condition, siVrai, siFaux) permet des formules conditionnelles.
+ * `aggregateFunctions` (optionnel) déclare des fonctions dont les arguments
+ * sont des références brutes non évaluées (ex. table.colonne) :
+ * nom → (references: string[]) => nombre.
  */
-export function evaluateFormula(source, resolveReference) {
+export function evaluateFormula(source, resolveReference, aggregateFunctions = null) {
   if (typeof source !== 'string' || !source.trim()) throw formulaError('expression vide');
   if (source.length > 500) throw formulaError('expression trop longue (500 caractères maximum)');
   const tokens = tokenize(source);
@@ -68,9 +79,22 @@ export function evaluateFormula(source, resolveReference) {
     if (match('number')) return ensureNumber(token.value);
     if (match('identifier')) {
       if (match('(')) {
+        // Fonctions d'agrégation fournies par l'hôte : les arguments sont des
+        // références brutes (ex. table.colonne), transmises sans évaluation.
+        if (aggregateFunctions && Object.prototype.hasOwnProperty.call(aggregateFunctions, token.value)) {
+          const references = [];
+          if (!match(')')) {
+            do {
+              if (!match('identifier')) throw formulaError(`référence attendue comme argument de ${token.value} à la position ${cursor + 1}`);
+              references.push(tokens[cursor - 1].value);
+            } while (match(','));
+            expect(')');
+          }
+          return ensureNumber(aggregateFunctions[token.value](references), `résultat de ${token.value}`);
+        }
         const args = [];
         if (!match(')')) {
-          do { args.push(expression()); } while (match(','));
+          do { args.push(comparison()); } while (match(','));
           expect(')');
         }
         const functions = {
@@ -84,6 +108,10 @@ export function evaluateFormula(source, resolveReference) {
             if (values.length !== 3) throw formulaError('clamp attend 3 arguments');
             return Math.min(values[2], Math.max(values[1], values[0]));
           },
+          if: (values) => {
+            if (values.length !== 3) throw formulaError('if attend 3 arguments');
+            return values[0] !== 0 ? values[1] : values[2];
+          },
         };
         const fn = Object.prototype.hasOwnProperty.call(functions, token.value) ? functions[token.value] : null;
         if (!fn) throw formulaError(`fonction inconnue « ${token.value} »`);
@@ -93,7 +121,7 @@ export function evaluateFormula(source, resolveReference) {
       return ensureNumber(resolveReference(token.value), `référence ${token.value}`);
     }
     if (match('(')) {
-      const value = expression();
+      const value = comparison();
       expect(')');
       return value;
     }
@@ -132,7 +160,25 @@ export function evaluateFormula(source, resolveReference) {
     return value;
   }
 
-  const result = expression();
+  // Comparaisons : évaluées après l'arithmétique, elles valent 1 ou 0.
+  function comparison() {
+    let value = expression();
+    while (['==', '!=', '<', '<=', '>', '>='].includes(current().type)) {
+      const operator = current().type;
+      cursor += 1;
+      const right = expression();
+      if (operator === '==') value = value === right ? 1 : 0;
+      else if (operator === '!=') value = value !== right ? 1 : 0;
+      else if (operator === '<') value = value < right ? 1 : 0;
+      else if (operator === '<=') value = value <= right ? 1 : 0;
+      else if (operator === '>') value = value > right ? 1 : 0;
+      else value = value >= right ? 1 : 0;
+      value = ensureNumber(value, 'résultat intermédiaire');
+    }
+    return value;
+  }
+
+  const result = comparison();
   if (current().type !== 'eof') throw formulaError(`symbole « ${current().value} » inattendu`);
   return ensureNumber(result);
 }

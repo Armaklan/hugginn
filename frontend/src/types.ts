@@ -239,6 +239,8 @@ export interface CharacterTemplate {
   schemaId?: string;
   description?: string;
   valid?: boolean;
+  /** Erreur de validation quand valid === false (template reste éditable pour correction). */
+  validationError?: string;
   schema?: CharacterSheet;
 }
 

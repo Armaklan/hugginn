@@ -316,22 +316,28 @@ function TemplatesTab({ overview, run }: { overview: AdminOverview; run: (action
   const [name, setName] = useState('');
   const [jsonText, setJsonText] = useState('');
   const [jsonError, setJsonError] = useState('');
+  const [editWarning, setEditWarning] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [loadingTemplate, setLoadingTemplate] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const resetForm = () => {
-    setName(''); setJsonText(''); setJsonError(''); setEditingId(null);
+    setName(''); setJsonText(''); setJsonError(''); setEditWarning(''); setEditingId(null);
   };
 
   const startEdit = async (template: CharacterTemplate) => {
     setLoadingTemplate(true);
     setJsonError('');
+    setEditWarning('');
     try {
       const full = await adminGetTemplate(template.id);
       setEditingId(template.id);
       setName(full.name);
       setJsonText(JSON.stringify(full.schema, null, 2));
+      // Un template invalide reste éditable : on affiche l'erreur pour le corriger.
+      if (full.valid === false) {
+        setEditWarning(`Ce template est invalide : ${full.validationError || 'schéma invalide'} Corrigez le JSON puis enregistrez : la validation sera appliquée à l’enregistrement.`);
+      }
     } catch (err) {
       setJsonError(err instanceof Error ? err.message : 'Chargement impossible.');
     } finally { setLoadingTemplate(false); }
@@ -379,6 +385,7 @@ function TemplatesTab({ overview, run }: { overview: AdminOverview; run: (action
       <form className="admin-create-form" onSubmit={submit}>
         <h3><FileJson size={16} />{editingId ? 'Modifier le template' : 'Importer un template de feuille de personnage'}</h3>
         {editingId && <p className="admin-form-hint">Edition de <strong>{name}</strong>. Les fiches existantes migreront vers cette version à leur prochaine ouverture ou édition : leurs valeurs compatibles sont conservées, les autres retombent sur les défauts du nouveau template. <button type="button" className="text-button" onClick={resetForm}>Annuler l'édition</button></p>}
+        {editWarning && <p className="admin-form-hint" role="alert" style={{ color: 'var(--danger, #e08080)' }}><AlertCircle size={14} /> {editWarning}</p>}
         <div className="admin-form-row">
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nom du template (ex. D&D 5e)" />
           {!editingId && <button type="button" className="secondary-button compact" onClick={() => fileRef.current?.click()}><Plus size={15} />Fichier JSON…</button>}

@@ -42,6 +42,7 @@ export interface SheetBooleanElement extends SheetElementBase {
 }
 export interface SheetComputedElement extends SheetElementBase {
   type: 'computed';
+  /** Formule arithmétique ; accepte comparaisons (==, !=, <, <=, >, >=), if(cond, a, b) et agrégats de table (tableCountIf/tableSumIf/tableMaxIf sur des références table.colonne). */
   formula: string;
 }
 export interface SheetResourceElement extends SheetElementBase {

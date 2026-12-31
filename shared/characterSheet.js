@@ -295,6 +295,38 @@ function rollReferences(source) {
   return [...source.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\}/g)].map((match) => match[1]);
 }
 
+// Valide les appels de fonctions d'agrégation d'une formule : arguments en
+// « table.colonne », table et colonne existantes, types compatibles avec le
+// rôle de chaque argument (valeur numérique, ou filtre booléen/numérique).
+function validateAggregateCalls(source, elements, path) {
+  const names = Object.keys(TABLE_AGGREGATES).join('|');
+  const pattern = new RegExp(`\\b(${names})\\s*\\(([^()]*)\\)`, 'g');
+  let match;
+  while ((match = pattern.exec(source)) !== null) {
+    const [, name, argsSource] = match;
+    const definition = TABLE_AGGREGATES[name];
+    const args = argsSource.split(',').map((arg) => arg.trim()).filter((arg) => arg.length > 0);
+    if (args.length !== definition.arity) fail(path, `${name} attend ${definition.arity} argument(s)`);
+    args.forEach((arg, index) => {
+      const parts = /^([A-Za-z][A-Za-z0-9_-]*)\.([A-Za-z][A-Za-z0-9_-]*)$/.exec(arg);
+      if (!parts) fail(path, `${name} : référence « ${arg} » invalide (table.colonne attendue)`);
+      const [, tableId, columnId] = parts;
+      const table = elements.get(tableId);
+      if (!table || table.type !== 'table') fail(path, `${name} : « ${tableId} » n'est pas une table`);
+      const column = table.columns.find((entry) => entry.id === columnId);
+      if (!column) fail(path, `${name} : colonne inconnue « ${columnId} » dans la table « ${tableId} »`);
+      if (index === definition.filterIndex) {
+        if (!['boolean', 'number'].includes(column.type)) {
+          fail(path, `${name} : la colonne de filtre « ${tableId}.${columnId} » doit être booléenne ou numérique`);
+        }
+      } else if (!['number', 'boolean', 'select'].includes(column.type)
+        || (column.type === 'select' && !column.optionsFrom && column.options.every((option) => typeof option.value === 'string'))) {
+        fail(path, `${name} : la colonne « ${tableId}.${columnId} » n'est pas numérique`);
+      }
+    });
+  }
+}
+
 function validateDependencies(schema, elements) {
   const hidden = getHiddenElementIds(schema);
   const check = (source, references, ownerHidden, path) => {
@@ -305,8 +337,14 @@ function validateDependencies(schema, elements) {
     }
   };
   for (const { element } of listSheetElements(schema)) {
-    if (element.type === 'computed') check(element.formula, formulaReferences(element.formula), element.gmOnly, `Élément ${element.id}`);
-    if (element.type === 'resource' && isObject(element.max)) check(element.max.formula, formulaReferences(element.max.formula), element.gmOnly, `Ressource ${element.id}`);
+    if (element.type === 'computed') {
+      check(element.formula, formulaReferences(element.formula), element.gmOnly, `Élément ${element.id}`);
+      validateAggregateCalls(element.formula, elements, `Élément ${element.id}`);
+    }
+    if (element.type === 'resource' && isObject(element.max)) {
+      check(element.max.formula, formulaReferences(element.max.formula), element.gmOnly, `Ressource ${element.id}`);
+      validateAggregateCalls(element.max.formula, elements, `Ressource ${element.id}`);
+    }
     if (element.roll && typeof element.roll === 'string') check(element.roll, rollReferences(element.roll), element.gmOnly, `Jet ${element.id}`);
     if (element.type === 'table' && element.roll) {
       // Les références de colonnes sont validées contre les colonnes de la table,
@@ -667,6 +705,37 @@ export function migrateSheetValues(values, schema) {
   }
 }
 
+/**
+ * Fonctions d'agrégation sur les tables, utilisables dans les formules
+ * (éléments computed, maximums de ressources). Le parseur transmet leurs
+ * arguments comme références brutes « table.colonne ». La colonne de filtre
+ * (filterIndex) retient les lignes où elle est vraie (booléen true ou nombre
+ * non nul) ; une colonne de valeur select à optionsFrom résout l'élément visé
+ * (ex. « dex » → taille du dé, c'est-à-dire la valeur max du dé). Les sommes
+ * et max valent 0 quand aucune ligne n'est retenue.
+ */
+const TABLE_AGGREGATES = {
+  tableCountIf: {
+    arity: 1,
+    filterIndex: 0,
+    apply: (references, context) => context.filteredRows(references[0]).length,
+  },
+  tableSumIf: {
+    arity: 2,
+    filterIndex: 1,
+    apply: (references, context) => context.filteredRows(references[1])
+      .reduce((sum, row) => sum + context.cellValue(references[0], row), 0),
+  },
+  tableMaxIf: {
+    arity: 2,
+    filterIndex: 1,
+    apply: (references, context) => {
+      const rows = context.filteredRows(references[1]);
+      return rows.length === 0 ? 0 : Math.max(...rows.map((row) => context.cellValue(references[0], row)));
+    },
+  },
+};
+
 export function evaluateSheet(schema, values, activeStates = []) {
   const entries = listSheetElements(schema);
   const elements = new Map(entries.map(({ element }) => [element.id, element]));
@@ -716,7 +785,7 @@ export function evaluateSheet(schema, values, activeStates = []) {
             error.status = 400;
             throw error;
           }
-          result = typeof element.max === 'number' ? element.max : evaluateFormula(element.max.formula, resolve);
+          result = typeof element.max === 'number' ? element.max : evaluateFormula(element.max.formula, resolve, aggregateFunctions);
           if (!Number.isFinite(result) || result < element.min) {
             const error = new Error(`Maximum invalide pour la ressource ${id}`);
             error.status = 400;
@@ -724,7 +793,7 @@ export function evaluateSheet(schema, values, activeStates = []) {
           }
         }
       } else if (element.type === 'computed') {
-        result = evaluateFormula(element.formula, resolve);
+        result = evaluateFormula(element.formula, resolve, aggregateFunctions);
       } else if (element.type === 'resource') {
         result = Number(values[id]?.current);
       } else if (element.type === 'number') {
@@ -764,6 +833,67 @@ export function evaluateSheet(schema, values, activeStates = []) {
       resolving.delete(reference);
     }
   }
+
+  // --- Agrégats de table utilisables dans les formules -----------------------
+  // Résout une référence « table.colonne » en sa colonne et les lignes de la table.
+  const aggregateColumn = (reference) => {
+    const [tableId, columnId] = String(reference).split('.');
+    const table = elements.get(tableId);
+    if (!table || table.type !== 'table' || !columnId) {
+      const error = new Error(`Référence d'agrégation invalide « ${reference} » (table.colonne attendue)`);
+      error.status = 400;
+      throw error;
+    }
+    const column = table.columns.find((entry) => entry.id === columnId);
+    if (!column) {
+      const error = new Error(`Colonne inconnue « ${columnId} » dans la table « ${tableId} »`);
+      error.status = 400;
+      throw error;
+    }
+    return { column, rows: Array.isArray(values[tableId]) ? values[tableId] : [] };
+  };
+
+  // Valeur numérique d'une cellule : un select à optionsFrom résout l'élément
+  // visé indirectement (avec les modificateurs des états actifs).
+  const aggregateCellValue = (reference, row) => {
+    const { column } = aggregateColumn(reference);
+    const cellValue = hasOwn(row, column.id) ? row[column.id] : column.default;
+    if (column.type === 'select' && column.optionsFrom && typeof cellValue === 'string') {
+      if (!elements.has(cellValue)) {
+        const error = new Error(`Élément inconnu « ${cellValue} » référencé par « ${reference} »`);
+        error.status = 400;
+        throw error;
+      }
+      return resolve(cellValue);
+    }
+    if (typeof cellValue === 'number' && Number.isFinite(cellValue)) return cellValue;
+    if (typeof cellValue === 'boolean') return Number(cellValue);
+    const error = new Error(`Valeur non numérique pour « ${reference} »`);
+    error.status = 400;
+    throw error;
+  };
+
+  // Lignes dont la colonne de filtre est vraie (booléen true, nombre non nul).
+  const aggregateFilteredRows = (reference) => {
+    const { column, rows } = aggregateColumn(reference);
+    return rows.filter((row) => {
+      const cellValue = hasOwn(row, column.id) ? row[column.id] : column.default;
+      if (typeof cellValue === 'boolean') return cellValue;
+      if (typeof cellValue === 'number' && Number.isFinite(cellValue)) return cellValue !== 0;
+      const error = new Error(`Colonne de filtre « ${reference} » non booléenne ou numérique`);
+      error.status = 400;
+      throw error;
+    });
+  };
+
+  const aggregateFunctions = Object.fromEntries(Object.entries(TABLE_AGGREGATES).map(([name, definition]) => [name, (references) => {
+    if (references.length !== definition.arity) {
+      const error = new Error(`${name} attend ${definition.arity} argument(s)`);
+      error.status = 400;
+      throw error;
+    }
+    return definition.apply(references, { filteredRows: aggregateFilteredRows, cellValue: aggregateCellValue });
+  }]));
 
   const computed = {};
   const resources = {};
