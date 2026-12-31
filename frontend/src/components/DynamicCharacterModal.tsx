@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Dices, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Check, Dices, Plus, Trash2 } from 'lucide-react';
 import {
   evaluateSheet, resolveRollExpression, validateSheetValues,
 } from '../../../shared/characterSheet.js';
@@ -10,7 +10,7 @@ import type {
 import type { CharacterSheetSharedProps } from './characterSheetShared';
 import { ModalShell } from './ModalShell';
 import CharacterOwnerSelect from './CharacterOwnerSelect';
-import CharacterPopoutLink from './CharacterPopoutLink';
+import CharacterHeaderActions from './CharacterHeaderActions';
 
 interface DynamicCharacterModalProps extends CharacterSheetSharedProps {
   sheet: CharacterSheet;
@@ -222,7 +222,7 @@ export default function DynamicCharacterModal({
   };
 
   return <ModalShell title={displayName} eyebrow={character.templateName || sheet.name} onClose={busy ? () => undefined : onClose} wide
-    headerActions={roomId && mode === 'read' && !busy ? <CharacterPopoutLink roomId={roomId} characterId={character.id} onOpenError={onPopoutError} /> : undefined}>
+    headerActions={<CharacterHeaderActions characterId={character.id} roomId={roomId} mode={mode} canEdit={canEdit} busy={busy} onStartEdit={onStartEdit} onPopoutError={onPopoutError} />}>
     <div className="character-sheet dynamic-character-sheet">
       <div className="sheet-hero dynamic-sheet-hero">
         <img src={character.avatar} alt={displayName} />
@@ -236,16 +236,15 @@ export default function DynamicCharacterModal({
         <div className="dynamic-section-grid" style={{ gridTemplateColumns: `repeat(${section.columns}, minmax(0, 1fr))` }}>{section.elements.map((element) => renderElement(element, section))}</div>
       </section>)}</div>
       {error && <p className="dynamic-sheet-error" role="alert">{error}</p>}
-      <div className="sheet-note"><span>{mode === 'edit' ? 'MODE ÉDITION' : 'MODE LECTURE'}</span><p>{mode === 'edit' ? 'Enregistrez pour confirmer les modifications, ou annulez pour restaurer les valeurs affichées.' : canEdit ? 'Les ressources peuvent être modifiées avec les boutons − / +, sauvegardés immédiatement. Les autres champs se modifient en mode édition.' : 'Vous n’êtes pas associé à ce personnage : aucune modification n’est autorisée.'}</p></div>
+      {!canEdit && mode === 'read' && <div className="sheet-note"><p>Vous n’êtes pas associé à ce personnage : aucune modification n’est autorisée.</p></div>}
     </div>
     <footer className="modal-footer">
       {mode === 'edit' ? <>
         <button type="button" className="text-button" disabled={saving} onClick={cancelEdit}>Annuler</button>
         <button type="button" className="primary-button" disabled={saving || Boolean(evaluation.error)} onClick={save}><Check size={15} />{saving ? 'Enregistrement…' : 'Enregistrer les modifications'}</button>
       </> : <>
-        <span className="character-mode-hint">{canEdit ? 'Ressources : − / +' : 'Lecture seule'}</span>
+        <span />
         <button type="button" className="text-button" onClick={onClose}>Fermer</button>
-        {canEdit && <button type="button" className="primary-button" disabled={busy} onClick={onStartEdit}><Pencil size={14} />Modifier la fiche</button>}
       </>}
     </footer>
   </ModalShell>;

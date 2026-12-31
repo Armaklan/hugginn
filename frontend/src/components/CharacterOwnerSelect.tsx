@@ -28,7 +28,6 @@ export default function CharacterOwnerSelect({ character, users, loading = false
     </select>
     {loading && <span className="character-owner-hint">Chargement des membres…</span>}
     {saving && <span className="character-owner-hint">Enregistrement…</span>}
-    {!loading && !saving && !error && <span className="character-owner-hint">Tous les membres de la campagne, connectés ou non.</span>}
     {error && <p className="dynamic-sheet-error" role="alert">{error}</p>}
   </div>;
 }

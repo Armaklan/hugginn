@@ -209,7 +209,6 @@ export default function CharacterPopoutPage({ roomId, characterId, user }: {
   return <div className="character-popout-page">
     <header className="character-popout-toolbar">
       <div><span className="eyebrow">HUGGINN · FICHE DÉTACHÉE</span><strong>{room.name}</strong></div>
-      <span className={`character-popout-connection${connected ? ' online' : ''}`}><i />{connected ? 'Synchronisé en temps réel' : 'Reconnexion…'}</span>
     </header>
     <CharacterModal
       character={character}

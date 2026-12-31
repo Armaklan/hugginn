@@ -4,7 +4,9 @@ import { AlertCircle, Check, Dices, Grid3X3, Hand, Image, Maximize2, Minus, Mous
 import Board from './components/Board';
 import DiceThrowLayer from './components/DiceThrowLayer';
 import GameRail, { type RailPanel } from './components/GameRail';
-import SearchPalette, { type SearchResult } from './components/SearchPalette';
+import SearchPalette from './components/SearchPalette';
+import { buildSearchResults, parseSearchCommand, type SearchCommand, type SearchResult } from './search';
+import { panelForShortcut } from './panelShortcuts';
 import { CharacterModal, ElementModal, InviteModal, LibraryModal, type LibraryAsset } from './components/Modals';
 import CharacterCreateModal from './components/CharacterCreateModal';
 import SceneModal from './components/SceneModal';
@@ -14,7 +16,7 @@ import { isValidDiceColor } from './diceColors';
 import { createDemoRoom } from './demo';
 import { resolveInit } from './sceneSync';
 import { expandBoardForElement, expandBoardForElements } from './boardGeometry';
-import type { BoardElement, Camera, Character, CharacterTemplate, ChatMessage, DiceRoll, JournalNote, Presence, RoomState, Tool, ToastMessage, User } from './types';
+import type { BoardCenterRequest, BoardElement, Camera, Character, CharacterTemplate, ChatMessage, DiceRoll, JournalNote, Presence, RoomState, Tool, ToastMessage, User } from './types';
 import './styles.css';
 
 type ModalType = 'invite' | 'library' | 'character' | 'character-create' | 'element' | null;
@@ -41,7 +43,8 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   roomRef.current = room;
   const [tool, setTool] = useState<Tool>('select');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [activePanel, setActivePanel] = useState<RailPanel | null>(null);
+  const [openPanels, setOpenPanels] = useState<RailPanel[]>([]);
+  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalType>(null);
   const [sceneModal, setSceneModal] = useState<{ mode: 'create' } | { mode: 'edit'; sceneId: string } | null>(null);
   const [activeCharacterId, setActiveCharacterId] = useState<string | null>(null);
@@ -58,6 +61,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const [self, setSelf] = useState<Presence | null>(null);
   const [camera, setCamera] = useState<Camera>({ x: 30, y: 25, scale: 0.65 });
   const [fitSignal, setFitSignal] = useState(0);
+  const [centerRequest, setCenterRequest] = useState<BoardCenterRequest | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [throwQueue, setThrowQueue] = useState<DiceRoll[]>([]);
   const [unreadRolls, setUnreadRolls] = useState(0);
@@ -72,8 +76,8 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const futureRef = useRef<BoardElement[][]>([]);
   const lastRollIdRef = useRef<string | null>(null);
   const lastMessageIdRef = useRef<string | null>(null);
-  const activePanelRef = useRef<RailPanel | null>(null);
-  activePanelRef.current = activePanel;
+  const openPanelsRef = useRef<RailPanel[]>([]);
+  openPanelsRef.current = openPanels;
   const selfRef = useRef<Presence | null>(null);
   selfRef.current = self;
   const cursorLastRef = useRef(0);
@@ -89,12 +93,26 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     setThrowQueue((current) => [...current.slice(-4), diceRoll]);
   }, []);
 
-  // Ouvrir un panel marque ses notifications comme lues.
-  const handlePanel = useCallback((panel: RailPanel | null) => {
-    setActivePanel(panel);
+  // Ouvrir un panel marque ses notifications comme lues sans fermer les autres.
+  const openPanel = useCallback((panel: RailPanel) => {
+    setOpenPanels((current) => current.includes(panel) ? current : [...current, panel]);
     if (panel === 'dice') setUnreadRolls(0);
     if (panel === 'chat') setUnreadMessages(0);
   }, []);
+
+  const handlePanel = useCallback((panel: RailPanel | null) => {
+    if (panel === null) {
+      setOpenPanels([]);
+      setSelectedNoteId(null);
+      return;
+    }
+    if (openPanelsRef.current.includes(panel)) {
+      setOpenPanels((current) => current.filter((id) => id !== panel));
+      if (panel === 'journal') setSelectedNoteId(null);
+      return;
+    }
+    openPanel(panel);
+  }, [openPanel]);
 
   const send = useCallback((payload: Record<string, unknown>) => {
     const socket = wsRef.current;
@@ -115,6 +133,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       setActiveCharacterId(null);
       setModal(null);
       setSceneModal(null);
+      setCenterRequest(null);
       setPresence([]);
       setSelf((current) => current ? { ...current, sceneId: next.sceneId, cursor: null } : current);
       setFitSignal((value) => value + 1);
@@ -167,7 +186,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
               notify(latestRoll.author + ' a obtenu ' + latestRoll.total + ' · ' + latestRoll.formula, 'success');
               enqueueThrow(latestRoll);
               // Badge « non lu » sur l'icône dés : panel fermé et jet d'un autre joueur.
-              if (activePanelRef.current !== 'dice' && latestRoll.author !== (selfRef.current?.name || user.displayName)) {
+              if (!openPanelsRef.current.includes('dice') && latestRoll.author !== (selfRef.current?.name || user.displayName)) {
                 setUnreadRolls((count) => count + 1);
               }
             }
@@ -176,7 +195,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
           if (latestMessage && latestMessage.id !== lastMessageIdRef.current) {
             lastMessageIdRef.current = latestMessage.id;
             // Badge « non lu » sur l'icône chat : panel fermé et message d'un autre.
-            if (roomRef.current && activePanelRef.current !== 'chat' && latestMessage.author !== (selfRef.current?.name || user.displayName)) {
+            if (roomRef.current && !openPanelsRef.current.includes('chat') && latestMessage.author !== (selfRef.current?.name || user.displayName)) {
               setUnreadMessages((count) => count + 1);
             }
           }
@@ -566,12 +585,41 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   }, [refreshCharacterTemplates]);
   const openElement = useCallback((id: string) => { setSelectedId(id); setEditingElementId(id); setModal('element'); }, []);
   const closeElementEditor = useCallback(() => { setModal(null); setEditingElementId(null); }, []);
+  const centerOnElement = useCallback((elementId: string) => {
+    const sceneId = roomRef.current?.sceneId;
+    if (sceneId) setCenterRequest({ elementId, sceneId });
+  }, []);
+  const openJournalNote = useCallback((id: string) => {
+    setSelectedNoteId(id);
+    openPanel('journal');
+  }, [openPanel]);
   const closeSearch = useCallback(() => { setSearchOpen(false); setSearchQuery(''); }, []);
   const selectSearchResult = useCallback((result: SearchResult) => {
-    if (result.kind === 'character') openCharacter(result.id);
-    else setSelectedId(result.id);
+    if (result.kind === 'panel' && result.panelId) handlePanel(result.panelId);
+    else if (result.kind === 'character') openCharacter(result.id);
+    else if (result.kind === 'element') {
+      setSelectedId(result.id);
+      centerOnElement(result.id);
+    }
+    else if (result.kind === 'scene') {
+      if (result.action === 'activate') void handleActivateScene(result.id);
+      else joinScene(result.id);
+    } else if (result.kind === 'journal') openJournalNote(result.id);
     closeSearch();
-  }, [openCharacter, closeSearch]);
+  }, [handlePanel, openCharacter, centerOnElement, joinScene, handleActivateScene, openJournalNote, closeSearch]);
+  const runSearchCommand = useCallback((command: SearchCommand) => {
+    if (!command.valid) return;
+    // Réutiliser les actions des panneaux conserve les replis HTTP, les erreurs
+    // et l'animation 3D ; ouvrir le panel ne ferme aucun autre panel.
+    if (command.kind === 'msg') {
+      sendChat(command.value);
+      openPanel('chat');
+    } else {
+      roll(command.value);
+      openPanel('dice');
+    }
+    closeSearch();
+  }, [sendChat, roll, openPanel, closeSearch]);
   const zoomBy = (factor: number) => setCamera((current) => ({ ...current, scale: clamp(current.scale * factor, 0.05, 4) }));
 
   useEffect(() => {
@@ -581,6 +629,15 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         event.preventDefault();
         setSearchOpen((open) => !open);
         setSearchQuery('');
+        return;
+      }
+      const shortcutPanel = panelForShortcut(event.key) ?? panelForShortcut(event.code);
+      if (shortcutPanel) {
+        event.preventDefault();
+        if (!event.repeat) {
+          handlePanel(shortcutPanel);
+          if (searchOpen) closeSearch();
+        }
         return;
       }
       if (event.key === 'Escape' && searchOpen) { closeSearch(); return; }
@@ -594,7 +651,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       if (nextTool) { setTool(nextTool); if (nextTool === 'image') setModal('library'); }
     };
     window.addEventListener('keydown', handler); return () => window.removeEventListener('keydown', handler);
-  }, [selectedId, deleteElement, undo, redo, modal, searchOpen, closeSearch]);
+  }, [selectedId, deleteElement, undo, redo, modal, searchOpen, closeSearch, handlePanel]);
 
   if (!room) return <div className="app-loading"><div className="loading-brand"><span>◆</span><h1>HUGGINN</h1></div><p>Ouverture de votre table…</p><div className="loading-line"><span /></div></div>;
 
@@ -602,18 +659,15 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const editingElement = room.elements.find((element) => element.id === editingElementId);
   const activeCharacter = room.characters.find((character) => character.id === activeCharacterId);
   const editingScene = sceneModal?.mode === 'edit' ? room.scenes.find((scene) => scene.id === sceneModal.sceneId) : null;
-  const normalizedSearch = searchQuery.toLowerCase().trim();
-  const searchResults: SearchResult[] = normalizedSearch ? [
-    ...room.characters.filter((character) => (character.name + ' ' + character.class).toLowerCase().includes(normalizedSearch)).map((character) => ({ id: character.id, kind: 'character' as const, title: character.name, subtitle: character.class, avatar: character.avatar })),
-    ...room.elements.filter((element) => (String(element.data.label || '') + ' ' + String(element.data.text || '') + ' ' + element.type).toLowerCase().includes(normalizedSearch)).map((element) => ({ id: element.id, kind: 'element' as const, title: String(element.data.label || element.data.text || element.type), subtitle: element.type, avatar: String(element.data.image || '/assets/chest.svg') })),
-  ].slice(0, 6) : [];
+  const searchCommand = parseSearchCommand(searchQuery);
+  const searchResults: SearchResult[] = buildSearchResults(room, searchQuery, user.role === 'admin', openPanels);
 
   return <div className="app-shell game-shell">
     <main className="main-shell game-main">
       <section className="board-column game-board-column">
         <div className="board-toolbar"><div className="tool-group"><ToolButton icon={MousePointer2} label="Sélection (V)" active={tool === 'select'} onClick={() => setTool('select')} /><ToolButton icon={Hand} label="Déplacer la vue (H)" active={tool === 'pan'} onClick={() => setTool('pan')} /><span className="toolbar-divider" /><ToolButton icon={Pencil} label="Dessiner (D)" active={tool === 'draw'} onClick={() => setTool('draw')} /><ToolButton icon={Square} label="Forme (R)" active={tool === 'shape'} onClick={() => setTool('shape')} /><ToolButton icon={StickyNote} label="Note (N)" active={tool === 'note'} onClick={() => setTool('note')} /><ToolButton icon={Type} label="Texte (T)" active={tool === 'text'} onClick={() => setTool('text')} /><ToolButton icon={Image} label="Image / bibliothèque (I)" active={tool === 'image'} onClick={() => { setTool('image'); setModal('library'); }} /><span className="toolbar-divider" /><ToolButton icon={Trash2} label="Supprimer la sélection (Suppr)" disabled={!selectedId} onClick={() => selectedId && deleteElement(selectedId)} /></div><div className="tool-group toolbar-right"><ToolButton icon={Undo2} label="Annuler (Ctrl+Z)" onClick={undo} /><ToolButton icon={Redo2} label="Rétablir (Ctrl+Maj+Z)" onClick={redo} /><span className="toolbar-divider" /><ToolButton icon={Grid3X3} label="Afficher ou masquer la grille" active={room.board.gridVisible} onClick={() => updateBoard({ gridVisible: !room.board.gridVisible })} /><ToolButton icon={Maximize2} label="Ajuster la carte à l’écran" onClick={() => setFitSignal((value) => value + 1)} /></div></div>
-        <Board key={room.sceneId || 'no-scene'} room={room} tool={tool} onToolChange={setTool} selectedId={selectedId} onSelect={setSelectedId} camera={camera} onCameraChange={setCamera} fitSignal={fitSignal} presence={presence} self={self} onAddElement={addElement} onUpdateElement={updateElement} onEditElement={openElement} onOpenLibrary={() => setModal('library')} onDropFiles={handleFiles} onDropAsset={(asset, point) => addAsset({ id: makeId(), name: asset.label || 'Élément importé', src: asset.src, kind: asset.kind === 'token' || asset.type === 'token' ? 'token' : 'image', label: asset.label, color: asset.color }, point)} onCursor={handleCursor} onNotify={notify} />
-        <div className="board-statusbar"><div><span className={'status-dot ' + (connected ? 'online' : '')} /><span>{connected ? 'Synchronisé en temps réel' : 'Mode hors ligne'}</span><i /><span>{room.elements.length} éléments</span><i /><span>Grille {room.board.gridSize} px</span><i /><span>{room.scene}</span></div><div className="zoom-controls"><button onClick={() => zoomBy(0.85)} title="Zoom arrière"><Minus size={14} /></button><button className="zoom-value" onClick={() => setFitSignal((value) => value + 1)}>{Math.round(camera.scale * 100)}%</button><button onClick={() => zoomBy(1.18)} title="Zoom avant"><Plus size={14} /></button><span className="toolbar-divider" /><button onClick={() => setFitSignal((value) => value + 1)} title="Ajuster"><Maximize2 size={14} /></button></div></div>
+        <Board key={room.sceneId || 'no-scene'} room={room} tool={tool} onToolChange={setTool} selectedId={selectedId} onSelect={setSelectedId} camera={camera} onCameraChange={setCamera} fitSignal={fitSignal} centerRequest={centerRequest} presence={presence} self={self} onAddElement={addElement} onUpdateElement={updateElement} onEditElement={openElement} onOpenLibrary={() => setModal('library')} onDropFiles={handleFiles} onDropAsset={(asset, point) => addAsset({ id: makeId(), name: asset.label || 'Élément importé', src: asset.src, kind: asset.kind === 'token' || asset.type === 'token' ? 'token' : 'image', label: asset.label, color: asset.color }, point)} onCursor={handleCursor} onNotify={notify} />
+        <div className="board-statusbar"><div><span>{room.elements.length} éléments</span><i /><span>Grille {room.board.gridSize} px</span><i /><span>{room.scene}</span></div><div className="zoom-controls"><button onClick={() => zoomBy(0.85)} title="Zoom arrière"><Minus size={14} /></button><button className="zoom-value" onClick={() => setFitSignal((value) => value + 1)}>{Math.round(camera.scale * 100)}%</button><button onClick={() => zoomBy(1.18)} title="Zoom avant"><Plus size={14} /></button><span className="toolbar-divider" /><button onClick={() => setFitSignal((value) => value + 1)} title="Ajuster"><Maximize2 size={14} /></button></div></div>
       </section>
 
       {selectedElement && <div className="selection-float">
@@ -627,7 +681,8 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
 
       <GameRail
         room={room} user={user} presence={presence} self={self} connected={connected}
-        activePanel={activePanel} onPanel={handlePanel} unreadRolls={unreadRolls} unreadMessages={unreadMessages}
+        openPanels={openPanels} onPanel={handlePanel} unreadRolls={unreadRolls} unreadMessages={unreadMessages}
+        selectedNoteId={selectedNoteId} onSelectNote={setSelectedNoteId}
         onRoll={roll} onDiceColor={changeDiceColor} onSendMessage={sendChat} onOpenCharacter={openCharacter}
         onCreateCharacter={openCharacterCreate}
         onInvite={() => setModal('invite')}
@@ -645,7 +700,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         onExit={onExit} onAdmin={onAdmin}
       />
 
-      {searchOpen && <SearchPalette query={searchQuery} results={searchResults} onQuery={setSearchQuery} onClose={closeSearch} onSelect={selectSearchResult} />}
+      {searchOpen && <SearchPalette query={searchQuery} results={searchResults} command={searchCommand} onQuery={setSearchQuery} onClose={closeSearch} onSelect={selectSearchResult} onCommand={runSearchCommand} />}
     </main>
 
     {modal === 'invite' && <InviteModal room={room} onClose={() => setModal(null)} onNotify={notify} />}

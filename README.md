@@ -15,9 +15,24 @@ Table de jeu de rôle collaborative en temps réel. Le projet contient un **fron
 - Bibliothèque d’images et import par URL ou par fichier.
 - **Journal collaboratif enrichi** : les notes du panel Journal s’éditent avec **Crepe** (éditeur WYSIWYG Markdown de l’écosystème Milkdown). Plusieurs personnes peuvent éditer la même note **en même temps** — le contenu est synchronisé en direct via **Yjs** (canal WebSocket `/yjs/<noteId>`, authentifié comme `/ws`), curseurs distants compris, et l’état est persisté dans la salle. Le bouton **Détacher** ouvre un journal synchronisé dans une fenêtre déplaçable ou, avec Ctrl/Cmd+clic, dans un second onglet (`/campaign/<id>/journal/<noteId>`).
 - Présence des joueurs **dédoublonnée par compte** dans le panel Joueurs : plusieurs onglets ou popouts ne créent qu’une seule ligne. Le panel Personnages ne montre pas les connectés ; chat, lanceur de dés (`1d20`, `2d6+3`, etc.) et historique des jets restent disponibles.
-- Feuilles de personnage dynamiques définies par sections et éléments typés (texte, nombres, listes de valeurs, booléens, ressources calculées, tables), avec jets 3D liés aux attributs. **Mode lecture** avec ressources − / +, **mode édition** complet, et association `ownerId` : un joueur ne modifie que ses personnages, l'admin les gère tous. Les anciennes fiches numériques restent compatibles. Le bouton **Détacher** ouvre une fiche synchronisée dans une fenêtre déplaçable ou, avec Ctrl/Cmd+clic, dans un second onglet. Voir [`docs/character-sheets.md`](docs/character-sheets.md) et [`examples/fabula-ultima.json`](examples/fabula-ultima.json).
+- Feuilles de personnage dynamiques définies par sections et éléments typés (texte, nombres, listes de valeurs, booléens, ressources calculées, tables), avec jets 3D liés aux attributs. **Mode lecture** avec ressources − / +, **mode édition** complet, et association `ownerId` : un joueur ne modifie que ses personnages, l'admin les gère tous. Les anciennes fiches numériques restent compatibles. Le bouton **Éditer**, placé dans l’en-tête de la fiche, ouvre le mode édition. Le bouton **Détacher** ouvre une fiche synchronisée dans une fenêtre déplaçable ou, avec Ctrl/Cmd+clic, dans un second onglet. Voir [`docs/character-sheets.md`](docs/character-sheets.md) et [`examples/fabula-ultima.json`](examples/fabula-ultima.json).
 - Sauvegarde automatique de chaque salle sur le serveur ; l’état survit à un redémarrage.
 - API REST documentée pour lire et modifier une salle depuis l’extérieur.
+
+## Navigation et recherche
+
+Le rail latéral permet d’ouvrir **plusieurs panneaux simultanément** (chat, dés, personnages, journal, scènes et joueurs). Chaque panneau conserve sa position et sa taille, peut être déplacé ou redimensionné indépendamment, et passe au premier plan lorsqu’on l’utilise. Un clic sur son icône ou sur sa croix le replie sans fermer les autres.
+
+Les touches **F1 à F6** basculent respectivement **Chat**, **Tour à dés**, **Personnages**, **Journal**, **Scène** et **Joueurs**. Ces panels peuvent aussi être ouverts ou fermés depuis la palette de recherche.
+
+La palette **Ctrl+Espace** recherche les panels, les personnages, les éléments de la scène consultée, les scènes et les notes du journal. Sélectionner un élément, notamment une image, **centre le viewport sur cet élément sans modifier le zoom**. Une scène propose **Afficher** pour la consulter individuellement ; un administrateur dispose aussi de **Activer** pour la diffuser à toute la campagne (une scène privée doit d’abord être rendue publique).
+
+Dans la palette, **↑ / ↓** parcourt les propositions en ignorant celles qui sont désactivées, avec bouclage aux deux extrémités. **Entrée** valide la proposition active et **Échap** ferme la palette. Le focus reste dans le champ de recherche : les caractères saisis après une navigation prolongent la requête.
+
+Deux commandes rapides sont disponibles dans la palette :
+
+- `/msg votre message` envoie le message dans le chat et ouvre le panel Chat sans fermer les autres ;
+- `/roll 1d6` lance la formule avec le même chemin que le lanceur de dés, y compris le résultat partagé, les erreurs et l’animation 3D, puis ouvre le panel Dés.
 
 ## Démarrage local
 
@@ -253,6 +268,8 @@ Les images importées sont stockées en data URL dans l’élément, ce qui les 
 │   ├── src/auth.tsx       # contexte de session (jeton en localStorage)
 │   ├── src/router.ts      # routage /, /admin, campagnes et fiches détachées
 │   ├── src/HugginnApp.tsx # état et synchronisation client
+│   ├── src/search.ts      # recherche, scènes, journal et commandes /msg /roll
+│   ├── src/panelShortcuts.ts # raccourcis F1–F6 et métadonnées des panels
 │   ├── src/styles/        # design responsive
 │   └── public/            # carte et illustrations locales
 ├── shared/                # validation, valeurs typées et formules partagées API/frontend

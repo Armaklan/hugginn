@@ -139,7 +139,7 @@ Les références entre accolades sont résolues au moment du clic, y compris ave
 Chaque fiche s'ouvre en **mode lecture**. Le joueur associé et l'administrateur peuvent :
 
 - modifier les ressources avec les boutons **− / +**, sauvegardés immédiatement sans envoyer les autres champs ;
-- cliquer sur **Modifier la fiche** pour passer en mode édition, puis enregistrer ou annuler.
+- cliquer sur **Éditer** dans l’en-tête de la fiche pour passer en mode édition, puis enregistrer ou annuler.
 
 Un joueur non associé voit la fiche en lecture seule, sans contrôles de modification. Le serveur applique la même règle à REST et WebSocket : seul `ownerId` correspondant au compte courant, ou un administrateur, peut modifier la fiche.
 

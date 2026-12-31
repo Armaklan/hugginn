@@ -8,6 +8,7 @@
 .journal-editor-status.offline{color:#d47b6d}
 .journal-editor-status .spin{animation:character-sheet-spin 1s linear infinite}
 .journal-popout-link{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
+.journal-editor-toolbar .journal-popout-link{margin-left:auto}
 
 .journal-editor-root{display:flex;flex:1;flex-direction:column;min-height:180px;overflow:hidden;background:#11141b;border:1px solid #383b48;border-radius:6px}
 .journal-editor-root:focus-within{border-color:#8b6fc2}

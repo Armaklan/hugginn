@@ -59,10 +59,10 @@ const room = {
 };
 const user = { id: 'user-1', login: 'lea', displayName: 'Léa', role: 'user', campaignIds: ['aldor'], createdAt: '' };
 const noop = () => undefined;
-function rail(activePanel) {
+function rail(activePanel, openPanels) {
   return React.createElement(GameRail, {
     room, user, presence, self: secondTab, connected: true, unreadRolls: 0, unreadMessages: 0,
-    activePanel, onPanel: noop, onRoll: noop, onDiceColor: noop, onSendMessage: noop,
+    activePanel, openPanels, onPanel: noop, onRoll: noop, onDiceColor: noop, onSendMessage: noop,
     onOpenCharacter: noop, onCreateCharacter: noop, onInvite: noop, onSaveNote: noop, onDeleteNote: noop,
     onJoinScene: noop, onCreateScene: noop, onEditScene: noop, onActivateScene: noop,
     onSceneSettings: noop, onSearch: noop, onExit: noop,
@@ -109,4 +109,31 @@ test('le panel Personnages ne montre plus les joueurs connectés', () => {
   assert.equal(documentFragment.querySelector('.presence-summary'), null);
   assert.equal(text.includes('connecté'), false);
   assert.equal(text.includes('à la table'), false);
+});
+
+test('plusieurs panneaux restent ouverts simultanément et ont chacun leur état actif', () => {
+  const documentFragment = fragment(rail(null, ['chat', 'dice']));
+  const panels = [...documentFragment.querySelectorAll('.game-panel')];
+  assert.deepEqual(panels.map((panel) => panel.getAttribute('data-panel-id')), ['chat', 'dice']);
+  assert.equal(documentFragment.querySelectorAll('.game-rail-button.active').length, 2);
+  assert.ok(documentFragment.querySelector('.chat-panel'));
+  assert.ok(documentFragment.querySelector('.dice-section'));
+});
+
+test('les raccourcis F1 à F6 sont exposés dans le rail', () => {
+  const documentFragment = fragment(rail(null, []));
+  const shortcuts = [...documentFragment.querySelectorAll('.game-rail-button[aria-keyshortcuts]')]
+    .map((button) => button.getAttribute('aria-keyshortcuts'));
+  assert.deepEqual(shortcuts, ['F1', 'F2', 'F3', 'F4', 'F5', 'F6']);
+});
+
+test('les statuts et mentions purement informatifs sont retirés des panels', () => {
+  const players = fragment(rail('players'));
+  assert.equal(players.querySelector('.presence-summary'), null);
+  assert.equal(players.querySelector('.players-hint'), null);
+  assert.equal(players.documentElement.textContent.includes('En direct'), false);
+
+  const dice = fragment(rail('dice'));
+  assert.equal(dice.querySelector('.panel-footnote'), null);
+  assert.equal(dice.documentElement.textContent.includes('Les jets sont visibles'), false);
 });

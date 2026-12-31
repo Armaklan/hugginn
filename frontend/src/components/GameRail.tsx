@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { BookOpen, Dices, History, LogOut, Map, MessageSquare, RotateCcw, Search, Send, Shield, Sparkles, UserPlus, Users, UsersRound, X, ChevronRight } from 'lucide-react';
+import { BookOpen, Dices, History, LogOut, Map as MapIcon, MessageSquare, RotateCcw, Search, Send, Shield, Sparkles, UserPlus, Users, UsersRound, X, ChevronRight } from 'lucide-react';
 import type { Character, DiceRoll, JournalNote, Presence, RoomState, User } from '../types';
 import type { NotePayload } from '../api';
 import { contrastTextColor, DICE_COLORS, GM_DICE_COLOR } from '../diceColors';
 import { clampPanelRect, loadPanelLayouts, movePanelRect, resizePanelRect, savePanelLayouts, type PanelId, type PanelLayoutMap, type PanelRect } from '../panelLayout';
+import { PANEL_SHORTCUTS, shortcutForPanel } from '../panelShortcuts';
 import { deduplicatePresence, presenceAccountKey } from '../presence';
 import ScenePanel from './ScenePanel';
 import JournalPanel from './JournalPanel';
@@ -27,10 +28,14 @@ interface GameRailProps {
   user: User;
   presence: Presence[];
   self: Presence | null;
+  /** Conservé pour les appellants existants ; le statut textuel n’est plus affiché. */
   connected: boolean;
   unreadRolls: number;
   unreadMessages: number;
-  activePanel: RailPanel | null;
+  /** Ancienne API à panneau unique, conservée pour les consommateurs existants. */
+  activePanel?: RailPanel | null;
+  /** Panneaux ouverts simultanément ; sa présence active le mode multi-panneaux. */
+  openPanels?: RailPanel[];
   onPanel: (panel: RailPanel | null) => void;
   onRoll: (formula: string) => void;
   onDiceColor: (targetUserId: string | null, color: string) => void;
@@ -41,6 +46,8 @@ interface GameRailProps {
   onSaveNote: (note: NotePayload) => void;
   onDeleteNote: (id: string) => void;
   onCreateNote: () => Promise<JournalNote>;
+  selectedNoteId?: string | null;
+  onSelectNote?: (id: string | null) => void;
   onNotify?: (message: string) => void;
   onJoinScene: (sceneId: string) => void;
   onCreateScene: () => void;
@@ -67,14 +74,19 @@ function rollDetail(roll: DiceRoll): string {
   return `[${roll.results.join(', ')}]${roll.modifier ? ` ${roll.modifier > 0 ? '+' : ''}${roll.modifier}` : ''}`;
 }
 
-const tabs: { id: RailPanel; label: string; icon: LucideIcon }[] = [
-  { id: 'chat', label: 'Chat', icon: MessageSquare },
-  { id: 'dice', label: 'Tour à dés', icon: Dices },
-  { id: 'characters', label: 'Personnages', icon: Users },
-  { id: 'journal', label: 'Journal', icon: BookOpen },
-  { id: 'scenes', label: 'Scène', icon: Map },
-  { id: 'players', label: 'Joueurs', icon: UsersRound },
-];
+const tabIcons: Record<RailPanel, LucideIcon> = {
+  chat: MessageSquare,
+  dice: Dices,
+  characters: Users,
+  journal: BookOpen,
+  scenes: MapIcon,
+  players: UsersRound,
+};
+const tabs: { id: RailPanel; label: string; icon: LucideIcon }[] = PANEL_SHORTCUTS.map(({ panel, label }) => ({
+  id: panel,
+  label,
+  icon: tabIcons[panel],
+}));
 
 function CharacterRow({ character, onOpen }: { character: Character; onOpen: () => void }) {
   const hpPercent = character.maxHp > 0 ? Math.max(0, Math.min(100, (character.hp / character.maxHp) * 100)) : 0;
@@ -113,7 +125,6 @@ function DicePanel({ room, onRoll }: { room: RoomState; onRoll: (formula: string
       {!showHistory && previousRolls.length > 0 && <div className="roll-history roll-history-recent">{previousRolls.map(renderRollRow)}</div>}
       {showHistory && <div className="roll-history">{recentRolls.slice(0, 12).map(renderRollRow)}{room.rolls.length === 0 && <p className="empty-copy">Aucun jet pour le moment.</p>}</div>}
     </section>
-    <div className="panel-footnote"><span className="status-dot online" />Les jets sont visibles par toute la table</div>
   </div>;
 }
 
@@ -127,12 +138,11 @@ function CharactersPanel({ room, onOpenCharacter, onCreateCharacter }: { room: R
   </div>;
 }
 
-function PlayersPanel({ room, presence, self, connected, user, onInvite, onDiceColor }: { room: RoomState; presence: Presence[]; self: Presence | null; connected: boolean; user: User; onInvite: () => void; onDiceColor: (targetUserId: string | null, color: string) => void }) {
+function PlayersPanel({ presence, self, user, onInvite, onDiceColor }: { presence: Presence[]; self: Presence | null; user: User; onInvite: () => void; onDiceColor: (targetUserId: string | null, color: string) => void }) {
   const [pickerId, setPickerId] = useState<string | null>(null);
   return <div className="right-panel-scroll">
     <section className="panel-section">
       <div className="panel-heading"><span>JOUEURS CONNECTÉS <b>{presence.length}</b></span></div>
-      <div className="presence-summary"><span><i className={`status-dot ${connected ? 'online' : ''}`} />{connected ? 'En direct' : 'Hors ligne'}</span></div>
       <div className="players-list">
         {presence.map((player) => {
           const isSelf = Boolean(self && (player.id === self.id || Boolean(player.userId && player.userId === self.userId)));
@@ -168,21 +178,28 @@ function PlayersPanel({ room, presence, self, connected, user, onInvite, onDiceC
         {presence.length === 0 && <p className="empty-copy">Personne d'autre n'est connecté pour le moment.</p>}
       </div>
       <button className="primary-button players-invite" onClick={onInvite}><UserPlus size={15} />Inviter des joueurs</button>
-      <p className="players-hint">{room.name} · {room.characters.length} personnage{room.characters.length > 1 ? 's' : ''} dans la campagne</p>
     </section>
   </div>;
 }
 
-export default function GameRail({ room, user, presence, self, connected, unreadRolls, unreadMessages, activePanel, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, onInvite, onSaveNote, onDeleteNote, onCreateNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onSceneSettings, onSearch, onExit, onAdmin }: GameRailProps) {
-  const activeTab = tabs.find((tab) => tab.id === activePanel) || null;
+export default function GameRail({ room, user, presence, self, unreadRolls, unreadMessages, activePanel, openPanels, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, onInvite, onSaveNote, onDeleteNote, onCreateNote, selectedNoteId, onSelectNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onSceneSettings, onSearch, onExit, onAdmin }: GameRailProps) {
+  const visiblePanelIds = openPanels ?? (activePanel ? [activePanel] : []);
+  const visibleTabs = visiblePanelIds.flatMap((id) => {
+    const tab = tabs.find((entry) => entry.id === id);
+    return tab ? [tab] : [];
+  });
+  const multiPanel = openPanels !== undefined;
   const visiblePresence = deduplicatePresence(presence, self);
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  const panelRef = useRef<HTMLElement | null>(null);
+  const panelRefs = useRef(new Map<PanelId, HTMLElement>());
   const sessionRef = useRef<DragSession | null>(null);
-  const [dragging, setDragging] = useState(false);
+  const [draggingPanel, setDraggingPanel] = useState<PanelId | null>(null);
+  const [frontPanel, setFrontPanel] = useState<PanelId | null>(null);
   const [layouts, setLayouts] = useState<PanelLayoutMap>(() =>
     loadPanelLayouts(typeof localStorage === 'undefined' ? { getItem: () => null } : localStorage, user.id));
-  const customRect = activePanel ? layouts[activePanel] : undefined;
+  const effectiveFrontPanel = frontPanel && visiblePanelIds.includes(frontPanel)
+    ? frontPanel
+    : visiblePanelIds[visiblePanelIds.length - 1] || null;
 
   useEffect(() => {
     if (typeof localStorage !== 'undefined') savePanelLayouts(localStorage, user.id, layouts);
@@ -190,11 +207,11 @@ export default function GameRail({ room, user, presence, self, connected, unread
 
   // Pendant un glissement, ne pas sélectionner le texte de l'interface.
   useEffect(() => {
-    if (!dragging) return;
+    if (!draggingPanel) return;
     const previous = document.body.style.userSelect;
     document.body.style.userSelect = 'none';
     return () => { document.body.style.userSelect = previous; };
-  }, [dragging]);
+  }, [draggingPanel]);
 
   useEffect(() => {
     const onMove = (event: PointerEvent) => {
@@ -208,7 +225,7 @@ export default function GameRail({ room, user, presence, self, connected, unread
       setLayouts((current) => ({ ...current, [session.panelId]: next }));
     };
     const onUp = (event: PointerEvent) => {
-      if (sessionRef.current?.pointerId === event.pointerId) { sessionRef.current = null; setDragging(false); }
+      if (sessionRef.current?.pointerId === event.pointerId) { sessionRef.current = null; setDraggingPanel(null); }
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
@@ -223,22 +240,27 @@ export default function GameRail({ room, user, presence, self, connected, unread
   // Une position sauvegardée sur un grand écran est ramenée dans la fenêtre
   // lorsqu'elle est plus petite (ou après un redimensionnement).
   useEffect(() => {
-    if (!activePanel) return;
+    if (!visiblePanelIds.length) return;
     const wrap = wrapRef.current;
     if (!wrap) return;
     const box = wrap.getBoundingClientRect();
     setLayouts((current) => {
-      const rect = current[activePanel];
-      if (!rect) return current;
-      const clamped = clampPanelRect(rect, box.width, box.height);
-      return clamped.x === rect.x && clamped.y === rect.y && clamped.width === rect.width && clamped.height === rect.height
-        ? current : { ...current, [activePanel]: clamped };
+      let next = current;
+      for (const panelId of visiblePanelIds) {
+        const rect = current[panelId];
+        if (!rect) continue;
+        const clamped = clampPanelRect(rect, box.width, box.height);
+        if (clamped.x === rect.x && clamped.y === rect.y && clamped.width === rect.width && clamped.height === rect.height) continue;
+        if (next === current) next = { ...current };
+        next[panelId] = clamped;
+      }
+      return next;
     });
-  }, [activePanel]);
+  }, [openPanels, activePanel]);
 
   const beginSession = (mode: 'move' | 'resize', panelId: PanelId, event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0 || sessionRef.current) return;
-    const panel = panelRef.current;
+    const panel = panelRefs.current.get(panelId);
     const wrap = wrapRef.current;
     if (!panel || !wrap) return;
     const panelBox = panel.getBoundingClientRect();
@@ -249,7 +271,8 @@ export default function GameRail({ room, user, presence, self, connected, unread
       rect: { x: panelBox.left - wrapBox.left, y: panelBox.top - wrapBox.top, width: panelBox.width, height: panelBox.height },
       containerWidth: wrapBox.width, containerHeight: wrapBox.height,
     };
-    setDragging(true);
+    setDraggingPanel(panelId);
+    setFrontPanel(panelId);
     event.preventDefault();
     // Capture le pointeur : le glissement continue même hors du panneau ou de la fenêtre.
     try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* pointeur déjà relâché */ }
@@ -261,49 +284,75 @@ export default function GameRail({ room, user, presence, self, connected, unread
     return next;
   });
 
+  const requestToggle = (panelId: RailPanel) => {
+    setFrontPanel(panelId);
+    onPanel(multiPanel ? panelId : activePanel === panelId ? null : panelId);
+  };
+  const requestClose = (panelId: RailPanel) => onPanel(multiPanel ? panelId : null);
+  const panelStyle = (panelId: PanelId, index: number): CSSProperties => {
+    const rect = layouts[panelId];
+    const zIndex = effectiveFrontPanel === panelId ? 55 : 40 + index;
+    if (rect) return { left: rect.x, top: rect.y, width: rect.width, height: rect.height, right: 'auto', bottom: 'auto', zIndex };
+    return {
+      '--panel-offset': `${index * 44}px`,
+      '--panel-offset-mobile': `${Math.min(index, 2) * 20}px`,
+      zIndex,
+    } as CSSProperties;
+  };
+
   return <div className="game-rail-wrap" ref={wrapRef}>
-    {activeTab && <section
-      ref={panelRef}
-      className={'game-panel' + (dragging ? ' dragging' : '') + (customRect ? ' customized' : '')}
-      style={customRect ? { left: customRect.x, top: customRect.y, width: customRect.width, height: customRect.height, right: 'auto', bottom: 'auto' } : undefined}
-      aria-label={activeTab.label}
-    >
-      <header
-        className="game-panel-header"
-        title="Glisser pour déplacer le panneau"
-        onPointerDown={(event) => {
-          if ((event.target as HTMLElement).closest('button')) return;
-          beginSession('move', activeTab.id, event);
+    {visibleTabs.map((tab, index) => {
+      const customRect = layouts[tab.id];
+      return <section
+        key={tab.id}
+        ref={(node) => {
+          if (node) panelRefs.current.set(tab.id, node);
+          else panelRefs.current.delete(tab.id);
         }}
+        className={'game-panel' + (draggingPanel === tab.id ? ' dragging' : '') + (customRect ? ' customized' : '') + (effectiveFrontPanel === tab.id ? ' front' : '')}
+        style={panelStyle(tab.id, index)}
+        aria-label={tab.label}
+        data-panel-id={tab.id}
+        onPointerDown={() => setFrontPanel(tab.id)}
       >
-        <activeTab.icon size={15} />
-        <strong>{activeTab.label}</strong>
-        {activeTab.id === 'chat' && <span className="tab-badge">{room.messages.length}</span>}
-        {customRect && <button className="icon-button tiny" title="Réinitialiser la position et la taille" onClick={() => resetLayout(activeTab.id)}><RotateCcw size={14} /></button>}
-        <button className="icon-button tiny game-panel-close" title="Replier le panneau" onClick={() => onPanel(null)}><X size={15} /></button>
-      </header>
-      <div className="game-panel-body">
-        {activeTab.id === 'chat' && <ChatPanel room={room} onSendMessage={onSendMessage} />}
-        {activeTab.id === 'dice' && <DicePanel room={room} onRoll={onRoll} />}
-        {activeTab.id === 'characters' && <CharactersPanel room={room} onOpenCharacter={onOpenCharacter} onCreateCharacter={onCreateCharacter} />}
-        {activeTab.id === 'journal' && <JournalPanel roomId={room.id} notes={room.notes ?? []} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onCreateNote={onCreateNote} onSave={onSaveNote} onDelete={onDeleteNote} onNotify={onNotify} />}
-        {activeTab.id === 'scenes' && <ScenePanel room={room} user={user} presence={visiblePresence} onJoinScene={onJoinScene} onCreateScene={onCreateScene} onEditScene={onEditScene} onActivateScene={onActivateScene} onSceneSettings={onSceneSettings} />}
-        {activeTab.id === 'players' && <PlayersPanel room={room} presence={visiblePresence} self={self} connected={connected} user={user} onInvite={onInvite} onDiceColor={onDiceColor} />}
-      </div>
-      <div
-        className="game-panel-resize"
-        title="Glisser pour redimensionner"
-        onPointerDown={(event) => { event.stopPropagation(); beginSession('resize', activeTab.id, event); }}
-      />
-    </section>}
+        <header
+          className="game-panel-header"
+          title="Glisser pour déplacer le panneau"
+          onPointerDown={(event) => {
+            if ((event.target as HTMLElement).closest('button')) return;
+            beginSession('move', tab.id, event);
+          }}
+        >
+          <tab.icon size={15} />
+          <strong>{tab.label}</strong>
+          {tab.id === 'chat' && <span className="tab-badge">{room.messages.length}</span>}
+          {customRect && <button className="icon-button tiny" title="Réinitialiser la position et la taille" onClick={() => resetLayout(tab.id)}><RotateCcw size={14} /></button>}
+          <button className="icon-button tiny game-panel-close" title="Replier le panneau" onClick={() => requestClose(tab.id)}><X size={15} /></button>
+        </header>
+        <div className="game-panel-body">
+          {tab.id === 'chat' && <ChatPanel room={room} onSendMessage={onSendMessage} />}
+          {tab.id === 'dice' && <DicePanel room={room} onRoll={onRoll} />}
+          {tab.id === 'characters' && <CharactersPanel room={room} onOpenCharacter={onOpenCharacter} onCreateCharacter={onCreateCharacter} />}
+          {tab.id === 'journal' && <JournalPanel roomId={room.id} notes={room.notes ?? []} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onCreateNote={onCreateNote} onSave={onSaveNote} onDelete={onDeleteNote} selectedNoteId={selectedNoteId} onSelectNote={onSelectNote} onNotify={onNotify} />}
+          {tab.id === 'scenes' && <ScenePanel room={room} user={user} presence={visiblePresence} onJoinScene={onJoinScene} onCreateScene={onCreateScene} onEditScene={onEditScene} onActivateScene={onActivateScene} onSceneSettings={onSceneSettings} />}
+          {tab.id === 'players' && <PlayersPanel presence={visiblePresence} self={self} user={user} onInvite={onInvite} onDiceColor={onDiceColor} />}
+        </div>
+        <div
+          className="game-panel-resize"
+          title="Glisser pour redimensionner"
+          onPointerDown={(event) => { event.stopPropagation(); beginSession('resize', tab.id, event); }}
+        />
+      </section>;
+    })}
     <nav className="game-rail" aria-label="Menu de la table">
       {tabs.map((tab) => <button
         key={tab.id}
-        className={'game-rail-button ' + (activePanel === tab.id ? 'active' : '')}
-        title={tab.label}
+        className={'game-rail-button ' + (visiblePanelIds.includes(tab.id) ? 'active' : '')}
+        title={`${tab.label} (${shortcutForPanel(tab.id)})`}
         aria-label={tab.label}
-        aria-pressed={activePanel === tab.id}
-        onClick={() => onPanel(activePanel === tab.id ? null : tab.id)}
+        aria-keyshortcuts={shortcutForPanel(tab.id)}
+        aria-pressed={visiblePanelIds.includes(tab.id)}
+        onClick={() => requestToggle(tab.id)}
       >
         <tab.icon size={19} strokeWidth={1.8} />
         {tab.id === 'chat' && unreadMessages > 0 && <span className="game-rail-badge">{unreadMessages > 99 ? '99+' : unreadMessages}</span>}

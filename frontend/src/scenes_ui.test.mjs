@@ -144,3 +144,27 @@ test('une nouvelle scène affiche un tableau blanc sans image de fond cassée', 
   assert.ok(view.container.querySelector('.board-grid'));
   await view.unmount();
 });
+
+test('une demande de centrage déplace la caméra sur l’image dans le viewport', async () => {
+  const originalRect = window.HTMLElement.prototype.getBoundingClientRect;
+  window.HTMLElement.prototype.getBoundingClientRect = () => ({
+    x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 800, width: 1000, height: 800, toJSON: () => ({}),
+  });
+  const image = { id: 'image-1', type: 'image', x: 100, y: 100, width: 200, height: 100, rotation: 0, z: 1, data: { image: '/assets/chest.svg', label: 'Coffre' } };
+  const changes = [];
+  const noop = () => undefined;
+  let view;
+  try {
+    view = await render(React.createElement(Board, {
+      room: { ...room, elements: [image] }, tool: 'select', onToolChange: noop, selectedId: image.id, onSelect: noop,
+      camera: { x: 0, y: 0, scale: 2 }, onCameraChange: (camera) => changes.push(camera), fitSignal: 0,
+      centerRequest: { elementId: image.id, sceneId: room.sceneId }, presence: [], self: null,
+      onAddElement: noop, onUpdateElement: noop, onEditElement: noop, onOpenLibrary: noop,
+      onDropFiles: noop, onDropAsset: noop, onCursor: noop, onNotify: noop,
+    }));
+    assert.deepEqual(changes[0], { x: 100, y: 100, scale: 2 });
+  } finally {
+    window.HTMLElement.prototype.getBoundingClientRect = originalRect;
+    if (view) await view.unmount();
+  }
+});

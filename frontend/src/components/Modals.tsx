@@ -1,11 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Check, Copy, Dices, ExternalLink, Image, Link, Pencil, Plus, Upload, UserPlus, X } from 'lucide-react';
+import { Check, Copy, Dices, ExternalLink, Image, Link, Plus, Upload, UserPlus, X } from 'lucide-react';
 import type { BoardElement, Character, RoomState, User } from '../types';
 import { getMinimumElementSize } from '../elementInteractions';
 import { ModalShell } from './ModalShell';
 import DynamicCharacterModal from './DynamicCharacterModal';
 import CharacterOwnerSelect from './CharacterOwnerSelect';
-import CharacterPopoutLink from './CharacterPopoutLink';
+import CharacterHeaderActions from './CharacterHeaderActions';
 import type { CharacterSheetMode, CharacterSheetSharedProps } from './characterSheetShared';
 
 export { ModalShell } from './ModalShell';
@@ -120,7 +120,7 @@ function LegacyCharacterModal({
   };
 
   return <ModalShell title={draft.name} eyebrow={`NIVEAU ${draft.level} · ${draft.class.toUpperCase()}`} onClose={saving ? () => undefined : onClose} wide
-    headerActions={roomId && mode === 'read' && !saving ? <CharacterPopoutLink roomId={roomId} characterId={character.id} onOpenError={onPopoutError} /> : undefined}>
+    headerActions={<CharacterHeaderActions characterId={character.id} roomId={roomId} mode={mode} canEdit={canEdit} busy={saving} onStartEdit={onStartEdit} onPopoutError={onPopoutError} />}>
     <div className="character-sheet">
       <div className="sheet-hero">
         <img src={draft.avatar} alt={draft.name} />
@@ -142,7 +142,7 @@ function LegacyCharacterModal({
         </div>
         <div className="stats-grid">{Object.entries(draft.stats).map(([stat, value]) => <label key={stat}><span>{stat}</span><input type="number" disabled={readOnly || saving} value={value} onChange={(event) => setDraft({ ...draft, stats: { ...draft.stats, [stat]: Number(event.target.value) } })} /><small>{Math.floor((value - 10) / 2) >= 0 ? '+' : ''}{Math.floor((value - 10) / 2)}</small></label>)}</div>
         {error && <p className="dynamic-sheet-error" role="alert">{error}</p>}
-        <div className="sheet-note"><span>{mode === 'edit' ? 'MODE ÉDITION' : 'MODE LECTURE'}</span><p>{mode === 'edit' ? 'Enregistrez pour confirmer les modifications, ou annulez pour restaurer les valeurs affichées.' : canEdit ? 'Les PV peuvent être modifiés avec les boutons − / +. Les autres champs se modifient en mode édition.' : 'Vous n’êtes pas associé à ce personnage : aucune modification n’est autorisée.'}</p></div>
+        {!canEdit && mode === 'read' && <div className="sheet-note"><p>Vous n’êtes pas associé à ce personnage : aucune modification n’est autorisée.</p></div>}
       </div>
     </div>
     <footer className="modal-footer">
@@ -150,9 +150,8 @@ function LegacyCharacterModal({
         <button type="button" className="text-button" disabled={saving} onClick={cancelEdit}>Annuler</button>
         <button type="button" className="primary-button" disabled={saving} onClick={save}><Check size={15} />{saving ? 'Enregistrement…' : 'Enregistrer les modifications'}</button>
       </> : <>
-        <span className="character-mode-hint">{canEdit ? 'PV : − / +' : 'Lecture seule'}</span>
+        <span />
         <button type="button" className="text-button" onClick={onClose}>Fermer</button>
-        {canEdit && <button type="button" className="primary-button" disabled={saving} onClick={onStartEdit}><Pencil size={14} />Modifier la fiche</button>}
       </>}
     </footer>
   </ModalShell>;

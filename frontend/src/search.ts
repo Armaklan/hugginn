@@ -1,0 +1,124 @@
+import type { RoomState } from './types';
+import type { PanelId } from './panelLayout';
+import { PANEL_SHORTCUTS } from './panelShortcuts';
+
+export type SearchResultKind = 'character' | 'element' | 'scene' | 'journal' | 'panel';
+export type SearchResultAction = 'open' | 'activate' | 'toggle';
+
+export interface SearchResult {
+  id: string;
+  kind: SearchResultKind;
+  /** Action portée par la ligne ; les anciennes lignes sans action ouvrent l'élément. */
+  action?: SearchResultAction;
+  title: string;
+  subtitle: string;
+  avatar?: string;
+  panelId?: PanelId;
+  disabled?: boolean;
+}
+
+export type SearchCommand = {
+  kind: 'msg' | 'roll';
+  value: string;
+  valid: boolean;
+};
+
+const normalize = (value: unknown) => String(value ?? '').toLocaleLowerCase('fr-FR').trim();
+const matches = (value: unknown, query: string) => normalize(value).includes(query);
+
+/** Reconnaît /msg et /roll comme commandes, sans confondre /msgfoo avec /msg. */
+export function parseSearchCommand(query: string): SearchCommand | null {
+  const match = query.trimStart().match(/^\/(msg|roll)(?=$|\s)([\s\S]*)$/i);
+  if (!match) return null;
+  const value = match[2].trim();
+  return { kind: match[1].toLowerCase() as 'msg' | 'roll', value, valid: value.length > 0 };
+}
+
+/**
+ * Construit les résultats sans dépendre de React. Les panels ont une action
+ * de bascule et les scènes deux lignes pour expliciter leurs actions au clavier.
+ */
+export function buildSearchResults(room: RoomState, query: string, isAdmin = false, openPanels: PanelId[] = []): SearchResult[] {
+  const normalized = normalize(query);
+  if (!normalized || parseSearchCommand(query)) return [];
+
+  const results: SearchResult[] = [];
+  for (const entry of PANEL_SHORTCUTS) {
+    if (!matches(`panel panneau ${entry.label} ${entry.panel} ${entry.key}`, normalized)) continue;
+    results.push({
+      id: entry.panel,
+      kind: 'panel',
+      panelId: entry.panel,
+      action: 'toggle',
+      title: entry.label,
+      subtitle: `${openPanels.includes(entry.panel) ? 'Fermer' : 'Ouvrir'} le panel · ${entry.key}`,
+    });
+  }
+
+  for (const character of room.characters ?? []) {
+    if (!matches(`${character.name} ${character.class}`, normalized)) continue;
+    results.push({
+      id: character.id,
+      kind: 'character',
+      action: 'open',
+      title: character.name,
+      subtitle: character.class,
+      avatar: character.avatar,
+    });
+  }
+
+  // Comme auparavant, les éléments recherchés sont ceux de la scène consultée.
+  for (const element of room.elements ?? []) {
+    const haystack = `${String(element.data.label || '')} ${String(element.data.text || '')} ${element.type}`;
+    if (!matches(haystack, normalized)) continue;
+    results.push({
+      id: element.id,
+      kind: 'element',
+      action: 'open',
+      title: String(element.data.label || element.data.text || element.type),
+      subtitle: element.type,
+      avatar: String(element.data.image || '/assets/chest.svg'),
+    });
+  }
+
+  for (const scene of room.scenes ?? []) {
+    if (!matches(`${scene.name} ${scene.chapter}`, normalized)) continue;
+    const visibility = scene.visibility === 'private' ? 'Privée' : 'Publique';
+    results.push({
+      id: scene.id,
+      kind: 'scene',
+      action: 'open',
+      title: scene.name,
+      subtitle: `Afficher · ${scene.chapter || visibility}`,
+    });
+    if (isAdmin) {
+      const privateScene = scene.visibility === 'private';
+      results.push({
+        id: scene.id,
+        kind: 'scene',
+        action: 'activate',
+        title: scene.name,
+        subtitle: privateScene
+          ? 'Scène privée · rendez-la publique pour l’activer'
+          : scene.id === room.activeSceneId
+            ? 'Réactiver et ramener tous les joueurs'
+            : 'Activer et déplacer tous les joueurs',
+        disabled: privateScene,
+      });
+    }
+  }
+
+  for (const note of room.notes ?? []) {
+    if (!matches(`${note.title} ${note.author} ${note.content}`, normalized)) continue;
+    const preview = String(note.content || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+    results.push({
+      id: note.id,
+      kind: 'journal',
+      action: 'open',
+      title: note.title,
+      subtitle: `Journal · ${note.author}${preview ? ` · ${preview}` : ''}`,
+    });
+  }
+
+  return results;
+}

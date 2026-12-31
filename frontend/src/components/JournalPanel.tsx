@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
-import { BookOpen, ChevronRight, LoaderCircle, Plus } from 'lucide-react';
+import { ChevronRight, LoaderCircle, Plus } from 'lucide-react';
 import type { JournalNote } from '../types';
 import type { NotePayload } from '../api';
 import { notePreview } from '../journalPreview';
@@ -14,6 +14,8 @@ interface JournalPanelProps {
   userName: string;
   userColor: string;
   onCreateNote: () => Promise<JournalNote>;
+  selectedNoteId?: string | null;
+  onSelectNote?: (id: string | null) => void;
   onSave: (note: NotePayload) => void;
   onDelete: (id: string) => void;
   onNotify?: (message: string) => void;
@@ -21,8 +23,13 @@ interface JournalPanelProps {
 
 const dateLabel = (value: string) => new Date(value).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
 
-export default function JournalPanel({ roomId, notes, userName, userColor, onCreateNote, onSave, onDelete, onNotify }: JournalPanelProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+export default function JournalPanel({ roomId, notes, userName, userColor, onCreateNote, selectedNoteId, onSelectNote, onSave, onDelete, onNotify }: JournalPanelProps) {
+  const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null);
+  const selectedId = selectedNoteId === undefined ? internalSelectedId : selectedNoteId;
+  const selectNote = (id: string | null) => {
+    if (onSelectNote) onSelectNote(id);
+    else setInternalSelectedId(id);
+  };
   const [createdNote, setCreatedNote] = useState<JournalNote | null>(null);
   const [creating, setCreating] = useState(false);
   const sorted = notes.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -41,7 +48,7 @@ export default function JournalPanel({ roomId, notes, userName, userColor, onCre
     try {
       const note = await onCreateNote();
       setCreatedNote(note);
-      setSelectedId(note.id);
+      selectNote(note.id);
     } catch (error) {
       onNotify?.(error instanceof Error ? error.message : 'Création impossible');
     } finally {
@@ -59,8 +66,8 @@ export default function JournalPanel({ roomId, notes, userName, userColor, onCre
         initialContent={selected.content}
         userName={userName}
         userColor={userColor}
-        onBack={() => setSelectedId(null)}
-        onDelete={() => { onDelete(selected.id); setSelectedId(null); }}
+        onBack={() => selectNote(null)}
+        onDelete={() => { onDelete(selected.id); selectNote(null); }}
         onSaveProjection={onSave}
         onNotify={onNotify}
         showPopoutLink
@@ -74,12 +81,11 @@ export default function JournalPanel({ roomId, notes, userName, userColor, onCre
       <button className="primary-button compact journal-new" onClick={createNote} disabled={creating}>
         {creating ? <LoaderCircle size={14} className="spin" /> : <Plus size={14} />}Nouvelle note
       </button>
-      <p className="journal-panel-hint"><BookOpen size={12} />Journaux collaboratifs enrichis, éditables à plusieurs en direct.</p>
       <div className="journal-note-list">
         {sorted.map((note) => (
           <div key={note.id} className="journal-note-row" role="button" tabIndex={0}
-            onClick={() => setSelectedId(note.id)}
-            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') setSelectedId(note.id); }}>
+            onClick={() => selectNote(note.id)}
+            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') selectNote(note.id); }}>
             <span className="journal-note-copy">
               <strong>{note.title}</strong>
               <small>{notePreview(note.content) || 'Note vide'}</small>

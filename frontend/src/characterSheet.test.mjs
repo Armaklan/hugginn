@@ -77,8 +77,8 @@ async function render(element) {
 }
 
 async function startEdit(view) {
-  const button = [...view.container.querySelectorAll('button')].find((entry) => entry.textContent.includes('Modifier la fiche'));
-  assert.ok(button, 'le bouton Modifier la fiche doit être visible');
+  const button = view.container.querySelector('.modal-header .character-edit-button');
+  assert.ok(button, 'le bouton Éditer doit être visible dans le header');
   await act(async () => { button.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
 }
 
@@ -159,9 +159,31 @@ test('un joueur non associé est en lecture seule sans contrôles de modificatio
   const view = await render(modal(makeCharacter(true), { canEdit: false }));
   assert.equal(view.container.querySelector('select[aria-label="DEX (Dextérité)"]').disabled, true);
   assert.equal(view.container.querySelector('button[aria-label="Points Fabula plus 1"]'), null);
-  assert.equal([...view.container.querySelectorAll('button')].some((button) => button.textContent.includes('Modifier la fiche')), false);
+  assert.equal(view.container.querySelector('.character-edit-button'), null);
   assert.ok(view.container.textContent.includes('Lecture seule'));
   await view.unmount();
+});
+
+test('les libellés de mode sont retirés et Éditer est placé dans le header des deux fiches', async () => {
+  const legacy = {
+    id: 'legacy-labels', name: 'Ancien', class: 'Rôdeur', level: 7, player: 'Armand', avatar: '/avatars/lyra.svg',
+    color: '#d7b46a', hp: 20, maxHp: 30, status: 'Prêt', stats: { FOR: 14 },
+  };
+  for (const character of [makeCharacter(false), legacy]) {
+    const view = await render(modal(character));
+    const edit = view.container.querySelector('.modal-header .character-edit-button');
+    assert.ok(edit);
+    assert.ok(edit.textContent.includes('Éditer'));
+    assert.equal(view.container.querySelector('.modal-footer .character-edit-button'), null);
+    for (const label of ['MODE LECTURE', 'MODE ÉDITION', 'Ressources : − / +', 'PV : − / +', 'Les ressources peuvent être modifiées', 'Les PV peuvent être modifiés', 'Enregistrez pour confirmer']) {
+      assert.equal(view.container.textContent.includes(label), false, label);
+    }
+    await startEdit(view);
+    assert.equal(view.container.querySelector('.character-edit-button'), null);
+    assert.equal(view.container.textContent.includes('MODE ÉDITION'), false);
+    assert.equal(view.container.textContent.includes('Enregistrez pour confirmer'), false);
+    await view.unmount();
+  }
 });
 
 test('annuler le mode édition restaure les valeurs et revient en lecture', async () => {
@@ -194,7 +216,7 @@ test('l’administrateur peut choisir le joueur associé dans la fiche', async (
   }));
   const select = view.container.querySelector('.character-owner-select');
   assert.deepEqual([...select.options].map((option) => option.value), ['', 'user-2']);
-  assert.ok(view.container.textContent.includes('Tous les membres de la campagne, connectés ou non.'));
+  assert.equal(view.container.textContent.includes('Tous les membres de la campagne, connectés ou non.'), false);
   await act(async () => {
     Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(select, 'user-2');
     select.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -251,7 +273,7 @@ test('la sélection d12 alimente le jet et la sauvegarde typée', async () => {
   assert.equal(saves[0].values.dex, 12);
   assert.equal(typeof saves[0].values.dex, 'number');
   assert.equal(closeCalls, 0, 'la fiche reste ouverte et revient en lecture');
-  assert.ok([...view.container.querySelectorAll('button')].some((button) => button.textContent.includes('Modifier la fiche')));
+  assert.ok(view.container.querySelector('.modal-header .character-edit-button'));
   await view.unmount();
 });
 
@@ -309,7 +331,7 @@ test('la fiche historique attend la sauvegarde async avant de quitter l’éditi
   assert.equal(closeCalls, 0);
   await act(async () => { resolveSave(); await confirmation; await Promise.resolve(); });
   assert.equal(closeCalls, 0);
-  assert.ok([...view.container.querySelectorAll('button')].some((button) => button.textContent.includes('Modifier la fiche')));
+  assert.ok(view.container.querySelector('.modal-header .character-edit-button'));
   await view.unmount();
 });
 

@@ -174,6 +174,11 @@ export interface Camera {
   scale: number;
 }
 
+export interface BoardCenterRequest {
+  elementId: string;
+  sceneId: string;
+}
+
 export interface ToastMessage {
   id: number;
   text: string;

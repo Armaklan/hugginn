@@ -151,7 +151,6 @@ export default function JournalPopoutPage({ roomId, noteId, user }: {
   return <div className="journal-popout-page">
     <header className="character-popout-toolbar">
       <div><span className="eyebrow">HUGGINN · JOURNAL DÉTACHÉ</span><strong>{room.name}</strong></div>
-      <span className={`character-popout-connection${connected ? ' online' : ''}`}><i />{connected ? 'Synchronisé en temps réel' : 'Reconnexion…'}</span>
     </header>
     <Suspense fallback={<div className="note-editor"><p className="journal-panel-hint">Ouverture de l'éditeur collaboratif…</p></div>}>
       <JournalEditor

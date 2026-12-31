@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, LoaderCircle, Trash2, Wifi, WifiOff } from 'lucide-react';
+import { ArrowLeft, Trash2 } from 'lucide-react';
 import { Crepe } from '@milkdown/crepe';
 import { collab, collabServiceCtx } from '@milkdown/plugin-collab';
 import * as Y from 'yjs';
@@ -197,11 +197,6 @@ export default function JournalEditor(props: JournalEditorProps) {
         {onBack
           ? <button className="note-editor-back" onClick={onBack}><ArrowLeft size={13} />Toutes les notes</button>
           : <span />}
-        <span className={`journal-editor-status ${status}`} title={status === 'online' ? 'Synchronisé avec la table' : 'Connexion au canal collaboratif'}>
-          {status === 'connecting' && <><LoaderCircle size={11} className="spin" />Connexion…</>}
-          {status === 'online' && <><Wifi size={11} />En direct</>}
-          {status === 'offline' && <><WifiOff size={11} />Reconnexion…</>}
-        </span>
         {showPopoutLink && <JournalPopoutLink roomId={roomId} noteId={noteId} onOpenError={() => onNotify?.('Le navigateur a bloqué la fenêtre détachée.')} />}
       </div>
       <input
@@ -218,7 +213,6 @@ export default function JournalEditor(props: JournalEditorProps) {
         {onDelete
           ? <button className="icon-button tiny note-delete" title="Supprimer la note" onClick={handleDelete}><Trash2 size={14} /></button>
           : <span />}
-        <span className="note-editor-hint">Édition collaborative : les modifications de toute la table apparaissent en direct.</span>
       </div>
     </div>
   );

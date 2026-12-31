@@ -1,4 +1,4 @@
-import type { BoardBounds, BoardElement, BoardSettings } from './types';
+import type { BoardBounds, BoardElement, BoardSettings, Camera } from './types';
 
 export const BOARD_PADDING = 80;
 
@@ -51,6 +51,18 @@ export function getElementBounds(element: BoardElement): BoardBounds {
   const xs = corners.map((point) => point[0]);
   const ys = corners.map((point) => point[1]);
   return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
+}
+
+/** Centre un élément dans le viewport sans modifier le zoom courant. */
+export function centerCameraOnElement(element: BoardElement, viewportWidth: number, viewportHeight: number, scale: number): Camera {
+  const bounds = getElementBounds(element);
+  const centerX = (bounds.minX + bounds.maxX) / 2;
+  const centerY = (bounds.minY + bounds.maxY) / 2;
+  return {
+    scale,
+    x: viewportWidth / 2 - centerX * scale,
+    y: viewportHeight / 2 - centerY * scale,
+  };
 }
 
 export function expandBounds(bounds: BoardBounds, element: BoardElement, padding = 0): BoardBounds {

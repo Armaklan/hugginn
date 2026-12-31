@@ -10,7 +10,7 @@
 /* --- Rail flottant (menu replié) --- */
 .game-rail-wrap{position:absolute;z-index:40;inset:0;pointer-events:none}
 .game-rail-wrap>*{pointer-events:auto}
-.game-rail{position:absolute;top:50%;right:14px;display:flex;align-items:center;flex-direction:column;gap:5px;padding:8px 6px;background:#14161de8;border:1px solid #2d303b;border-radius:14px;box-shadow:0 12px 32px #0007;backdrop-filter:blur(12px);transform:translateY(-50%)}
+.game-rail{position:absolute;z-index:60;top:50%;right:14px;display:flex;align-items:center;flex-direction:column;gap:5px;padding:8px 6px;background:#14161de8;border:1px solid #2d303b;border-radius:14px;box-shadow:0 12px 32px #0007;backdrop-filter:blur(12px);transform:translateY(-50%)}
 .game-rail-button{position:relative;display:grid;place-items:center;width:40px;height:40px;padding:0;color:#8d92a1;background:transparent;border:0;border-radius:9px;transition:.14s ease}
 .game-rail-button:hover{color:#e6e1f1;background:#2a2d38}
 .game-rail-button.active{color:#d4c2fa;background:#9b7ed926;box-shadow:inset 0 0 0 1px #9b7ed93d}
@@ -18,7 +18,8 @@
 .game-rail-divider{width:22px;height:1px;margin:3px 0;background:#343742}
 
 /* --- Panneau flottant d'un onglet --- */
-.game-panel{position:absolute;top:14px;right:72px;bottom:14px;display:flex;flex-direction:column;width:min(340px,calc(100vw - 110px));overflow:hidden;background:#171922f5;border:1px solid #2d303b;border-radius:12px;box-shadow:0 18px 50px #0008;backdrop-filter:blur(14px)}
+.game-panel{--panel-offset:0px;--panel-offset-mobile:0px;position:absolute;top:calc(14px + var(--panel-offset));right:calc(72px + var(--panel-offset));bottom:14px;display:flex;flex-direction:column;width:min(340px,calc(100vw - 110px));overflow:hidden;background:#171922f5;border:1px solid #2d303b;border-radius:12px;box-shadow:0 18px 50px #0008;backdrop-filter:blur(14px)}
+.game-panel.front{border-color:#514561}
 .game-panel-header{display:flex;align-items:center;flex:0 0 44px;gap:8px;padding:0 12px;color:#c0a7ef;border-bottom:1px solid #2b2e38;cursor:grab;touch-action:none;user-select:none}
 .game-panel-header:active{cursor:grabbing}
 .game-panel-header button{cursor:pointer}
@@ -90,11 +91,19 @@
 .search-palette-results{display:flex;flex-direction:column;max-height:320px;padding:6px;overflow-y:auto}
 .search-palette-results button{display:flex;align-items:center;gap:10px;padding:8px 10px;text-align:left;background:transparent;border:0;border-radius:7px}
 .search-palette-results button:hover{background:#202331}
+.search-palette-results button.active{background:#202331;box-shadow:inset 0 0 0 1px #6e5a8d}
 .search-palette-results img{width:28px;height:28px;object-fit:cover;background:#2b2d38;border-radius:50%}
 .search-palette-results span{display:flex;flex:1;flex-direction:column;gap:2px;min-width:0}
 .search-palette-results strong{font-size:11px;font-weight:500}
 .search-palette-results small{color:#777d8d;font-size:9px;text-transform:capitalize}
 .search-palette-results button>svg{color:#555b6b}
+.search-palette-results .search-result-icon{display:grid;place-items:center;flex:0 0 28px;width:28px;height:28px;color:#b39bd8;background:#232633;border-radius:7px}
+.search-palette-results button:disabled{opacity:.45;cursor:not-allowed}
+.search-palette-results button:disabled:hover{background:transparent}
+.search-palette-results small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.search-command-result kbd{padding:2px 5px;color:#777d8d;background:#232633;border:1px solid #383b48;border-radius:4px;font-family:inherit;font-size:8px;white-space:nowrap}
+.search-command-hints{display:inline-block;margin:5px 0;color:#8f7ba9}
+.search-command-hints code{padding:2px 4px;color:#b39bd8;background:#232633;border-radius:4px;font-family:inherit;font-size:9px}
 .search-palette-results p{padding:14px;color:#777d8d;font-size:11px;text-align:center}
 .search-palette-hint{padding:14px;color:#5f6574;font-size:10px;line-height:1.5;text-align:center}
 
@@ -102,6 +111,6 @@
   .game-board-column{padding:6px}
   .game-rail{right:8px;gap:3px;padding:6px 4px}
   .game-rail-button{width:36px;height:36px}
-  .game-panel{top:8px;right:60px;bottom:8px;left:8px;width:auto}
+  .game-panel{top:calc(8px + var(--panel-offset-mobile));right:calc(60px + var(--panel-offset-mobile));bottom:8px;left:8px;width:auto}
   .selection-float{right:56px;bottom:46px;left:12px;max-width:none}
 }

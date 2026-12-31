@@ -16,7 +16,7 @@ async function loadTypeScriptModule(relativePath) {
 }
 
 const { getDragPatch, getResizePatch } = await loadTypeScriptModule('./elementInteractions.ts');
-const { expandBoardForElement, normalizeBounds } = await loadTypeScriptModule('./boardGeometry.ts');
+const { centerCameraOnElement, expandBoardForElement, normalizeBounds } = await loadTypeScriptModule('./boardGeometry.ts');
 const element = (patch = {}) => ({ id: 'element', type: 'image', x: 100, y: 100, width: 200, height: 100, rotation: 0, data: {}, ...patch });
 
 test('le déplacement accepte des coordonnées négatives', () => {
@@ -88,4 +88,12 @@ test('les bornes frontend extensibles fonctionnent aussi en négatif et sans pla
   const expanded = expandBoardForElement(board, element({ x: -1000000, y: 2000000, width: 500, height: 500 }));
   assert.equal(expanded.bounds.minX, -1000080);
   assert.equal(expanded.bounds.maxY, 2000580);
+});
+
+test('centrer une image trouvée place son centre au milieu du viewport sans changer le zoom', () => {
+  const camera = centerCameraOnElement(element(), 1000, 800, 2);
+  assert.deepEqual(camera, { x: 100, y: 100, scale: 2 });
+  const center = { x: 200, y: 150 };
+  assert.equal(camera.x + center.x * camera.scale, 500);
+  assert.equal(camera.y + center.y * camera.scale, 400);
 });

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent, type DragEvent as ReactDragEvent } from 'react';
-import { Cloud, MapPin, Navigation, Upload, X } from 'lucide-react';
+import { Navigation, Upload, X } from 'lucide-react';
 import BoardElementView from './BoardElement';
 import { getDragPatch, getResizePatch, type ResizeHandle } from '../elementInteractions';
-import { boundsSize, getBoardBounds, unionBounds } from '../boardGeometry';
-import type { BoardBounds, BoardElement, Camera, Presence, RoomState, Tool } from '../types';
+import { boundsSize, centerCameraOnElement, getBoardBounds, unionBounds } from '../boardGeometry';
+import type { BoardBounds, BoardCenterRequest, BoardElement, Camera, Presence, RoomState, Tool } from '../types';
 
 interface Point { x: number; y: number }
 interface DragState { id: string; element: BoardElement; start: Point; startClient: Point; pointerId: number; moved: boolean; lastPatch: Partial<BoardElement> }
@@ -20,6 +20,7 @@ interface BoardProps {
   camera: Camera;
   onCameraChange: (camera: Camera) => void;
   fitSignal: number;
+  centerRequest?: BoardCenterRequest | null;
   presence: Presence[];
   self: Presence | null;
   onAddElement: (element: BoardElement) => void;
@@ -41,7 +42,7 @@ function copyElement(element: BoardElement): BoardElement {
   return { ...element, data: { ...element.data, points: element.data.points?.map((point) => [point[0], point[1]] as [number, number]) } };
 }
 
-export default function Board({ room, tool, onToolChange, selectedId, onSelect, camera, onCameraChange, fitSignal, presence, self, onAddElement, onUpdateElement, onEditElement, onOpenLibrary, onDropFiles, onDropAsset, onCursor, onNotify }: BoardProps) {
+export default function Board({ room, tool, onToolChange, selectedId, onSelect, camera, onCameraChange, fitSignal, centerRequest, presence, self, onAddElement, onUpdateElement, onEditElement, onOpenLibrary, onDropFiles, onDropAsset, onCursor, onNotify }: BoardProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const cameraRef = useRef(camera);
   const dragRef = useRef<DragState | null>(null);
@@ -67,6 +68,14 @@ export default function Board({ room, tool, onToolChange, selectedId, onSelect, 
   };
 
   useEffect(() => { const timer = window.setTimeout(fit, 60); return () => window.clearTimeout(timer); }, [room.id, room.sceneId, fitSignal]);
+  useEffect(() => {
+    if (!centerRequest || centerRequest.sceneId !== room.sceneId) return;
+    const element = room.elements.find((entry) => entry.id === centerRequest.elementId);
+    const viewport = viewportRef.current;
+    if (!element || !viewport) return;
+    const rect = viewport.getBoundingClientRect();
+    onCameraChange(centerCameraOnElement(element, rect.width, rect.height, cameraRef.current.scale));
+  }, [centerRequest, room.sceneId]);
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
@@ -229,7 +238,6 @@ export default function Board({ room, tool, onToolChange, selectedId, onSelect, 
   const worldTransform = 'translate(' + (camera.x + renderBounds.minX * camera.scale) + 'px, ' + (camera.y + renderBounds.minY * camera.scale) + 'px) scale(' + camera.scale + ')';
   const sortedElements = [...room.elements].sort((a, b) => a.z - b.z);
   const remoteCursors = presence.filter((player) => player.id !== self?.id && player.cursor);
-  const contentSize = boundsSize(contentBounds);
 
   return <div ref={viewportRef} className={'board-viewport tool-' + tool + (spacePressed ? ' space-pressed' : '') + (dropActive ? ' is-dragging-file' : '')} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerUp} onPointerLeave={() => onCursor(null)} onWheel={handleWheel} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropActive(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropActive(false); }} onDrop={handleDrop}>
     <div className="board-world" style={{ width: size.width, height: size.height, background: room.board.backgroundColor, transform: worldTransform }}>
@@ -239,10 +247,7 @@ export default function Board({ room, tool, onToolChange, selectedId, onSelect, 
       {draft && <BoardElementView element={draft} origin={origin} selected={false} tool={tool} onPointerDown={() => undefined} onDoubleClick={() => undefined} onResizeStart={() => undefined} />}
       {remoteCursors.map((player) => <div key={player.id} className="remote-cursor" style={{ left: player.cursor!.x - origin.x, top: player.cursor!.y - origin.y, color: player.color }}><Navigation size={17} fill="currentColor" /><span style={{ background: player.color }}>{player.name}</span></div>)}
     </div>
-    <div className="board-scene-chip" title={'Board extensible · ' + Math.round(contentSize.width) + ' × ' + Math.round(contentSize.height)}><MapPin size={13} /><span>Board extensible</span><i /><span>{Math.round(camera.scale * 100)}%</span></div>
-    <div className="board-save-chip"><Cloud size={13} /><span>État partagé</span></div>
-    {hintVisible && <div className="board-drop-hint"><div className="drop-hint-icon"><Upload size={17} /></div><div><strong>Ajoutez un élément à la table</strong><span>Glissez une image ici · le board s’étend sans limite</span></div><button onClick={onOpenLibrary}>Parcourir</button><button className="hint-close" onClick={() => setHintVisible(false)} aria-label="Masquer l’astuce"><X size={13} /></button></div>}
-    <div className="board-gesture-hint">Espace + glisser pour déplacer la vue <span>·</span> Molette pour zoomer <span>·</span> Poignées pour redimensionner</div>
-    {dropActive && <div className="file-drop-overlay"><div><Upload size={32} /><strong>Déposez votre image sur la table</strong><span>Elle sera ajoutée et partagée avec les joueurs</span></div></div>}
+    {hintVisible && <div className="board-drop-hint"><div className="drop-hint-icon"><Upload size={17} /></div><div><strong>Ajoutez un élément à la table</strong><span>Glissez une image ici</span></div><button onClick={onOpenLibrary}>Parcourir</button><button className="hint-close" onClick={() => setHintVisible(false)} aria-label="Masquer l’astuce"><X size={13} /></button></div>}
+    {dropActive && <div className="file-drop-overlay"><div><Upload size={32} /><strong>Déposez votre image sur la table</strong></div></div>}
   </div>;
 }
