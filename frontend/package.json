@@ -12,6 +12,7 @@
   "dependencies": {
     "@milkdown/crepe": "^7.28.1",
     "@milkdown/plugin-collab": "^7.28.1",
+    "@milkdown/plugin-listener": "^7.28.1",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

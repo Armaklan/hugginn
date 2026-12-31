@@ -128,12 +128,32 @@ Une `table` peut déclarer un `roll` objet qui affiche un bouton de jet en fin d
 
 Les références `{colonne}` dans l'expression lisent la **valeur de la ligne** : pour un select à `optionsFrom`, la valeur est l'identifiant d'un élément, résolu indirectement (ex. `"dex"` → `8`, d'où `1d8`). Les colonnes numériques sont utilisées directement. Les autres références (`{element}`, `{resource.max}`) sont résolues au niveau de la fiche, comme pour les jets classiques. Le bouton est visible en lecture comme en édition et utilise les valeurs en cours de saisie.
 
+### Colonnes de détail pliables
+
+Une colonne de table peut déclarer **`detail: true`**. Elle est alors retirée de la ligne principale et affichée dans une zone de détail que le bouton flèche de la ligne permet de déplier ou replier. Les autres colonnes, comme le nom d’une compétence, restent visibles. Chaque ligne se déplie indépendamment, en lecture comme en édition ; les valeurs des colonnes de détail sont conservées et sauvegardées même lorsque la zone est repliée.
+
+```json
+{
+  "id": "competences",
+  "label": "Compétences",
+  "type": "table",
+  "maxRows": 30,
+  "columns": [
+    { "id": "competence_nom", "label": "Nom", "type": "text" },
+    { "id": "competence_niveau", "label": "Niveau", "type": "number", "min": 0, "max": 10, "integer": true, "default": 1, "detail": true },
+    { "id": "competence_detail", "label": "Détail de la compétence", "type": "longtext", "detail": true }
+  ]
+}
+```
+
+`detail` est un booléen réservé aux colonnes de table. Il peut être combiné avec les types `text`, `longtext`, `number`, `select` et `boolean`. Le template Fabula fournit une section **Compétences** utilisant ce mécanisme.
+
 ## Types d'éléments
 
 | Type | Valeur dans `values` | Propriétés principales |
 | --- | --- | --- |
 | `text` | string | `default`, `required`, `maxLength`, `placeholder` |
-| `longtext` | string | idem, zone de texte multiligne |
+| `longtext` | string (Markdown) | idem, éditeur rich text Crepe/Milkdown |
 | `number` | number | `default`, `min`, `max`, `integer` |
 | `select` | string, number ou boolean | `options`, `default` |
 | `boolean` | boolean | `default` |
@@ -142,6 +162,8 @@ Les références `{colonne}` dans l'expression lisent la **valeur de la ligne** 
 | `table` | tableau d'objets | `columns`, `minRows`, `maxRows`, `default`, `roll` (objet `{ label, expression }`) |
 
 Toutes les colonnes de table acceptent `text`, `longtext`, `number`, `select` et `boolean`. Les colonnes `select` acceptent aussi `optionsFrom`.
+
+Les `longtext` utilisent le même éditeur riche **Crepe/Milkdown** que le journal. Leur contenu est stocké sous forme de **Markdown** dans `values` ; les anciens textes simples restent compatibles. Le mode lecture affiche le rendu formaté en lecture seule. Ces champs ne sont pas collaboratifs en direct : leurs modifications sont enregistrées avec la fiche. `maxLength` limite la longueur du source Markdown.
 
 ### Ressources et calculs
 

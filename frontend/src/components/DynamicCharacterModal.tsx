@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Dices, ImagePlus, Plus, Trash2 } from 'lucide-react';
+import { Fragment, Suspense, lazy, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Check, ChevronDown, Dices, ImagePlus, Plus, Trash2 } from 'lucide-react';
 import {
   evaluateSheet, getResourceColors, listSheetElements, resolveRollExpression, resolveTableRowRoll, validateSheetValues,
 } from '../../../shared/characterSheet.js';
@@ -20,6 +20,8 @@ interface DynamicCharacterModalProps extends CharacterSheetSharedProps {
 
 const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Opération impossible.';
+// Crepe/Milkdown est chargé uniquement lorsqu'une fiche contient du texte riche.
+const RichTextEditor = lazy(() => import('./RichTextEditor'));
 
 function ScalarInput({ element, value, onChange, id, label, disabled = false }: {
   element: SheetColumnElement;
@@ -46,7 +48,10 @@ function ScalarInput({ element, value, onChange, id, label, disabled = false }: 
   }
   const text = typeof value === 'string' ? value : '';
   if (element.type === 'longtext') {
-    return <textarea id={id} aria-label={label} disabled={disabled} value={text} rows={3} maxLength={element.maxLength} placeholder={element.placeholder} onChange={(event) => onChange(event.target.value)} />;
+    return <Suspense fallback={<div className="rich-text-loading" role="status">Chargement de l’éditeur…</div>}>
+      <RichTextEditor id={id} label={label} value={text} readOnly={disabled}
+        maxLength={element.maxLength} placeholder={element.placeholder} onChange={onChange} />
+    </Suspense>;
   }
   return <input id={id} aria-label={label} disabled={disabled} type="text" value={text} maxLength={element.maxLength} placeholder={element.placeholder} onChange={(event) => onChange(event.target.value)} />;
 }
@@ -60,12 +65,33 @@ function TableEditor({ element, value, onChange, disabled = false, onRollRow }: 
   onRollRow?: (row: SheetRow, rowIndex: number) => void;
 }) {
   const rows = Array.isArray(value) ? value as SheetRow[] : [];
+  const mainColumns = element.columns.filter((column) => !column.detail);
+  const detailColumns = element.columns.filter((column) => column.detail);
+  const hasDetail = detailColumns.length > 0;
   const hasRoll = Boolean(element.roll && onRollRow);
+  const [expandedRows, setExpandedRows] = useState<Set<number>>(() => new Set());
+  const idPrefix = useId();
+
+  useEffect(() => {
+    setExpandedRows((current) => {
+      const next = new Set([...current].filter((rowIndex) => rowIndex < rows.length));
+      return next.size === current.size ? current : next;
+    });
+  }, [rows.length]);
+
   const updateCell = (rowIndex: number, columnId: string, cellValue: SheetScalar) => {
     if (disabled) return;
     const next = copy(rows);
     next[rowIndex] = { ...next[rowIndex], [columnId]: cellValue };
     onChange(next);
+  };
+  const toggleRow = (rowIndex: number) => {
+    setExpandedRows((current) => {
+      const next = new Set(current);
+      if (next.has(rowIndex)) next.delete(rowIndex);
+      else next.add(rowIndex);
+      return next;
+    });
   };
   const addRow = () => {
     if (disabled || rows.length >= element.maxRows) return;
@@ -75,13 +101,58 @@ function TableEditor({ element, value, onChange, disabled = false, onRollRow }: 
   const removeRow = (rowIndex: number) => {
     if (disabled || rows.length <= element.minRows) return;
     onChange(rows.filter((_, index) => index !== rowIndex));
+    setExpandedRows((current) => {
+      const next = new Set<number>();
+      for (const index of current) {
+        if (index < rowIndex) next.add(index);
+        else if (index > rowIndex) next.add(index - 1);
+      }
+      return next;
+    });
   };
+  const displayValue = (column: SheetColumnElement, cellValue: unknown) => {
+    if (column.type === 'boolean') return cellValue === true ? 'Oui' : 'Non';
+    if (column.type === 'select') {
+      return column.options.find((option) => option.value === cellValue)?.label ?? String(cellValue ?? '');
+    }
+    return String(cellValue ?? '');
+  };
+  const columnCount = mainColumns.length + (hasDetail ? 1 : 0) + (hasRoll ? 1 : 0) + (!disabled ? 1 : 0);
+
   return <div className="dynamic-table-wrap">
-    <div className="dynamic-table-scroll"><table className="dynamic-table">
-      <thead><tr>{element.columns.map((column) => <th key={column.id}>{column.label}{column.required ? ' *' : ''}</th>)}{hasRoll && <th><span className="sr-only">Jet</span></th>}{!disabled && <th><span className="sr-only">Actions</span></th>}</tr></thead>
-      <tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}>{element.columns.map((column) => <td key={column.id}>
-        <ScalarInput element={column} disabled={disabled} value={row[column.id]} label={`${column.label}, ligne ${rowIndex + 1}`} onChange={(cellValue) => updateCell(rowIndex, column.id, cellValue)} />
-      </td>)}{hasRoll && <td><button type="button" className="icon-button tiny" title={`${element.roll!.label} : ${element.roll!.expression}`} aria-label={`${element.roll!.label}, ligne ${rowIndex + 1}`} onClick={() => onRollRow!(row, rowIndex)}><Dices size={14} /></button></td>}{!disabled && <td><button type="button" className="icon-button tiny danger" title="Supprimer la ligne" aria-label={`Supprimer la ligne ${rowIndex + 1}`} disabled={rows.length <= element.minRows} onClick={() => removeRow(rowIndex)}><Trash2 size={13} /></button></td>}</tr>)}</tbody>
+    <div className="dynamic-table-scroll"><table className="dynamic-table" aria-label={element.label}>
+      <thead><tr>
+        {hasDetail && <th className="dynamic-table-detail-heading"><span className="sr-only">Détail</span></th>}
+        {mainColumns.map((column) => <th key={column.id}>{column.label}{column.required ? ' *' : ''}</th>)}
+        {hasRoll && <th><span className="sr-only">Jet</span></th>}
+        {!disabled && <th><span className="sr-only">Actions</span></th>}
+      </tr></thead>
+      <tbody>{rows.map((row, rowIndex) => {
+        const expanded = expandedRows.has(rowIndex);
+        const detailRowId = `${idPrefix}-detail-${rowIndex}`;
+        const toggleLabel = `${expanded ? 'Replier' : 'Déplier'} le détail, ligne ${rowIndex + 1}`;
+        return <Fragment key={rowIndex}>
+          <tr className={expanded ? 'dynamic-table-row-expanded' : undefined}>
+            {hasDetail && <td className="dynamic-table-detail-toggle"><button type="button" className="icon-button tiny dynamic-table-detail-button"
+              title={toggleLabel} aria-label={toggleLabel} aria-expanded={expanded} aria-controls={detailRowId} onClick={() => toggleRow(rowIndex)}>
+              <ChevronDown className="dynamic-table-detail-chevron" size={14} />
+            </button></td>}
+            {mainColumns.map((column) => <td key={column.id}>
+              <ScalarInput element={column} disabled={disabled} value={row[column.id]} label={`${column.label}, ligne ${rowIndex + 1}`} onChange={(cellValue) => updateCell(rowIndex, column.id, cellValue)} />
+            </td>)}
+            {hasRoll && <td><button type="button" className="icon-button tiny" title={`${element.roll!.label} : ${element.roll!.expression}`} aria-label={`${element.roll!.label}, ligne ${rowIndex + 1}`} onClick={() => onRollRow!(row, rowIndex)}><Dices size={14} /></button></td>}
+            {!disabled && <td><button type="button" className="icon-button tiny danger" title="Supprimer la ligne" aria-label={`Supprimer la ligne ${rowIndex + 1}`} disabled={rows.length <= element.minRows} onClick={() => removeRow(rowIndex)}><Trash2 size={13} /></button></td>}
+          </tr>
+          {hasDetail && <tr id={detailRowId} className="dynamic-table-detail-row" hidden={!expanded}>
+            {expanded && <td colSpan={columnCount}><div className="dynamic-table-detail-grid">{detailColumns.map((column) => <div className={`dynamic-table-detail-field dynamic-table-detail-field-${column.type}`} key={column.id}>
+              <span className="dynamic-table-detail-label">{column.label}{column.required ? ' *' : ''}</span>
+              {disabled && column.type !== 'longtext' ? <div className="dynamic-table-detail-value">{displayValue(column, row[column.id]) || '—'}</div> : <ScalarInput
+                element={column} disabled={disabled} value={row[column.id]} label={`${column.label}, détail ligne ${rowIndex + 1}`}
+                onChange={(cellValue) => updateCell(rowIndex, column.id, cellValue)} />}
+            </div>)}</div></td>}
+          </tr>}
+        </Fragment>;
+      })}</tbody>
     </table></div>
     {rows.length === 0 && <p className="dynamic-table-empty">Aucune ligne.</p>}
     {!disabled && <button type="button" className="secondary-button compact dynamic-table-add" disabled={rows.length >= element.maxRows} onClick={addRow}><Plus size={13} />Ajouter une ligne</button>}
@@ -295,7 +366,7 @@ export default function DynamicCharacterModal({
       </div>
       {element.type === 'computed' ? <output className="dynamic-computed" aria-label={element.label}>{evaluation.result?.computed[element.id] ?? '—'}</output>
         : element.type === 'resource' ? renderResourceControl(element, inputId)
-        : element.type === 'table' ? <TableEditor element={element} disabled={mode === 'read'} value={value} onChange={(rows) => update(element.id, rows)}
+        : element.type === 'table' ? <TableEditor key={`${character.id}-${element.id}`} element={element} disabled={mode === 'read'} value={value} onChange={(rows) => update(element.id, rows)}
           onRollRow={element.roll ? (row) => {
             try {
               onRoll(resolveTableRowRoll(element.roll!.expression, element, row, sheet, draft));

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
+import { richTextTestStubPlugin } from './richTextTestStub.mjs';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/campaign/aldor/characters/legacy' });
 const { window } = dom;
@@ -30,6 +31,7 @@ await Promise.all(Object.entries(entries).map(([name, entry]) => build({
   platform: 'node',
   format: 'esm',
   jsx: 'automatic',
+  plugins: [richTextTestStubPlugin],
   external: ['react', 'react-dom', 'react/jsx-runtime', 'lucide-react', 'three'],
   define: {
     'import.meta.env.VITE_API_URL': '""',

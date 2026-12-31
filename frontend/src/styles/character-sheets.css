@@ -47,6 +47,30 @@
 .dynamic-table textarea{min-width:150px}
 .dynamic-table-empty{margin:8px 0;color:#656b7b;font-size:10px;text-align:center}
 .dynamic-table-add{margin-top:8px}
+.dynamic-table-detail-heading,.dynamic-table .dynamic-table-detail-toggle{width:30px;min-width:30px!important;padding-right:0;text-align:center}
+.dynamic-table-detail-chevron{transform:rotate(-90deg);transition:transform .15s ease}
+.dynamic-table-detail-button[aria-expanded='true'] .dynamic-table-detail-chevron{transform:rotate(0)}
+.dynamic-table-row-expanded>td{background:#1b1e28}
+.dynamic-table-detail-row[hidden]{display:none}
+.dynamic-table .dynamic-table-detail-row>td{min-width:0;padding:10px 12px;background:#11141b;border-top:1px solid #343746;border-bottom:1px solid #343746;vertical-align:top}
+.dynamic-table-detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.dynamic-table-detail-field{min-width:0}
+.dynamic-table-detail-label{display:block;margin-bottom:5px;color:#a99dbc;font-size:9px;font-weight:700;letter-spacing:.45px}
+.dynamic-table-detail-field textarea{min-width:0;width:100%}
+.dynamic-table-detail-value{padding:7px 9px;color:#c7c9d4;background:#11141b;border:1px solid #3b3e4b;border-radius:5px;font-size:11px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+/* Texte riche Crepe dans les fiches : même thème que le journal, en plus compact. */
+.rich-text-field{position:relative;min-width:0}
+.rich-text-loading{padding:12px;color:#777d8d;background:#11141b;border:1px solid #3b3e4b;border-radius:6px;font-size:10px;text-align:center}
+.rich-text-field>.rich-text-loading{position:absolute;inset:0;z-index:2;display:grid;place-items:center;margin:0}
+.dynamic-character-sheet .rich-text-root,.dynamic-character-sheet .rich-text-root .milkdown{min-height:150px}
+.dynamic-character-sheet .rich-text-root .milkdown .ProseMirror{min-height:120px;padding:10px 12px 24px}
+.dynamic-table-detail-field-longtext{grid-column:1/-1}
+.dynamic-character-sheet .dynamic-table-detail-field .rich-text-root,.dynamic-character-sheet .dynamic-table-detail-field .rich-text-root .milkdown{min-height:130px}
+.dynamic-character-sheet .dynamic-table-detail-field .rich-text-root .milkdown .ProseMirror{min-height:100px}
+.dynamic-character-sheet .rich-text-field-readonly .rich-text-root,.dynamic-character-sheet .rich-text-field-readonly .rich-text-root .milkdown{min-height:0}
+.dynamic-character-sheet .rich-text-field-readonly .rich-text-root .milkdown .ProseMirror{min-height:0;padding:8px 10px 12px;color:#c7c9d4;cursor:default}
+.rich-text-field-readonly .rich-text-root .crepe-toolbar,.rich-text-field-readonly .rich-text-root .crepe-block-edit,.rich-text-field-readonly .rich-text-root .milkdown-toolbar{display:none!important}
+.rich-text-field-fallback small{display:block;margin-top:5px;color:#d7b46a;font-size:9px;line-height:1.45}
 .dynamic-sheet-error{margin:10px 0 0;padding:9px 11px;color:#e7a093;background:#d47b6d12;border:1px solid #74453f;border-radius:6px;font-size:11px;line-height:1.45}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .dynamic-field input:disabled,.dynamic-field select:disabled,.dynamic-field textarea:disabled,.sheet-status-field input:disabled,.stats-grid input:disabled{color:#a7a9b4;cursor:not-allowed;opacity:.68}

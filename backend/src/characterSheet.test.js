@@ -89,6 +89,39 @@ test('les tables valident chaque cellule et complètent les défauts de colonne'
   assert.throws(() => validateSheetValues(schema, { liens: Array.from({ length: 7 }, () => ({})) }, { base: values }), /lignes attendues/);
 });
 
+test('les colonnes de détail pliable sont validées et leurs valeurs conservées', () => {
+  const competences = schema.sections.find((section) => section.id === 'competences').elements[0];
+  assert.equal(competences.columns[0].detail, undefined);
+  assert.equal(competences.columns[1].type, 'number');
+  assert.equal(competences.columns[1].detail, true);
+  assert.equal(competences.columns[1].default, 1);
+  assert.equal(competences.columns[2].detail, true);
+  const values = validateSheetValues(schema, {
+    competences: [{ competence_nom: 'Magie arcanique', competence_niveau: 3, competence_detail: '**Description** de la compétence' }],
+  }, { base: initial() });
+  assert.deepEqual(values.competences, [
+    { competence_nom: 'Magie arcanique', competence_niveau: 3, competence_detail: '**Description** de la compétence' },
+  ]);
+  assert.throws(() => validateSheetValues(schema, {
+    competences: [{ competence_nom: 'Magie arcanique', competence_niveau: '3', competence_detail: '' }],
+  }, { base: initial() }), /nombre fini/);
+  assert.throws(() => validateSheetValues(schema, {
+    competences: [{ competence_nom: 'Magie arcanique', competence_niveau: 11, competence_detail: '' }],
+  }, { base: initial() }), /maximum 10/);
+
+  const revalidated = validateSheetSchema(JSON.parse(JSON.stringify(schema)));
+  const revalidatedCompetences = revalidated.sections.find((section) => section.id === 'competences').elements[0];
+  assert.equal(revalidatedCompetences.columns[1].detail, true, 'la re-validation conserve le niveau dépliable');
+  assert.equal(revalidatedCompetences.columns[2].detail, true, 'la re-validation conserve le détail');
+
+  const invalidProperty = structuredClone(example);
+  invalidProperty.sections[0].elements[0].detail = true;
+  assert.throws(() => validateSheetSchema(invalidProperty), /detail.*réservé aux colonnes/);
+  const invalidType = structuredClone(example);
+  invalidType.sections.find((section) => section.id === 'competences').elements[0].columns[2].detail = 'oui';
+  assert.throws(() => validateSheetSchema(invalidType), /detail.*booléen/);
+});
+
 test('les champs requis sont contrôlés à la sauvegarde', () => {
   const values = initial();
   assert.throws(() => validateSheetValues(schema, { name: '  ' }, { base: values }), /requis/);

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
+import { richTextTestStubPlugin } from './richTextTestStub.mjs';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 const { window } = dom;
@@ -25,6 +26,7 @@ await Promise.all([
     platform: 'node',
     format: 'esm',
     jsx: 'automatic',
+    plugins: [richTextTestStubPlugin],
     external: ['react', 'react-dom', 'react/jsx-runtime', 'lucide-react'],
   }),
   build({
@@ -72,7 +74,10 @@ async function render(element) {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = createRoot(container);
-  await act(async () => { root.render(element); });
+  await act(async () => {
+    root.render(element);
+    await Promise.resolve(); await Promise.resolve();
+  });
   return { container, root, unmount: async () => { await act(async () => root.unmount()); container.remove(); } };
 }
 
@@ -227,9 +232,9 @@ test('l’administrateur peut choisir le joueur associé dans la fiche', async (
   await view.unmount();
 });
 
-test('le renderer affiche les dés, les calculs et respecte la projection joueur', () => {
-  const markup = renderToStaticMarkup(modal(makeCharacter(false)));
-  const documentFragment = new JSDOM(markup).window.document;
+test('le renderer affiche les dés, les calculs et respecte la projection joueur', async () => {
+  const view = await render(modal(makeCharacter(false)));
+  const documentFragment = view.container;
   const dex = documentFragment.querySelector('select[aria-label="DEX (Dextérité)"]');
   assert.ok(dex);
   assert.deepEqual([...dex.options].map((option) => option.textContent), ['d6', 'd8', 'd10', 'd12']);
@@ -238,18 +243,109 @@ test('le renderer affiche les dés, les calculs et respecte la projection joueur
   assert.equal(documentFragment.querySelector('output[aria-label="Points de Vie (PV) actuels"]').textContent.replace(/\s+/g, ' ').trim(), '45 / 45');
   assert.equal(documentFragment.querySelector('output[aria-label="Seuil de Crise (PV max / 2)"]').textContent, '22');
   // Jauges colorées : couleurs explicites de l'exemple (PV rouge, PM bleu, PI jaune).
-  const trackStyles = [...documentFragment.querySelectorAll('.dynamic-resource-track span')].map((span) => span.getAttribute('style'));
-  assert.equal(trackStyles.length, 3, 'fabula sans maximum n’a pas de jauge');
-  assert.ok(trackStyles[0].includes('#d47b6d'), 'PV : rouge du template');
-  assert.ok(trackStyles[1].includes('#5b8dd9'), 'PM : bleu du template');
-  assert.ok(trackStyles[2].includes('#d7b46a'), 'PI : jaune du template');
-  assert.ok(markup.includes('Test DEX + INT'));
-  assert.ok(markup.includes('Secret du MJ'));
+  const trackColors = [...documentFragment.querySelectorAll('.dynamic-resource-track span')].map((span) => span.style.background);
+  const normalizedColor = (color) => {
+    const probe = document.createElement('span');
+    probe.style.background = color;
+    return probe.style.background;
+  };
+  assert.equal(trackColors.length, 3, 'fabula sans maximum n’a pas de jauge');
+  assert.equal(trackColors[0], normalizedColor('#d47b6d'), 'PV : rouge du template');
+  assert.equal(trackColors[1], normalizedColor('#5b8dd9'), 'PM : bleu du template');
+  assert.equal(trackColors[2], normalizedColor('#d7b46a'), 'PI : jaune du template');
+  assert.ok(documentFragment.textContent.includes('Test DEX + INT'));
+  const gmNotes = documentFragment.querySelector('textarea[aria-label="Notes du MJ"]');
+  assert.ok(gmNotes);
+  assert.equal(gmNotes.value, 'Secret du MJ');
+  assert.equal(gmNotes.dataset.richText, 'crepe', 'les longtext utilisent le composant rich text');
+  assert.equal(gmNotes.disabled, true, 'le rich text est en lecture seule hors édition');
 
   const playerMarkup = renderToStaticMarkup(modal(makeCharacter(true)));
   assert.equal(playerMarkup.includes('Secret du MJ'), false);
   assert.equal(playerMarkup.includes('Notes du MJ'), false);
   assert.ok(playerMarkup.includes('d12'));
+  await view.unmount();
+});
+
+test('les compétences affichent leur nom et déplient niveau et rich text indépendamment', async () => {
+  const character = makeCharacter(false);
+  character.values.competences = [
+    { competence_nom: 'Magie arcanique', competence_niveau: 2, competence_detail: 'Premier détail' },
+    { competence_nom: 'Survie', competence_niveau: 3, competence_detail: 'Second détail' },
+  ];
+  const view = await render(modal(character));
+  const toggles = view.container.querySelectorAll('.dynamic-table-detail-button');
+  const details = view.container.querySelectorAll('.dynamic-table-detail-row');
+  assert.equal(toggles.length, 2, 'seules les lignes avec détail ont un bouton');
+  assert.equal(details.length, 2);
+  assert.equal(toggles[0].getAttribute('aria-expanded'), 'false');
+  assert.equal(toggles[0].getAttribute('aria-controls'), details[0].id);
+  assert.equal(details[0].hidden, true, 'le détail est replié par défaut');
+  assert.equal(details[1].hidden, true);
+  assert.equal(details[0].querySelector('textarea'), null, 'aucun éditeur riche n’est monté dans une ligne repliée');
+  assert.equal(view.container.querySelector('input[aria-label="Nom, ligne 1"]').value, 'Magie arcanique');
+
+  await act(async () => { toggles[0].dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+  assert.equal(toggles[0].getAttribute('aria-expanded'), 'true');
+  assert.equal(details[0].hidden, false);
+  const detailInput = details[0].querySelector('textarea[aria-label="Détail de la compétence, détail ligne 1"]');
+  assert.equal(detailInput.value, 'Premier détail');
+  assert.equal(detailInput.dataset.richText, 'crepe');
+  assert.equal(detailInput.disabled, true);
+  assert.equal(details[0].querySelector('.dynamic-table-detail-field-number .dynamic-table-detail-value').textContent, '2');
+  assert.equal(details[1].hidden, true, 'les autres lignes restent repliées');
+  assert.equal(details[1].querySelector('textarea'), null);
+
+  await act(async () => { toggles[0].dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+  assert.equal(toggles[0].getAttribute('aria-expanded'), 'false');
+  assert.equal(details[0].hidden, true);
+  assert.equal(details[0].querySelector('textarea'), null, 'replier démonte l’éditeur sans perdre le brouillon');
+  await view.unmount();
+});
+
+test('un détail rich text et un niveau modifiés puis repliés sont sauvegardés', async () => {
+  const character = makeCharacter(false);
+  character.values.competences = [
+    { competence_nom: 'Magie arcanique', competence_niveau: 4, competence_detail: 'Description initiale' },
+  ];
+  const saves = [];
+  const view = await render(modal(character, { onSave: async (patch) => { saves.push(patch); } }));
+  await startEdit(view);
+  const expand = view.container.querySelector('button[aria-label="Déplier le détail, ligne 1"]');
+  await act(async () => { expand.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+  const detailInput = view.container.querySelector('textarea[aria-label="Détail de la compétence, détail ligne 1"]');
+  assert.ok(detailInput);
+  assert.equal(detailInput.dataset.richText, 'crepe');
+  assert.equal(detailInput.disabled, false);
+  const niveauInput = view.container.querySelector('input[aria-label="Niveau, détail ligne 1"]');
+  assert.equal(niveauInput.type, 'number');
+  assert.equal(niveauInput.value, '4');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(niveauInput, '7');
+    niveauInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    niveauInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  assert.equal(niveauInput.value, '7');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(detailInput, '**Description mise à jour**');
+    detailInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    detailInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  const collapse = view.container.querySelector('button[aria-label="Replier le détail, ligne 1"]');
+  await act(async () => { collapse.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+  assert.equal(view.container.querySelector('.dynamic-table-detail-row').hidden, true);
+  assert.equal(view.container.querySelector('.dynamic-table-detail-row textarea'), null);
+
+  const save = [...view.container.querySelectorAll('.modal-footer button')].find((button) => button.textContent.includes('Enregistrer'));
+  await act(async () => {
+    save.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    await Promise.resolve(); await Promise.resolve();
+  });
+  assert.equal(saves.length, 1);
+  assert.deepEqual(saves[0].values.competences, [
+    { competence_nom: 'Magie arcanique', competence_niveau: 7, competence_detail: '**Description mise à jour**' },
+  ]);
+  await view.unmount();
 });
 
 test('la sélection d12 alimente le jet et la sauvegarde typée', async () => {

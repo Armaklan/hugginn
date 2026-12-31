@@ -54,7 +54,10 @@ export interface SheetResourceElement extends SheetElementBase {
   /** Couleur de la jauge (#rgb ou #rrggbb) ; affectation auto si absente. */
   color?: string;
 }
-export type SheetColumnElement = SheetTextElement | SheetNumberElement | SheetSelectElement | SheetBooleanElement;
+export type SheetColumnElement = (SheetTextElement | SheetNumberElement | SheetSelectElement | SheetBooleanElement) & {
+  /** Colonne masquée dans la ligne principale et affichée dans son détail dépliable. */
+  detail?: boolean;
+};
 export interface SheetTableRoll {
   label: string;
   /** Expression avec références {colonne} résolues sur la valeur de la ligne. */

@@ -114,6 +114,10 @@ function tableRow(element, row, path, enforceRequired = false) {
 function normalizeElement(input, path, column = false) {
   const raw = object(input, path);
   const base = common(raw, path);
+  if (raw.detail !== undefined) {
+    if (!column) fail(`${path}.detail`, 'réservé aux colonnes des tables');
+    base.detail = boolean(raw.detail, `${path}.detail`);
+  }
   if (column && (!COLUMN_TYPES.has(base.type) || raw.gmOnly || raw.roll || raw.wide)) {
     fail(path, 'colonne invalide (text, longtext, number, select ou boolean uniquement)');
   }

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
+import { richTextTestStubPlugin } from './richTextTestStub.mjs';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 const { window } = dom;
@@ -29,6 +30,7 @@ async function loadComponent(name, relativePath) {
     platform: 'node',
     format: 'esm',
     jsx: 'automatic',
+    plugins: [richTextTestStubPlugin],
     external: ['react', 'react-dom', 'react/jsx-runtime', 'lucide-react'],
   });
   return import(pathToFileURL(outfile).href);
