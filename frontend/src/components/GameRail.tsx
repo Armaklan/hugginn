@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { BookOpen, Dices, History, LogOut, Map as MapIcon, MessageSquare, Music, RotateCcw, Search, Send, Shield, Sparkles, SquareKanban, UserPlus, Users, UsersRound, X, ChevronRight } from 'lucide-react';
+import { BookOpen, Dices, History, LogOut, Map as MapIcon, MessageSquare, Music, RotateCcw, Search, Send, Shield, Sparkles, SquareKanban, SquareTerminal, UserPlus, Users, UsersRound, X, ChevronRight } from 'lucide-react';
 import type { BoardElement, Character, DiceRoll, JournalNote, Presence, RoomState, User } from '../types';
 import type { NotePayload } from '../api';
+import type { MacroDefinition } from '../macroStorage';
 import { getCharacterResources, shortResourceLabel } from '../characterResources';
 import { contrastTextColor, DICE_COLORS, GM_DICE_COLOR } from '../diceColors';
 import { clampPanelRect, loadPanelLayouts, movePanelRect, resizePanelRect, savePanelLayouts, type PanelId, type PanelLayoutMap, type PanelRect } from '../panelLayout';
-import { PANEL_SHORTCUTS, shortcutForPanel } from '../panelShortcuts';
+import { shortcutForPanel, visiblePanelShortcuts } from '../panelShortcuts';
 import { deduplicatePresence, presenceAccountKey } from '../presence';
 import ScenePanel from './ScenePanel';
 import JournalPanel from './JournalPanel';
 import CardPanel from './CardPanel';
 import MusicPanel from './MusicPanel';
+import MacroPanel from './MacroPanel';
 
 export type RailPanel = PanelId;
 
@@ -75,6 +77,8 @@ interface GameRailProps {
   onStopMusic: () => void;
   onRenameMusic: (trackId: string, name: string) => Promise<void>;
   onDeleteMusic: (trackId: string) => void;
+  /** Panel Macro (MJ uniquement) : exécute une macro dans la partie. */
+  onRunMacro: (macro: MacroDefinition) => Promise<void>;
 }
 
 const dice = [4, 6, 8, 10, 12, 20, 100];
@@ -100,20 +104,9 @@ const tabIcons: Record<RailPanel, LucideIcon> = {
   scenes: MapIcon,
   players: UsersRound,
   music: Music,
+  macro: SquareTerminal,
   card: SquareKanban,
 };
-// Boutons du rail : uniquement les panels à raccourci. Le panel Carte n'en a
-// pas — il s'ouvre uniquement en cliquant une carte du tableau.
-const tabs: { id: RailPanel; label: string; icon: LucideIcon }[] = PANEL_SHORTCUTS.map(({ panel, label }) => ({
-  id: panel,
-  label,
-  icon: tabIcons[panel],
-}));
-// Panels affichables une fois ouverts (le panel Carte compris, sans bouton rail).
-const panelTabs: { id: RailPanel; label: string; icon: LucideIcon }[] = [
-  ...tabs,
-  { id: 'card', label: 'Carte', icon: tabIcons.card },
-];
 
 function CharacterRow({ character, onOpen }: { character: Character; onOpen: () => void }) {
   const hpPercent = character.maxHp > 0 ? Math.max(0, Math.min(100, (character.hp / character.maxHp) * 100)) : 0;
@@ -224,7 +217,20 @@ function PlayersPanel({ presence, self, user, onInvite, onDiceColor }: { presenc
   </div>;
 }
 
-export default function GameRail({ room, user, presence, self, unreadRolls, unreadMessages, activePanel, openPanels, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, onInvite, onSaveNote, onDeleteNote, onCreateNote, activeCard, cardNote, onPatchCard, onDeleteCard, selectedNoteId, onSelectNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onSceneSettings, onSearch, onExit, onAdmin, musicVolume, onMusicVolume, audioBlocked, onEnableAudio, onUploadMusic, onPlayMusic, onStopMusic, onRenameMusic, onDeleteMusic }: GameRailProps) {
+export default function GameRail({ room, user, presence, self, unreadRolls, unreadMessages, activePanel, openPanels, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, onInvite, onSaveNote, onDeleteNote, onCreateNote, activeCard, cardNote, onPatchCard, onDeleteCard, selectedNoteId, onSelectNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onSceneSettings, onSearch, onExit, onAdmin, musicVolume, onMusicVolume, audioBlocked, onEnableAudio, onUploadMusic, onPlayMusic, onStopMusic, onRenameMusic, onDeleteMusic, onRunMacro }: GameRailProps) {
+  // Boutons du rail : uniquement les panels à raccourci visibles pour ce rôle
+  // (Macro est réservé au MJ). Le panel Carte n'a pas de bouton — il s'ouvre
+  // uniquement en cliquant une carte du tableau.
+  const tabs: { id: RailPanel; label: string; icon: LucideIcon }[] = visiblePanelShortcuts(user.role === 'admin').map(({ panel, label }) => ({
+    id: panel,
+    label,
+    icon: tabIcons[panel],
+  }));
+  // Panels affichables une fois ouverts (le panel Carte compris, sans bouton rail).
+  const panelTabs: { id: RailPanel; label: string; icon: LucideIcon }[] = [
+    ...tabs,
+    { id: 'card', label: 'Carte', icon: tabIcons.card },
+  ];
   const visiblePanelIds = openPanels ?? (activePanel ? [activePanel] : []);
   const visibleTabs = visiblePanelIds.flatMap((id) => {
     const tab = panelTabs.find((entry) => entry.id === id);
@@ -380,6 +386,7 @@ export default function GameRail({ room, user, presence, self, unreadRolls, unre
           {tab.id === 'scenes' && <ScenePanel room={room} user={user} presence={visiblePresence} onJoinScene={onJoinScene} onCreateScene={onCreateScene} onEditScene={onEditScene} onActivateScene={onActivateScene} onSceneSettings={onSceneSettings} />}
           {tab.id === 'players' && <PlayersPanel presence={visiblePresence} self={self} user={user} onInvite={onInvite} onDiceColor={onDiceColor} />}
           {tab.id === 'music' && <MusicPanel room={room} user={user} volume={musicVolume} onVolumeChange={onMusicVolume} audioBlocked={audioBlocked} onEnableAudio={onEnableAudio} onUpload={onUploadMusic} onPlay={onPlayMusic} onStop={onStopMusic} onRename={onRenameMusic} onDelete={onDeleteMusic} onNotify={onNotify} />}
+          {tab.id === 'macro' && <MacroPanel userId={user.id} onRun={onRunMacro} onNotify={onNotify} />}
         </div>
         <div
           className="game-panel-resize"

@@ -78,7 +78,8 @@ test('les anciens résultats personnage et élément sont conservés et les comm
 
 test('la recherche permet de basculer chaque panel et indique son état et son raccourci', () => {
   const results = buildSearchResults(room, 'panel', false, ['chat']);
-  // Sept panels à raccourci : le panel Carte ne s'ouvre que depuis une carte du board.
+  // Sept panels à raccourci pour un joueur : le panel Carte ne s'ouvre que depuis
+  // une carte du board et le panel Macro est réservé au MJ.
   assert.equal(results.length, 7);
   assert.ok(results.every((result) => result.kind === 'panel' && result.action === 'toggle'));
   assert.equal(results[0].panelId, 'chat');
@@ -95,6 +96,21 @@ test('la recherche permet de basculer chaque panel et indique son état et son r
   const music = buildSearchResults(room, 'musique');
   assert.equal(music.length, 1);
   assert.equal(music[0].panelId, 'music');
+});
+
+test('le panel Macro n’apparaît dans la recherche que pour le MJ', () => {
+  // Joueur : ni la catégorie « panel » ni une recherche directe ne révèle Macro.
+  assert.ok(!buildSearchResults(room, 'panel', false).some((result) => result.panelId === 'macro'));
+  assert.deepEqual(buildSearchResults(room, 'macro', false), []);
+  assert.deepEqual(buildSearchResults(room, 'F8', false), []);
+  // MJ : le panel Macro est proposé avec son raccourci F8.
+  const adminPanels = buildSearchResults(room, 'panel', true);
+  assert.equal(adminPanels.length, 8);
+  const macro = buildSearchResults(room, 'macro', true);
+  assert.equal(macro.length, 1);
+  assert.equal(macro[0].panelId, 'macro');
+  assert.equal(macro[0].action, 'toggle');
+  assert.match(macro[0].subtitle, /Ouvrir.*F8/);
 });
 
 test('les notes de contenu des cartes ne polluent pas les résultats du journal', () => {

@@ -139,7 +139,7 @@ export default function SearchPalette({ query, results, command, onQuery, onClos
             </button>;
           }) : <p>Aucun résultat</p>}
         </div> : null}
-        {!normalized && <p className="search-palette-hint">Recherchez parmi les panels, personnages, éléments, scènes, journals et musiques.<br /><span className="search-command-hints"><code>F1–F7</code> pour les panels · <code>/msg message</code> pour le chat · <code>/roll 1d6</code> pour les dés.</span><br /><span className="search-command-hints"><kbd>↑↓</kbd> naviguer · <kbd>Entrée</kbd> valider · <kbd>Échap</kbd> fermer</span></p>}
+        {!normalized && <p className="search-palette-hint">Recherchez parmi les panels, personnages, éléments, scènes, journals et musiques.<br /><span className="search-command-hints"><code>F1–F8</code> pour les panels · <code>/msg message</code> pour le chat · <code>/roll 1d6</code> pour les dés.</span><br /><span className="search-command-hints"><kbd>↑↓</kbd> naviguer · <kbd>Entrée</kbd> valider · <kbd>Échap</kbd> fermer</span></p>}
       </div>
     </div>
   );

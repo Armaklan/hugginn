@@ -7,7 +7,10 @@ import GameRail, { type RailPanel } from './components/GameRail';
 import SearchPalette from './components/SearchPalette';
 import LinkModal from './components/LinkModal';
 import { buildSearchResults, parseSearchCommand, type SearchCommand, type SearchResult } from './search';
-import { panelForShortcut } from './panelShortcuts';
+import { isPanelAllowed, panelForShortcut } from './panelShortcuts';
+import MacroPromptModal from './components/MacroPromptModal';
+import { createMacroApi, executeMacro, MacroCancelledError, type MacroPromptRequest } from './macroRuntime';
+import type { MacroDefinition } from './macroStorage';
 import { CharacterModal, ElementModal, InviteModal, LibraryModal, type LibraryAsset } from './components/Modals';
 import CharacterCreateModal from './components/CharacterCreateModal';
 import SceneModal from './components/SceneModal';
@@ -95,6 +98,12 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const [unreadMessages, setUnreadMessages] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  // Macro en cours : une seule à la fois, et une seule modale de saisie ouverte.
+  const macroRunningRef = useRef(false);
+  // Erreurs de sauvegarde déjà notifiées par saveCharacter (pas de double toast).
+  const macroNotifiedErrorsRef = useRef(new WeakSet<object>());
+  const [macroPrompt, setMacroPrompt] = useState<{ id: number; request: MacroPromptRequest } | null>(null);
+  const macroPromptResolverRef = useRef<{ resolve: (value: unknown) => void; reject: (error: Error) => void } | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const socketGenerationRef = useRef(0);
   const currentSceneIdRef = useRef<string | null>(null);
@@ -284,13 +293,16 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       setActiveCardId(null);
       return;
     }
+    // Panels réservés au MJ (Macro) : aucune porte d'entrée pour les joueurs,
+    // que la demande vienne du rail, de la recherche ou d'un raccourci clavier.
+    if (!isPanelAllowed(panel, user.role === 'admin')) return;
     if (openPanelsRef.current.includes(panel)) {
       setOpenPanels((current) => current.filter((id) => id !== panel));
       if (panel === 'journal') setSelectedNoteId(null);
       return;
     }
     openPanel(panel);
-  }, [openPanel]);
+  }, [openPanel, user.role]);
 
   const receiveRoom = useCallback((next: RoomState) => {
     const previous = roomRef.current;
@@ -756,6 +768,63 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     notify(`Personnage « ${character.name} » créé.`, 'success');
   }, [roomId, notify]);
 
+  // --- Macros JavaScript du MJ (panel Macro, F8) ---
+
+  const requestMacroPrompt = useCallback((request: MacroPromptRequest): Promise<unknown> => {
+    if (macroPromptResolverRef.current) {
+      return Promise.reject(new Error('Une saisie est déjà en cours pour une autre macro.'));
+    }
+    return new Promise((resolve, reject) => {
+      macroPromptResolverRef.current = { resolve, reject };
+      setMacroPrompt({ id: Date.now(), request });
+    });
+  }, []);
+
+  const settleMacroPrompt = useCallback((outcome: { value: unknown } | { cancelled: true }) => {
+    const resolver = macroPromptResolverRef.current;
+    macroPromptResolverRef.current = null;
+    setMacroPrompt(null);
+    if (!resolver) return;
+    if ('cancelled' in outcome) resolver.reject(new MacroCancelledError());
+    else resolver.resolve(outcome.value);
+  }, []);
+
+  const runMacro = useCallback(async (macro: MacroDefinition) => {
+    if (user.role !== 'admin') { notify('Les macros sont réservées au MJ.', 'error'); return; }
+    if (macroRunningRef.current) { notify('Une macro est déjà en cours d’exécution.', 'info'); return; }
+    macroRunningRef.current = true;
+    try {
+      const api = createMacroApi({
+        getRoom: () => roomRef.current,
+        getUser: () => user,
+        updateCharacter: async (id, patch) => {
+          try {
+            await saveCharacter(id, patch);
+          } catch (error) {
+            // saveCharacter a déjà notifié l'erreur : la marquer évite un double toast.
+            if (error && typeof error === 'object') macroNotifiedErrorsRef.current.add(error);
+            throw error;
+          }
+        },
+        roll,
+        sendChat,
+        notify,
+        requestPrompt: requestMacroPrompt,
+      });
+      const result = await executeMacro(macro.code, api);
+      // Une chaîne retournée par la macro devient une notification de succès.
+      if (typeof result === 'string' && result.trim()) notify(result, 'success');
+    } catch (error) {
+      if (error instanceof MacroCancelledError) {
+        notify(`Macro « ${macro.name} » annulée.`, 'info');
+      } else if (!(error && typeof error === 'object' && macroNotifiedErrorsRef.current.has(error))) {
+        notify(`Macro « ${macro.name} » : ${error instanceof Error ? error.message : String(error)}`, 'error');
+      }
+    } finally {
+      macroRunningRef.current = false;
+    }
+  }, [user, notify, saveCharacter, roll, sendChat, requestMacroPrompt]);
+
   // --- Blocs-notes collaboratifs du journal ---
 
   const saveNote = useCallback((payload: NotePayload) => {
@@ -1058,6 +1127,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         audioBlocked={audioBlocked} onEnableAudio={enableAudio}
         onUploadMusic={uploadMusic} onPlayMusic={playMusic} onStopMusic={stopMusic}
         onRenameMusic={renameMusic} onDeleteMusic={deleteMusic}
+        onRunMacro={runMacro}
       />
 
       {audioBlocked && playbackPlaying && <button type="button" className="music-blocked-float" onClick={enableAudio}>
@@ -1087,6 +1157,13 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     {modal === 'link' && editingElement && editingElement.type === 'link' && <LinkModal key={editingElement.id} element={editingElement} onClose={closeElementEditor} onSave={(patch) => saveElementDetails(editingElement.id, patch)} onDelete={() => { deleteElements([editingElement.id]); closeElementEditor(); }} />}
     {sceneModal?.mode === 'create' && <SceneModal defaultChapter={room.chapter} onClose={() => setSceneModal(null)} onSubmit={handleCreateScene} />}
     {sceneModal?.mode === 'edit' && editingScene && <SceneModal key={editingScene.id} scene={editingScene} onClose={() => setSceneModal(null)} onSubmit={(payload) => handleUpdateScene(editingScene.id, payload)} />}
+    {macroPrompt && <MacroPromptModal
+      key={macroPrompt.id}
+      request={macroPrompt.request}
+      characters={room.characters}
+      onSubmit={(value) => settleMacroPrompt({ value })}
+      onCancel={() => macroPrompt.request.kind === 'confirm' ? settleMacroPrompt({ value: false }) : settleMacroPrompt({ cancelled: true })}
+    />}
     <DiceThrowLayer queue={throwQueue} activeModal={modal} onDone={() => setThrowQueue((current) => current.slice(1))} />
     <div className="toast-stack">{toasts.map((toast) => <div key={toast.id} className={'toast toast-' + (toast.kind || 'info')}>{toast.kind === 'error' ? <AlertCircle size={17} /> : toast.kind === 'success' ? <Check size={17} /> : <Dices size={17} />}<span>{toast.text}</span><button onClick={() => setToasts((current) => current.filter((item) => item.id !== toast.id))}><X size={13} /></button></div>)}</div>
   </div>;

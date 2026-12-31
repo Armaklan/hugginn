@@ -73,7 +73,7 @@ frontend/src/
 ├── api.ts            # client REST et construction des URL WebSocket
 ├── HugginnApp.tsx    # état de la campagne et synchronisation temps réel
 ├── search.ts         # recherche pure, scènes, journal et commandes /msg /roll
-├── panelShortcuts.ts # mapping F1–F7 et métadonnées des panels
+├── panelShortcuts.ts # mapping F1–F8 et métadonnées des panels
 ├── types.ts          # contrats TypeScript échangés avec l’API
 ├── pages/            # connexion, campagnes, admin et vues détachées
 ├── components/       # board, panneaux, fiches, journal et modales
@@ -119,7 +119,8 @@ Ces règles priment sur une simplification côté interface.
 - Les événements et réponses temps réel doivent utiliser des **projections filtrées**, pas exposer l’état complet de toutes les scènes.
 - Les présences techniques sont par connexion, mais le frontend dédoublonne les joueurs par `userId`. Curseurs et présences sont isolés par scène.
 - Les clients ignorent les états dont la `revision` est plus ancienne. Toute modification du protocole doit synchroniser backend, frontend, types, tests et documentation.
-- Le rail utilise `openPanels` pour conserver plusieurs panneaux ouverts ; ne pas revenir à un état à onglet unique. Leurs layouts restent indépendants dans `panelLayout.ts` et les raccourcis F1–F7 sont centralisés dans `panelShortcuts.ts`.
+- Le rail utilise `openPanels` pour conserver plusieurs panneaux ouverts ; ne pas revenir à un état à onglet unique. Leurs layouts restent indépendants dans `panelLayout.ts` et les raccourcis F1–F8 sont centralisés dans `panelShortcuts.ts`.
+- Le panel **Macro** (F8) est réservé au rôle `admin` : raccourci marqué `adminOnly` dans `panelShortcuts.ts`, filtré dans le rail et la recherche via `visiblePanelShortcuts`, bloqué dans `handlePanel` (`isPanelAllowed`) et revérifié dans `runMacro`. Les macros sont stockées en localStorage par utilisateur (`macroStorage.ts`, exemples semés au premier lancement) ; leur code est le corps d'une fonction async recevant `api` (`macroRuntime.ts`, modales de saisie via `MacroPromptModal.tsx`, API documentée dans `docs/macros.md`). Leurs modifications de fiches passent par `saveCharacter`, donc par les routes validées par le serveur : ne jamais contourner cette chaîne.
 - La palette utilise `search.ts` pour les panels, personnages, éléments, scènes, notes et musiques. Sélectionner un élément envoie un `centerRequest` au `Board`, qui utilise `centerCameraOnElement` sans changer le zoom. Une musique propose « Ouvrir le panel Musique » à tous et « Diffuser / Arrêter la diffusion » au seul admin (actions `play`/`stop` réutilisant `playMusic`/`stopMusic`, comme les scènes réutilisent `joinScene`/`handleActivateScene`).
 - Dans la palette, les flèches haut/bas parcourent les propositions activées avec bouclage, Entrée valide la proposition active et le focus reste dans le champ de recherche pendant la navigation et la saisie.
 - `/msg` et `/roll` doivent réutiliser `sendChat` et `roll` afin de conserver les mêmes permissions, replis HTTP, notifications et animation 3D que les panneaux.

@@ -1,6 +1,6 @@
 import type { RoomState } from './types';
 import type { PanelId } from './panelLayout';
-import { PANEL_SHORTCUTS } from './panelShortcuts';
+import { visiblePanelShortcuts } from './panelShortcuts';
 import { formatTrackSize } from './musicUtils';
 
 export type SearchResultKind = 'character' | 'element' | 'scene' | 'journal' | 'panel' | 'music';
@@ -44,7 +44,8 @@ export function buildSearchResults(room: RoomState, query: string, isAdmin = fal
   if (!normalized || parseSearchCommand(query)) return [];
 
   const results: SearchResult[] = [];
-  for (const entry of PANEL_SHORTCUTS) {
+  // Les panels réservés au MJ (Macro) n'apparaissent que dans sa recherche.
+  for (const entry of visiblePanelShortcuts(isAdmin)) {
     if (!matches(`panel panneau ${entry.label} ${entry.panel} ${entry.key}`, normalized)) continue;
     results.push({
       id: entry.panel,

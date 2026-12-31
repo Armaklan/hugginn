@@ -60,7 +60,7 @@ test('la palette affiche une commande prête à exécuter ou une aide si elle es
 test('la palette vide documente les nouvelles catégories et les commandes', () => {
   const documentFragment = fragment({});
   assert.ok(documentFragment.textContent.includes('journals et musiques'));
-  assert.ok(documentFragment.textContent.includes('F1–F7'));
+  assert.ok(documentFragment.textContent.includes('F1–F8'));
   assert.ok(documentFragment.textContent.includes('/msg message'));
   assert.ok(documentFragment.textContent.includes('/roll 1d6'));
 });
