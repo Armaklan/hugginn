@@ -69,6 +69,8 @@ export function buildSearchResults(room: RoomState, query: string, isAdmin = fal
 
   // Comme auparavant, les éléments recherchés sont ceux de la scène consultée.
   for (const element of room.elements ?? []) {
+    // Les liens sont des connexions, pas du contenu : hors recherche.
+    if (element.type === 'link') continue;
     const tags = Array.isArray(element.data.tags) ? element.data.tags.join(' ') : '';
     const haystack = `${String(element.data.label || '')} ${String(element.data.text || '')} ${tags} ${element.type}`;
     if (!matches(haystack, normalized)) continue;

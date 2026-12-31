@@ -1,4 +1,5 @@
 import type { BoardBounds, BoardElement, BoardSettings, Camera } from './types';
+import { computeLinkGeometry, isEllipseElement, type LinkEndpointResolver } from '../../shared/linkGeometry.js';
 
 export const BOARD_PADDING = 80;
 
@@ -23,8 +24,29 @@ export function normalizeBounds(board: BoardSettings): BoardBounds {
   };
 }
 
+/**
+ * Résolveur d'extrémités de lien pour une liste d'éléments : bornes et forme
+ * de chaque élément, ou null pour un id inconnu ou un autre lien. Miroir de
+ * makeEndpointResolver côté backend (même module partagé pour le calcul).
+ */
+export function makeEndpointResolver(elements: BoardElement[]): LinkEndpointResolver {
+  const byId = new Map(elements.map((element) => [element.id, element]));
+  return (id) => {
+    const element = byId.get(id);
+    if (!element || element.type === 'link') return null;
+    return { bounds: getElementBounds(element), ellipse: isEllipseElement(element) };
+  };
+}
+
 /** Retourne les coordonnées absolues occupées par un élément. */
-export function getElementBounds(element: BoardElement): BoardBounds {
+export function getElementBounds(element: BoardElement, resolveEndpoint: LinkEndpointResolver | null = null): BoardBounds {
+  // Un lien n'occupe pas de rectangle propre : ses bornes sont recalculées
+  // depuis les positions courantes de ses extrémités. Sans résolveur (ou
+  // extrémité introuvable), repli sur le rectangle stocké.
+  if (element.type === 'link' && resolveEndpoint) {
+    const geometry = computeLinkGeometry(element, resolveEndpoint);
+    if (geometry) return geometry.bounds;
+  }
   if (element.type === 'draw' && Array.isArray(element.data.points) && element.data.points.length) {
     const points = element.data.points.filter((point) => Array.isArray(point) && point.length >= 2 && Number.isFinite(point[0]) && Number.isFinite(point[1]));
     if (points.length) {
@@ -65,8 +87,8 @@ export function centerCameraOnElement(element: BoardElement, viewportWidth: numb
   };
 }
 
-export function expandBounds(bounds: BoardBounds, element: BoardElement, padding = 0): BoardBounds {
-  const elementBounds = getElementBounds(element);
+export function expandBounds(bounds: BoardBounds, element: BoardElement, padding = 0, resolveEndpoint: LinkEndpointResolver | null = null): BoardBounds {
+  const elementBounds = getElementBounds(element, resolveEndpoint);
   return {
     minX: Math.min(bounds.minX, elementBounds.minX - padding),
     minY: Math.min(bounds.minY, elementBounds.minY - padding),
@@ -80,16 +102,18 @@ export function unionBounds(a: BoardBounds, b: BoardBounds): BoardBounds {
 }
 
 export function getBoardBounds(board: BoardSettings, elements: BoardElement[]): BoardBounds {
-  return elements.reduce((bounds, element) => expandBounds(bounds, element), normalizeBounds(board));
+  const resolveEndpoint = makeEndpointResolver(elements);
+  return elements.reduce((bounds, element) => expandBounds(bounds, element, 0, resolveEndpoint), normalizeBounds(board));
 }
 
-export function expandBoardForElement(board: BoardSettings, element: BoardElement, padding = BOARD_PADDING): BoardSettings {
+export function expandBoardForElement(board: BoardSettings, element: BoardElement, padding = BOARD_PADDING, resolveEndpoint: LinkEndpointResolver | null = null): BoardSettings {
   const normalized = { ...board, bounds: normalizeBounds(board) };
-  return { ...normalized, bounds: expandBounds(normalized.bounds!, element, padding) };
+  return { ...normalized, bounds: expandBounds(normalized.bounds!, element, padding, resolveEndpoint) };
 }
 
 export function expandBoardForElements(board: BoardSettings, elements: BoardElement[], padding = BOARD_PADDING): BoardSettings {
-  return elements.reduce<BoardSettings>((current, element) => expandBoardForElement(current, element, padding), { ...board, bounds: normalizeBounds(board) });
+  const resolveEndpoint = makeEndpointResolver(elements);
+  return elements.reduce<BoardSettings>((current, element) => expandBoardForElement(current, element, padding, resolveEndpoint), { ...board, bounds: normalizeBounds(board) });
 }
 
 export function boundsSize(bounds: BoardBounds) {

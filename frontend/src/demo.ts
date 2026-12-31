@@ -16,6 +16,7 @@ export function createDemoRoom(): RoomState {
       { id: 'token-brom', type: 'token', x: 325, y: 660, width: 82, height: 82, rotation: 0, z: 5, data: { label: 'Brom', image: '/avatars/brom.svg', color: '#a47d62', ring: '#d0a47d', status: 'active' } },
       { id: 'token-nyx', type: 'token', x: 875, y: 345, width: 82, height: 82, rotation: 0, z: 5, data: { label: 'Nyx', image: '/avatars/nyx.svg', color: '#9b87b8', ring: '#c4b0dc', status: 'active' } },
       { id: 'token-gardien', type: 'token', x: 1190, y: 280, width: 92, height: 92, rotation: 0, z: 5, data: { label: 'Gardien', image: '/avatars/gardien.svg', color: '#a65f58', ring: '#d47b6d', status: 'enemy' } },
+      { id: 'link-lyra-gardien', type: 'link', x: 0, y: 0, width: 1, height: 1, rotation: 0, z: 4, data: { from: 'token-lyra', to: 'token-gardien', label: 'Menace', color: '#d47b6d', strokeWidth: 2.5, curve: 0.22, arrowFrom: false, arrowTo: true, dashed: false, fontSize: 13 } },
       { id: 'note-runes', type: 'note', x: 1030, y: 710, width: 245, height: 154, rotation: -3, z: 6, data: { text: 'La porte est scellée.\nTrois runes à trouver avant\nque la lune ne se lève.', color: '#e7c76d', author: 'Note du MJ' } },
       { id: 'chest-1', type: 'image', x: 1260, y: 570, width: 94, height: 94, rotation: 0, z: 4, data: { image: '/assets/chest.svg', label: 'Coffre ancien', color: '#d7b46a' } },
       { id: 'label-entree', type: 'text', x: 190, y: 820, width: 220, height: 40, rotation: 0, z: 3, data: { text: 'ENTRÉE DE LA CRYPTE', color: '#c5b28a', fontSize: 15, align: 'left' } },

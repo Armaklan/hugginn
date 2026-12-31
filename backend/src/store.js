@@ -2,7 +2,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSeedRoom, createEmptyRoom, DEFAULT_ROOM_ID } from './seed.js';
-import { expandBoardForElement, expandBoardForElements, normalizeBoard } from './geometry.js';
+import { expandBoardForElements, makeEndpointResolver, normalizeBoard } from './geometry.js';
+import {
+  collectAttachedLinkIds,
+  computeLinkGeometry,
+  LINK_DEFAULT_COLOR,
+  LINK_DEFAULT_CURVE,
+  LINK_DEFAULT_FONT_SIZE,
+  LINK_DEFAULT_STROKE_WIDTH,
+  LINK_MAX_CURVE,
+} from '../../shared/linkGeometry.js';
 import {
   clone, createEmptyBoard, getScene, httpError, normalizeRoom, normalizeScene,
   projectRoom, sceneSummary,
@@ -246,6 +255,71 @@ function ensureCardNote(state, item, author) {
   return item;
 }
 
+/**
+ * Assainit les données d'un lien : extrémités existantes dans la scène,
+ * distinctes et non-liens, puis champs optionnels bornés. Reçoit les données
+ * déjà fusionnées (création ou patch) et retourne une copie normalisée.
+ */
+function sanitizeLinkData(data, scene, selfId) {
+  const source = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  const elementsById = new Map(scene.elements.map((entry) => [entry.id, entry]));
+  const endpoint = (value, role) => {
+    const id = typeof value === 'string' ? value.trim() : '';
+    const target = id ? elementsById.get(id) : null;
+    if (!target || target.id === selfId || target.type === 'link') {
+      throw httpError(400, `Extrémité ${role} du lien invalide : élément existant requis`);
+    }
+    return target.id;
+  };
+  const from = endpoint(source.from, 'source');
+  const to = endpoint(source.to, 'cible');
+  if (from === to) throw httpError(400, 'Un lien doit relier deux éléments distincts');
+  const sanitized = { ...source, from, to };
+  sanitized.color = typeof source.color === 'string' && CARD_COLOR_PATTERN.test(source.color) ? source.color : LINK_DEFAULT_COLOR;
+  sanitized.strokeWidth = Math.min(12, Math.max(1, Number.isFinite(source.strokeWidth) ? source.strokeWidth : LINK_DEFAULT_STROKE_WIDTH));
+  sanitized.curve = Math.min(LINK_MAX_CURVE, Math.max(-LINK_MAX_CURVE, Number.isFinite(source.curve) ? source.curve : LINK_DEFAULT_CURVE));
+  sanitized.fontSize = Math.min(48, Math.max(8, Number.isFinite(source.fontSize) ? source.fontSize : LINK_DEFAULT_FONT_SIZE));
+  sanitized.arrowFrom = source.arrowFrom === true;
+  sanitized.arrowTo = source.arrowTo === true;
+  sanitized.dashed = source.dashed === true;
+  sanitized.label = typeof source.label === 'string' ? source.label.trim().slice(0, 120) : '';
+  return sanitized;
+}
+
+/** Recible le rectangle stocké d'un lien sur sa géométrie courante (repli
+ * des bornes quand aucun résolveur n'est disponible, ex. API externe). */
+function refreshLinkRect(link, scene) {
+  const geometry = computeLinkGeometry(link, makeEndpointResolver(scene.elements));
+  if (!geometry) return;
+  link.x = geometry.bounds.minX;
+  link.y = geometry.bounds.minY;
+  link.width = Math.max(1, geometry.bounds.maxX - geometry.bounds.minX);
+  link.height = Math.max(1, geometry.bounds.maxY - geometry.bounds.minY);
+}
+
+/** Réactualise les rectangles stockés de tous les liens de la scène. */
+function refreshSceneLinkRects(scene) {
+  for (const element of scene.elements) {
+    if (element && element.type === 'link') refreshLinkRect(element, scene);
+  }
+}
+
+/** Retire les liens dont une extrémité a disparu ou est invalide.
+ * Retourne les ids supprimés. */
+function pruneOrphanLinks(scene) {
+  const byId = new Map(scene.elements.map((entry) => [entry.id, entry]));
+  const removed = [];
+  scene.elements = scene.elements.filter((element) => {
+    if (!element || element.type !== 'link') return true;
+    const from = byId.get(element.data?.from);
+    const to = byId.get(element.data?.to);
+    const valid = from && to && from.id !== to.id && from.type !== 'link' && to.type !== 'link';
+    if (!valid) removed.push(element.id);
+    return valid;
+  });
+  return removed;
+}
+
 /** Vrai si le patch modifie réellement la géométrie de l'élément. */
 function patchChangesGeometry(previous, patch) {
   for (const field of GEOMETRY_FIELDS) {
@@ -260,17 +334,24 @@ function patchChangesGeometry(previous, patch) {
 /**
  * Sémantique de patch partagée par updateElement et patchElements : enforcement
  * du verrou de position, fusion des données, groupId null -> suppression de la
- * clé, et traitement des cartes (sanitisation du patch puis synchronisation du
- * titre de la note liée lorsque le label change).
+ * clé, traitement des cartes (sanitisation du patch puis synchronisation du
+ * titre de la note liée lorsque le label change) et des liens (données
+ * fusionnées puis assainies : extrémités toujours valides).
  */
-function applyElementPatch(state, previous, patch) {
+function applyElementPatch(state, scene, previous, patch) {
   if (previous.locked === true && patch.locked !== false && patchChangesGeometry(previous, patch)) {
     throw httpError(403, LOCKED_MESSAGE);
   }
-  // La sanitisation précède la fusion : une valeur invalide dans le patch ne
-  // détruit pas la valeur précédente valide de la carte.
-  const patchData = previous.type === 'card' ? sanitizeCardData(patch.data) : patch.data;
-  const item = { ...previous, ...patch, id: previous.id, data: { ...previous.data, ...(patchData || {}) } };
+  let item;
+  if (previous.type === 'link') {
+    const patchData = patch.data && typeof patch.data === 'object' && !Array.isArray(patch.data) ? patch.data : {};
+    item = { ...previous, ...patch, id: previous.id, data: sanitizeLinkData({ ...previous.data, ...patchData }, scene, previous.id) };
+  } else {
+    // La sanitisation précède la fusion : une valeur invalide dans le patch ne
+    // détruit pas la valeur précédente valide de la carte.
+    const patchData = previous.type === 'card' ? sanitizeCardData(patch.data) : patch.data;
+    item = { ...previous, ...patch, id: previous.id, data: { ...previous.data, ...(patchData || {}) } };
+  }
   if (patch.groupId === null) delete item.groupId;
   if (item.type === 'card' && patch.data && typeof patch.data === 'object' && hasOwn(patch.data, 'label')) {
     const note = state.notes.find((entry) => entry.id === item.data?.noteId && entry.kind === 'card');
@@ -289,8 +370,14 @@ export function addElement(roomId, element, sceneId = null, author = 'Aventurier
       item.data = sanitizeCardData(item.data);
       ensureCardNote(state, item, author);
     }
+    if (item.type === 'link') {
+      item.data = sanitizeLinkData(item.data, scene, item.id);
+    }
     scene.elements = [...scene.elements.filter((entry) => entry.id !== item.id), item];
-    scene.board = expandBoardForElement(scene.board, item);
+    // Les bornes suivent toute la scène : un lien est borné par ses extrémités
+    // courantes, et déplacer une extrémité déplace la géométrie du lien.
+    refreshSceneLinkRects(scene);
+    scene.board = expandBoardForElements(scene.board, scene.elements);
     return clone(item);
   });
 }
@@ -299,9 +386,10 @@ export function updateElement(roomId, elementId, patch, sceneId = null) {
   return mutateScene(roomId, sceneId, (state, scene) => {
     const index = scene.elements.findIndex((entry) => entry.id === elementId);
     if (index === -1) throw httpError(404, 'Élément introuvable');
-    const item = applyElementPatch(state, scene.elements[index], patch);
+    const item = applyElementPatch(state, scene, scene.elements[index], patch);
     scene.elements[index] = item;
-    scene.board = expandBoardForElement(scene.board, item);
+    refreshSceneLinkRects(scene);
+    scene.board = expandBoardForElements(scene.board, scene.elements);
     return clone(item);
   });
 }
@@ -317,11 +405,12 @@ export function patchElements(roomId, patches, sceneId = null) {
       if (typeof id !== 'string' || !patch || typeof patch !== 'object' || Array.isArray(patch)) continue;
       const index = scene.elements.findIndex((item) => item.id === id);
       if (index === -1) continue;
-      const item = applyElementPatch(state, scene.elements[index], patch);
+      const item = applyElementPatch(state, scene, scene.elements[index], patch);
       scene.elements[index] = item;
-      scene.board = expandBoardForElement(scene.board, item);
       updated.push(item);
     }
+    refreshSceneLinkRects(scene);
+    scene.board = expandBoardForElements(scene.board, scene.elements);
     return updated;
   });
 }
@@ -330,15 +419,19 @@ export function deleteElement(roomId, elementId, sceneId = null) {
   return mutateScene(roomId, sceneId, (state, scene) => {
     const element = scene.elements.find((entry) => entry.id === elementId);
     if (!element) throw httpError(404, 'Élément introuvable');
-    scene.elements = scene.elements.filter((entry) => entry.id !== elementId);
+    // Suppression en cascade : les liens attachés à l'élément partent avec lui.
+    const attachedLinkIds = collectAttachedLinkIds(scene.elements, [elementId]);
+    scene.elements = scene.elements.filter((entry) => entry.id !== elementId && !attachedLinkIds.includes(entry.id));
+    const result = { id: elementId };
+    if (attachedLinkIds.length) result.deletedLinkIds = attachedLinkIds;
     if (element.type === 'card' && element.data?.noteId) {
       const note = state.notes.find((entry) => entry.id === element.data.noteId && entry.kind === 'card');
       if (note) {
         state.notes = state.notes.filter((entry) => entry.id !== note.id);
-        return { id: elementId, deletedNoteId: note.id };
+        result.deletedNoteId = note.id;
       }
     }
-    return { id: elementId };
+    return result;
   });
 }
 
@@ -373,6 +466,9 @@ export function replaceElements(roomId, elements, sceneId = null) {
         }
         return item;
       });
+    // Ramasse-miettes des liens : une extrémité disparue emporte le lien.
+    const deletedLinkIds = pruneOrphanLinks(scene);
+    refreshSceneLinkRects(scene);
     scene.board = expandBoardForElements(scene.board, scene.elements);
     // Ramasse-miettes : une note carte n'est conservée que si un élément carte
     // la référence dans au moins une scène de la campagne.
@@ -390,7 +486,7 @@ export function replaceElements(roomId, elements, sceneId = null) {
       }
       return true;
     });
-    return { elements: clone(scene.elements), deletedNoteIds };
+    return { elements: clone(scene.elements), deletedNoteIds, ...(deletedLinkIds.length ? { deletedLinkIds } : {}) };
   });
 }
 

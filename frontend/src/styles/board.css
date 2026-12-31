@@ -15,3 +15,19 @@
 .card-tag{padding:2px 7px;color:#c9b8f0;background:#b9a0f118;border:1px solid #b9a0f144;border-radius:999px;font-size:9px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
 .element-lock-badge{position:absolute;z-index:2;top:-8px;right:-8px;display:grid;place-items:center;width:18px;height:18px;color:#e8e0cd;background:#2a2f3a;border:1px solid #b9a0f1;border-radius:50%;box-shadow:0 2px 6px #0007;pointer-events:none}
 .selection-rectangle{position:absolute;z-index:30;background:#b9a0f114;border:1px solid #b9a0f1;border-radius:2px;pointer-events:none}
+
+/* --- Liens entre éléments (type 'link') --- */
+.board-viewport.tool-link{cursor:crosshair}
+.board-element.link-source{outline:2px dashed #d4c2fa;outline-offset:6px}
+.element-link{overflow:visible}
+.element-link svg{overflow:visible}
+.link-label{position:absolute;padding:2px 8px;background:#1b1d22e8;border:1px solid #6c5d3e;border-radius:4px;font-weight:600;white-space:nowrap;transform:translate(-50%,-50%);pointer-events:auto;cursor:pointer;user-select:none}
+.link-label:hover{border-color:#b9a0f1}
+.link-tool-hint{position:absolute;z-index:20;top:12px;left:50%;padding:7px 14px;color:#e2d6fa;background:#2a2338e8;border:1px solid #6e50ad;border-radius:6px;font-size:11px;transform:translateX(-50%);pointer-events:none;white-space:nowrap}
+.link-edit-body input[type='range']{width:100%;padding:0;accent-color:#9b7ed9}
+.link-toggle-row{display:flex;flex-wrap:wrap;gap:14px}
+.link-toggle{display:inline-flex;align-items:center;gap:6px;color:#b9bbc7;font-size:11px;cursor:pointer}
+.link-toggle input{accent-color:#9b7ed9;cursor:pointer}
+.link-dimensions{grid-template-columns:repeat(2,minmax(0,1fr))}
+.link-modal-actions{display:flex;gap:10px}
+.link-delete-button{display:inline-flex;align-items:center;gap:6px;color:#d47b6d}

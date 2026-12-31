@@ -13,6 +13,8 @@ interface BoardElementProps {
   tool: Tool;
   /** Aperçu texte du contenu d'une carte (issu de sa note liée). */
   cardPreview?: string;
+  /** Source en attente d'un lien en cours de création (outil Lien). */
+  linkSource?: boolean;
   onPointerDown: (event: ReactPointerEvent, element: BoardElementModel) => void;
   onDoubleClick: (id: string) => void;
   onResizeStart: (event: ReactPointerEvent, element: BoardElementModel, handle: ResizeHandle) => void;
@@ -29,7 +31,7 @@ const handles: { id: ResizeHandle; label: string }[] = [
   { id: 'lc', label: 'bord gauche' },
 ];
 
-export default function BoardElementView({ element, origin, selected, tool, cardPreview, onPointerDown, onDoubleClick, onResizeStart }: BoardElementProps) {
+export default function BoardElementView({ element, origin, selected, tool, cardPreview, linkSource, onPointerDown, onDoubleClick, onResizeStart }: BoardElementProps) {
   const data = element.data as Record<string, any>;
   const width = Math.max(1, element.width);
   const height = Math.max(1, element.height);
@@ -42,7 +44,7 @@ export default function BoardElementView({ element, origin, selected, tool, card
     transform: `rotate(${element.rotation || 0}deg)`,
   };
   const common = {
-    className: `board-element element-${element.type} ${selected ? 'selected' : ''} ${tool === 'select' && !element.locked ? 'movable' : ''} ${element.locked ? 'locked' : ''}`,
+    className: `board-element element-${element.type} ${selected ? 'selected' : ''} ${tool === 'select' && !element.locked ? 'movable' : ''} ${element.locked ? 'locked' : ''} ${linkSource ? 'link-source' : ''}`,
     style,
     onPointerDown: (event: ReactPointerEvent) => onPointerDown(event, element),
     onDoubleClick: (event: ReactMouseEvent) => { event.stopPropagation(); onDoubleClick(element.id); },

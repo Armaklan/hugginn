@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent, type DragEvent as ReactDragEvent } from 'react';
 import { Navigation, Upload, X } from 'lucide-react';
 import BoardElementView from './BoardElement';
+import BoardLinkView from './BoardLinkView';
 import { getDragPatch, getResizePatch, type ResizeHandle } from '../elementInteractions';
-import { boundsSize, centerCameraOnElement, getBoardBounds, getElementBounds, unionBounds } from '../boardGeometry';
+import { boundsSize, centerCameraOnElement, getBoardBounds, getElementBounds, makeEndpointResolver, unionBounds } from '../boardGeometry';
 import { expandIdsToGroups, groupMembers } from '../elementGroups';
+import { createLinkElement } from '../elementLinks';
 import { notePreview } from '../journalPreview';
 import type { BoardBounds, BoardCenterRequest, BoardElement, Camera, ElementPatch, Presence, RoomState, Tool } from '../types';
 
@@ -65,6 +67,10 @@ export default function Board({ room, tool, onToolChange, selectedIds, onSelect,
   const [dropActive, setDropActive] = useState(false);
   const [spacePressed, setSpacePressed] = useState(false);
   const [hintVisible, setHintVisible] = useState(true);
+  /** Élément source en attente lors de la création d'un lien (outil Lien). */
+  const [linkFrom, setLinkFrom] = useState<string | null>(null);
+  const linkFromRef = useRef<string | null>(null);
+  linkFromRef.current = linkFrom;
   cameraRef.current = camera;
 
   const fit = () => {
@@ -86,6 +92,8 @@ export default function Board({ room, tool, onToolChange, selectedIds, onSelect,
     const rect = viewport.getBoundingClientRect();
     onCameraChange(centerCameraOnElement(element, rect.width, rect.height, cameraRef.current.scale));
   }, [centerRequest, room.sceneId]);
+  // Quitter l'outil Lien annule la source en attente.
+  useEffect(() => { if (tool !== 'link') setLinkFrom(null); }, [tool]);
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
@@ -94,6 +102,7 @@ export default function Board({ room, tool, onToolChange, selectedIds, onSelect,
       // les raccourcis de HugginnApp.
       if (['INPUT', 'TEXTAREA'].includes(target.tagName) || target.isContentEditable) return;
       if (event.code === 'Space') { spaceRef.current = true; setSpacePressed(true); event.preventDefault(); }
+      if (event.key === 'Escape' && linkFromRef.current) setLinkFrom(null);
     };
     const up = (event: KeyboardEvent) => { if (event.code === 'Space') { spaceRef.current = false; setSpacePressed(false); } };
     window.addEventListener('keydown', down); window.addEventListener('keyup', up);
@@ -113,6 +122,8 @@ export default function Board({ room, tool, onToolChange, selectedIds, onSelect,
       event.preventDefault(); return;
     }
     if (event.button !== 0) return;
+    // Outil Lien : un clic sur le fond annule la source en attente.
+    if (tool === 'link') { setLinkFrom(null); return; }
     const point = pointFromEvent(event);
     if (tool === 'select') {
       // Glisser sur le fond dessine un rectangle de sélection ; un simple clic
@@ -137,7 +148,22 @@ export default function Board({ room, tool, onToolChange, selectedIds, onSelect,
   };
 
   const handleElementPointerDown = (event: ReactPointerEvent, element: BoardElement) => {
-    if (tool !== 'select' || event.button !== 0) return;
+    if (event.button !== 0) return;
+    // Outil Lien : un clic sur la source puis un clic sur la cible crée le lien.
+    if (tool === 'link') {
+      event.stopPropagation();
+      rectRef.current = null;
+      if (element.type === 'link') return; // un lien ne peut pas être une extrémité
+      if (!linkFrom) { setLinkFrom(element.id); return; }
+      if (linkFrom === element.id) { setLinkFrom(null); return; }
+      const id = uid();
+      onAddElement(createLinkElement(linkFrom, element.id, room.elements.length + 1, id));
+      onSelect([id]);
+      setLinkFrom(null);
+      onToolChange('select');
+      return;
+    }
+    if (tool !== 'select') return;
     event.stopPropagation();
     rectRef.current = null;
     const unit = groupMembers(room.elements, element.id);
@@ -147,12 +173,18 @@ export default function Board({ room, tool, onToolChange, selectedIds, onSelect,
       onSelect(allSelected ? selectedIds.filter((id) => !unit.includes(id)) : [...new Set([...selectedIds, ...unit])]);
       return;
     }
+    // Un lien se sélectionne mais ne se déplace pas : sa géométrie est dérivée
+    // de ses extrémités, le déplacer n'aurait aucun effet visuel.
+    if (element.type === 'link') {
+      if (!selectedIds.includes(element.id)) onSelect(unit);
+      return;
+    }
     // Clic sur un élément déjà sélectionné : on conserve la sélection pour
     // permettre le glisser groupé ; sinon on sélectionne son unité.
     const nextSelection = selectedIds.includes(element.id) ? selectedIds : unit;
     if (nextSelection !== selectedIds) onSelect(nextSelection);
     const items = room.elements
-      .filter((entry) => nextSelection.includes(entry.id) && !entry.locked)
+      .filter((entry) => nextSelection.includes(entry.id) && !entry.locked && entry.type !== 'link')
       .map((entry) => ({ id: entry.id, element: copyElement(entry) }));
     dragRef.current = {
       pressedId: element.id,
@@ -242,6 +274,8 @@ export default function Board({ room, tool, onToolChange, selectedIds, onSelect,
         const maxY = Math.max(rect.start.y, rect.current.y);
         const hit = room.elements
           .filter((element) => {
+            // Les liens se sélectionnent au clic sur le trait, pas au rectangle.
+            if (element.type === 'link') return false;
             const bounds = getElementBounds(element);
             return bounds.minX <= maxX && bounds.maxX >= minX && bounds.minY <= maxY && bounds.maxY >= minY;
           })
@@ -312,6 +346,9 @@ export default function Board({ room, tool, onToolChange, selectedIds, onSelect,
   const size = boundsSize(renderBounds);
   const worldTransform = 'translate(' + (camera.x + renderBounds.minX * camera.scale) + 'px, ' + (camera.y + renderBounds.minY * camera.scale) + 'px) scale(' + camera.scale + ')';
   const sortedElements = [...room.elements].sort((a, b) => a.z - b.z);
+  // Résolveur unique partagé par tous les liens affichés (géométrie dérivée
+  // des positions courantes des extrémités).
+  const endpointResolver = makeEndpointResolver(room.elements);
   const remoteCursors = presence.filter((player) => player.id !== self?.id && player.cursor);
   const notesById = new Map((room.notes || []).map((note) => [note.id, note]));
   const cardPreviewFor = (element: BoardElement): string => {
@@ -330,12 +367,15 @@ export default function Board({ room, tool, onToolChange, selectedIds, onSelect,
     <div className="board-world" style={{ width: size.width, height: size.height, background: room.board.backgroundColor, transform: worldTransform }}>
       {room.board.background && <img className="board-background" src={room.board.background} alt={`Carte de ${room.scene}`} draggable={false} style={{ left: -origin.x, top: -origin.y, width: room.board.width, height: room.board.height }} />}
       {room.board.gridVisible && <div className="board-grid" style={{ backgroundSize: room.board.gridSize + 'px ' + room.board.gridSize + 'px', backgroundPosition: (-origin.x) + 'px ' + (-origin.y) + 'px' }} />}
-      {sortedElements.map((element) => <BoardElementView key={element.id} element={element} origin={origin} selected={selectedIds.includes(element.id)} tool={tool} cardPreview={element.type === 'card' ? cardPreviewFor(element) : undefined} onPointerDown={handleElementPointerDown} onDoubleClick={onEditElement} onResizeStart={handleResizeStart} />)}
+      {sortedElements.map((element) => element.type === 'link'
+        ? <BoardLinkView key={element.id} element={element} origin={origin} selected={selectedIds.includes(element.id)} resolveEndpoint={endpointResolver} onPointerDown={handleElementPointerDown} onDoubleClick={onEditElement} />
+        : <BoardElementView key={element.id} element={element} origin={origin} selected={selectedIds.includes(element.id)} tool={tool} cardPreview={element.type === 'card' ? cardPreviewFor(element) : undefined} linkSource={tool === 'link' && linkFrom === element.id} onPointerDown={handleElementPointerDown} onDoubleClick={onEditElement} onResizeStart={handleResizeStart} />)}
       {draft && <BoardElementView element={draft} origin={origin} selected={false} tool={tool} onPointerDown={() => undefined} onDoubleClick={() => undefined} onResizeStart={() => undefined} />}
       {rectStyle && <div className="selection-rectangle" style={rectStyle} />}
       {remoteCursors.map((player) => <div key={player.id} className="remote-cursor" style={{ left: player.cursor!.x - origin.x, top: player.cursor!.y - origin.y, color: player.color }}><Navigation size={17} fill="currentColor" /><span style={{ background: player.color }}>{player.name}</span></div>)}
     </div>
     {hintVisible && <div className="board-drop-hint"><div className="drop-hint-icon"><Upload size={17} /></div><div><strong>Ajoutez un élément à la table</strong><span>Glissez une image ici</span></div><button onClick={onOpenLibrary}>Parcourir</button><button className="hint-close" onClick={() => setHintVisible(false)} aria-label="Masquer l’astuce"><X size={13} /></button></div>}
+    {tool === 'link' && <div className="link-tool-hint">{linkFrom ? 'Cliquez sur l’élément cible — Échap pour annuler' : 'Cliquez sur l’élément source du lien'}</div>}
     {dropActive && <div className="file-drop-overlay"><div><Upload size={32} /><strong>Déposez votre image sur la table</strong></div></div>}
   </div>;
 }

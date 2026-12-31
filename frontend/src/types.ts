@@ -6,8 +6,8 @@ export type {
   SheetState, SheetStateModifier, SheetParamElement,
 } from '../../shared/characterSheet.js';
 
-export type ElementType = 'token' | 'image' | 'note' | 'shape' | 'text' | 'draw' | 'card';
-export type Tool = 'select' | 'pan' | 'draw' | 'note' | 'text' | 'shape' | 'image' | 'card';
+export type ElementType = 'token' | 'image' | 'note' | 'shape' | 'text' | 'draw' | 'card' | 'link';
+export type Tool = 'select' | 'pan' | 'draw' | 'note' | 'text' | 'shape' | 'image' | 'card' | 'link';
 
 export interface ElementData {
   label?: string;
@@ -27,6 +27,14 @@ export interface ElementData {
   /** Carte : identifiants de la note liée (contenu riche) et tags affichés. */
   noteId?: string;
   tags?: string[];
+  /** Lien (type 'link') : ids des deux éléments reliés dans la même scène. */
+  from?: string;
+  to?: string;
+  /** Lien : courbure signée en fraction de la distance (-1..1, 0 = droit). */
+  curve?: number;
+  /** Lien : flèches à chaque extrémité. */
+  arrowFrom?: boolean;
+  arrowTo?: boolean;
   [key: string]: unknown;
 }
 

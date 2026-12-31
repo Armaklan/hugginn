@@ -1,3 +1,5 @@
+import { computeLinkGeometry, isEllipseElement } from '../../shared/linkGeometry.js';
+
 export const BOARD_PADDING = 80;
 
 const finite = (value, fallback) => typeof value === 'number' && Number.isFinite(value) ? value : fallback;
@@ -24,7 +26,28 @@ export function normalizeBoard(board = {}) {
   };
 }
 
-export function getElementBounds(element) {
+/**
+ * Résolveur d'extrémités de lien pour une liste d'éléments : retourne les
+ * bornes et la forme (ellipse ou rectangle) de chaque élément, ou null pour
+ * un id inconnu ou un autre lien (un lien ne peut pas extrémité d'un lien).
+ */
+export function makeEndpointResolver(elements) {
+  const byId = new Map((elements || []).map((element) => [element.id, element]));
+  return (id) => {
+    const element = byId.get(id);
+    if (!element || element.type === 'link') return null;
+    return { bounds: getElementBounds(element), ellipse: isEllipseElement(element) };
+  };
+}
+
+export function getElementBounds(element, resolveEndpoint = null) {
+  // Un lien n'occupe pas de rectangle propre : ses bornes sont recalculées
+  // depuis les positions courantes de ses extrémités. Sans résolveur (ou
+  // extrémité introuvable), repli sur le rectangle stocké.
+  if (element.type === 'link' && resolveEndpoint) {
+    const geometry = computeLinkGeometry(element, resolveEndpoint);
+    if (geometry) return geometry.bounds;
+  }
   if (element.type === 'draw' && Array.isArray(element.data?.points) && element.data.points.length) {
     const points = element.data.points.filter((point) => Array.isArray(point) && point.length >= 2 && Number.isFinite(point[0]) && Number.isFinite(point[1]));
     if (points.length) {
@@ -53,8 +76,8 @@ export function getElementBounds(element) {
   return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
 }
 
-export function expandBounds(bounds, element, padding = 0) {
-  const item = getElementBounds(element);
+export function expandBounds(bounds, element, padding = 0, resolveEndpoint = null) {
+  const item = getElementBounds(element, resolveEndpoint);
   return {
     minX: Math.min(bounds.minX, item.minX - padding),
     minY: Math.min(bounds.minY, item.minY - padding),
@@ -63,11 +86,14 @@ export function expandBounds(bounds, element, padding = 0) {
   };
 }
 
-export function expandBoardForElement(board, element, padding = BOARD_PADDING) {
+export function expandBoardForElement(board, element, padding = BOARD_PADDING, resolveEndpoint = null) {
   const normalized = normalizeBoard(board);
-  return { ...normalized, bounds: expandBounds(normalized.bounds, element, padding) };
+  return { ...normalized, bounds: expandBounds(normalized.bounds, element, padding, resolveEndpoint) };
 }
 
 export function expandBoardForElements(board, elements, padding = BOARD_PADDING) {
-  return elements.reduce((current, element) => expandBoardForElement(current, element, padding), normalizeBoard(board));
+  // Résolveur unique pour que les liens soient bornés par leurs extrémités
+  // courantes, y compris lorsqu'un élément déplace un lien avec lui.
+  const resolveEndpoint = makeEndpointResolver(elements);
+  return elements.reduce((current, element) => expandBoardForElement(current, element, padding, resolveEndpoint), normalizeBoard(board));
 }

@@ -147,6 +147,48 @@ test('deux joueurs recoivent les mutations REST et WebSocket, puis le JSON est �
   assert.equal(editedElement.data.color, '#123456');
   assert.equal(editedElement.width, 420);
   assert.equal(editedElement.height, 240);
+
+  // --- Liens entre éléments : mêmes canaux, géométrie dérivée ---
+  // Le lien d'exemple de la salle de démonstration est projeté à la connexion.
+  assert.ok(alice.initial.state.elements.some((element) => element.id === 'link-lyra-gardien' && element.type === 'link' && element.data.label === 'Menace'));
+
+  // Création REST d'un lien entre deux jetons : assaini puis diffusé à Bob.
+  const bobSeesLink = nextState(bob.ws, (state) => state.elements.some((element) => element.id === 'link-test'));
+  const linkResponse = await fetch(`http://127.0.0.1:${port}/api/rooms/integration/elements`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ id: 'link-test', type: 'link', x: 0, y: 0, width: 1, height: 1, rotation: 0, data: { from: 'token-kael', to: 'token-nyx', label: 'Alliés', arrowTo: true } }),
+  });
+  assert.equal(linkResponse.status, 201);
+  const createdLink = await linkResponse.json();
+  assert.equal(createdLink.data.label, 'Alliés');
+  assert.equal(createdLink.data.arrowTo, true);
+  assert.ok(createdLink.width > 100, 'rectangle stocké recalculé depuis la géométrie');
+  const linkState = await bobSeesLink;
+  const linkBefore = linkState.elements.find((element) => element.id === 'link-test');
+
+  // Extrémité invalide : refusée sans mutation.
+  const invalidLink = await fetch(`http://127.0.0.1:${port}/api/rooms/integration/elements`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ type: 'link', data: { from: 'token-kael', to: 'inconnu' } }),
+  });
+  assert.equal(invalidLink.status, 400);
+
+  // Déplacer une extrémité par WebSocket : le rectangle stocké du lien suit
+  // dans l'état diffusé, et les bornes du monde s'agrandissent.
+  const bobSeesLinkMove = nextState(bob.ws, (state) => {
+    const item = state.elements.find((element) => element.id === 'link-test');
+    return item && (item.x !== linkBefore.x || item.y !== linkBefore.y);
+  });
+  alice.ws.send(JSON.stringify({ type: 'element:update', id: 'token-nyx', patch: { x: 2500, y: 1500 } }));
+  const movedLinkState = await bobSeesLinkMove;
+  assert.ok(movedLinkState.board.bounds.maxX >= 2500 && movedLinkState.board.bounds.maxY >= 1500);
+
+  // Suppression WebSocket d'une extrémité : cascade diffusée, le lien part avec elle.
+  const bobSeesCascade = nextState(bob.ws, (state) => !state.elements.some((element) => element.id === 'token-nyx'));
+  alice.ws.send(JSON.stringify({ type: 'element:delete', id: 'token-nyx' }));
+  const cascadedState = await bobSeesCascade;
+  assert.ok(!cascadedState.elements.some((element) => element.id === 'link-test'), 'le lien est emporté par son extrémité');
+  assert.ok(cascadedState.elements.some((element) => element.id === 'link-lyra-gardien'), 'les autres liens survivent');
 });
 
 test('couleur de dés : présence enrichie, changement temps réel, droits MJ et jets', { timeout: 20000 }, async (t) => {

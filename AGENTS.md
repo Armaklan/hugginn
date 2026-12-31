@@ -83,7 +83,9 @@ frontend/src/
 shared/
 ├── characterSheet.js # validation, valeurs, projections et résumés des fiches
 ├── characterSheet.d.ts
-└── formula.js        # parseur/évaluateur arithmétique sans eval
+├── formula.js        # parseur/évaluateur arithmétique sans eval
+├── linkGeometry.js   # géométrie pure des liens du board (ancres, courbes, flèches, bornes)
+└── linkGeometry.d.ts
 ```
 
 `shared/` n’est pas un workspace npm : il est importé par chemins relatifs. Toute évolution d’une fiche partagée doit rester compatible avec le backend, le frontend, les déclarations `.d.ts` et les anciennes données.
@@ -127,6 +129,7 @@ Ces règles priment sur une simplification côté interface.
 
 - Le board est extensible dans les quatre directions, y compris en coordonnées négatives. Ses bornes ne rétrécissent pas lorsqu’un élément est déplacé ou supprimé ; la marge standard est de **80 unités**.
 - `board.width` et `board.height` décrivent la carte d’origine, pas une limite du monde. La géométrie existe côté backend (`backend/src/geometry.js`) et frontend (`frontend/src/boardGeometry.ts`) : garder les deux implémentations cohérentes et testées.
+- Les liens (`type: 'link'`) sont des éléments comme les autres, reliés par `data.from`/`data.to` (ids d’éléments existants de la scène, jamais des liens). Leur géométrie (ancres, courbe, flèches, bornes) est **dérivée en permanence** des positions courantes via `shared/linkGeometry.js`, partagé backend/frontend : ne jamais la dupliquer. Supprimer un élément emporte ses liens en cascade (`deletedLinkIds`) ; `replaceElements` ramasse les liens orphelins.
 - Passer par `mutateRoom` pour les mutations : copie de travail, incrément de `revision`, mise à jour de `updatedAt`, puis sauvegarde différée. Ne pas modifier directement les fichiers JSON réels.
 - La persistance utilise un fichier temporaire puis `rename`. Un fichier existant illisible doit provoquer une erreur (**fail closed**) et ne jamais être remplacé par une salle de démonstration.
 - `DATA_DIR` permet d’isoler les données. Les tests qui écrivent sur disque doivent utiliser un répertoire temporaire, jamais le dossier `data/` du développeur.

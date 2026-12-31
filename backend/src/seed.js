@@ -77,6 +77,10 @@ export function createSeedRoom(roomId = DEFAULT_ROOM_ID) {
         data: { label: 'Gardien', image: '/avatars/gardien.svg', color: '#a65f58', ring: '#d47b6d', status: 'enemy' },
       },
       {
+        id: 'link-lyra-gardien', type: 'link', x: 0, y: 0, width: 1, height: 1, rotation: 0, z: 4,
+        data: { from: 'token-lyra', to: 'token-gardien', label: 'Menace', color: '#d47b6d', strokeWidth: 2.5, curve: 0.22, arrowFrom: false, arrowTo: true, dashed: false, fontSize: 13 },
+      },
+      {
         id: 'note-runes', type: 'note', x: 1030, y: 710, width: 245, height: 154, rotation: -3, z: 6,
         data: { text: 'La porte est scellée.\nTrois runes à trouver avant\nque la lune ne se lève.', color: '#e7c76d', author: 'Note du MJ' },
       },

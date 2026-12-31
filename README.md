@@ -13,6 +13,7 @@ Table de jeu de rôle collaborative en temps réel. Le projet contient un **fron
 - Déplacement et **redimensionnement à huit poignées** des éléments, ou saisie précise de leur position et de leurs dimensions dans la fenêtre d’édition. Ajout d’images par **glisser-déposer** depuis l’ordinateur.
 - **Sélection multiple** au Maj+clic ou par **rectangle** sur le fond, **groupes** (Ctrl+G / Ctrl+Maj+G) déplaçables ensemble, **verrouillage de position** (le serveur refuse toute modification géométrique d’un élément verrouillé) et **ordre d’affichage** : premier plan, dernier plan, avancer, reculer (Ctrl+[/], Ctrl+Maj+[/]).
 - **Cartes façon Miro** (outil Carte, touche C) : nom, couleur de bordure gauche et tags sur le board ; un clic sur une carte ouvre son panel dédié avec un éditeur riche **identique à celui du journal** (Crepe/Milkdown + Yjs, collaboratif en direct). Ce panel n’a **pas de bouton dans le rail** : il ne s’ouvre que depuis une carte du tableau. Le contenu de chaque carte vit dans une note liée (`kind: "card"`), masquée dans le journal et la recherche, et supprimée avec la carte.
+- **Liens entre éléments** (outil Lien, touche L) : cliquez sur l’élément source puis sur la cible pour tracer une **courbe** (réglable, ou droite) avec **flèche à chaque bout** (départ, arrivée, les deux ou aucune) et un **libellé** à mi-courbe. Le lien **suit automatiquement** ses éléments lorsqu’ils sont déplacés ou redimensionnés — sa géométrie est recalculée en permanence depuis leurs positions. Double-clic sur le trait ou le libellé pour tout modifier ; supprimer un élément **emporte ses liens** en cascade. Avec exactement deux éléments sélectionnés, la barre de sélection propose aussi un bouton de création directe.
 - Post-it éditables par **double-clic**, par leur bouton crayon ou par toute la carte « Sélection ». Texte, couleur et dimensions (`120 × 90` minimum) sont enregistrés après confirmation de l’API ; une erreur laisse la fenêtre ouverte pour réessayer.
 - Bibliothèque d’images et import par URL ou par fichier.
 - **Journal collaboratif enrichi** : les notes du panel Journal s’éditent avec **Crepe** (éditeur WYSIWYG Markdown de l’écosystème Milkdown). Plusieurs personnes peuvent éditer la même note **en même temps** — le contenu est synchronisé en direct via **Yjs** (canal WebSocket `/yjs/<noteId>`, authentifié comme `/ws`), curseurs distants compris, et l’état est persisté dans la salle. Le bouton **Détacher** ouvre un journal synchronisé dans une fenêtre déplaçable ou, avec Ctrl/Cmd+clic, dans un second onglet (`/campaign/<id>/journal/<noteId>`).
@@ -171,9 +172,11 @@ curl -X POST http://localhost:3001/api/rooms/aldor/elements \
   }'
 ```
 
-Types acceptés par le frontend : `token`, `image`, `note`, `shape`, `text`, `draw`, `card`.
+Types acceptés par le frontend : `token`, `image`, `note`, `shape`, `text`, `draw`, `card`, `link`.
 
 Chaque élément peut porter `locked: true` (position verrouillée : le serveur refuse les `PATCH` qui modifient `x`, `y`, `width`, `height`, `rotation` ou les points d’un dessin tant que `locked` n’est pas repassé à `false`) et `groupId` (identifiant de groupe partagé ; `groupId: null` dissocie l’élément). Une carte (`type: "card"`) porte dans `data` : `label` (nom, aligné sur le titre de sa note liée), `color` (bordure gauche, format `#rrggbb`), `tags` (tableau de chaînes) et `noteId` (note de contenu, créée automatiquement à l’ajout si absente).
+
+Un lien (`type: "link"`) relie deux éléments de la même scène par `data.from` et `data.to` (ids existants, distincts, qui ne sont pas eux-mêmes des liens — sinon `400`). Son `data` accepte aussi : `label` (libellé à mi-courbe), `color`, `strokeWidth` (1–12), `curve` (courbure signée en fraction de la distance, −1..1, 0 = trait droit), `arrowFrom` / `arrowTo` (flèches aux extrémités), `dashed` et `fontSize` (8–48). Le rectangle `x`/`y`/`width`/`height` stocké est **recalculé par le serveur** à chaque mutation depuis la géométrie courante : il ne sert que de repli, la géométrie réelle étant dérivée en permanence des positions des extrémités. Supprimer un élément supprime **en cascade** les liens attachés (`deletedLinkIds` dans la réponse) ; `PUT /elements` ramasse les liens dont une extrémité a disparu.
 
 ### Modifier, déplacer ou supprimer un élément
 
@@ -276,7 +279,7 @@ Les images importées sont stockées en data URL dans l’élément, ce qui les 
 │   ├── src/panelShortcuts.ts # raccourcis F1–F6 et métadonnées des panels
 │   ├── src/styles/        # design responsive
 │   └── public/            # carte et illustrations locales
-├── shared/                # validation, valeurs typées et formules partagées API/frontend
+├── shared/                # fiches, formules et géométrie des liens partagées API/frontend
 ├── docs/                  # format des feuilles de personnage
 ├── examples/              # template Fabula Ultima importable
 ├── data/                  # persistance locale (ignorée par Git)
