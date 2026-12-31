@@ -462,3 +462,61 @@ test('cartes : la projection reflète le titre actuel de la note liée', () => {
   view = store.getRoomForUser(roomId, ADMIN, { sceneId });
   assert.equal(view.elements.find((entry) => entry.id === card.id).data.label, 'Titre initial');
 });
+
+// --- Formes étendues et garanties serveur du collage (Ctrl+C / Ctrl+V) ---------
+
+test('formes : les kinds étendus et la couleur de fond persistent', () => {
+  const roomId = 'board-shapes';
+  const sceneId = setupRoom(roomId);
+  for (const kind of ['rect', 'ellipse', 'triangle', 'diamond', 'hexagon', 'star']) {
+    const created = store.addElement(roomId, { type: 'shape', x: 10, y: 10, width: 160, height: 150, rotation: 0, data: { shape: kind, color: '#b99c62', fill: '#334455', strokeWidth: 2 } }, sceneId);
+    assert.equal(created.data.shape, kind);
+    assert.equal(created.data.fill, '#334455');
+    assert.equal(getElement(roomId, created.id, sceneId).data.shape, kind);
+  }
+  // Modification du kind et du fond via patch (édition depuis la modale).
+  const target = getScene(store.getRoom(roomId), sceneId).elements[0];
+  const patched = store.updateElement(roomId, target.id, { data: { shape: 'star', fill: 'transparent' } }, sceneId);
+  assert.equal(patched.data.shape, 'star');
+  assert.equal(patched.data.fill, 'transparent');
+  // Le fond rgba historique reste accepté tel quel.
+  const legacy = store.addElement(roomId, { type: 'shape', x: 0, y: 0, width: 50, height: 50, rotation: 0, data: { shape: 'ellipse', fill: 'rgba(185,156,98,0.08)' } }, sceneId);
+  assert.equal(getElement(roomId, legacy.id, sceneId).data.fill, 'rgba(185,156,98,0.08)');
+});
+
+test('collage : une carte collée avec un noteId neuf crée sa note puis accepte le contenu', () => {
+  const roomId = 'board-paste-card';
+  const sceneId = setupRoom(roomId);
+  // Séquence du collage frontend : createElement puis saveNoteRequest (PATCH).
+  const card = store.addElement(roomId, { type: 'card', x: 32, y: 32, width: 280, height: 170, rotation: 0, data: { label: 'Carte source', noteId: 'paste-note-1', color: '#d7b46a', tags: [] } }, sceneId);
+  assert.equal(card.data.noteId, 'paste-note-1');
+  const created = getNote(roomId, 'paste-note-1');
+  assert.ok(created);
+  assert.equal(created.kind, 'card');
+  assert.equal(created.title, 'Carte source');
+  // Le PATCH de contenu arrive après la création de la note : il la met à
+  // jour sans changer son kind.
+  store.upsertNote(roomId, { id: 'paste-note-1', title: 'Carte source', content: 'Contenu copié' }, 'Alice');
+  const updated = getNote(roomId, 'paste-note-1');
+  assert.equal(updated.content, 'Contenu copié');
+  assert.equal(updated.kind, 'card');
+  // La note d'origine n'est pas partagée : deux cartes, deux notes distinctes.
+  const original = store.addElement(roomId, { type: 'card', x: 0, y: 0, width: 280, height: 170, rotation: 0, data: { label: 'Carte source', noteId: 'origin-note-1' } }, sceneId);
+  assert.notEqual(original.data.noteId, card.data.noteId);
+  assert.ok(getNote(roomId, 'origin-note-1'));
+});
+
+test('collage : un lien collé entre deux éléments nouvellement créés est accepté', () => {
+  const roomId = 'board-paste-link';
+  const sceneId = setupRoom(roomId);
+  const a = store.addElement(roomId, { type: 'note', x: 0, y: 0, width: 100, height: 80, rotation: 0, data: {} }, sceneId);
+  const b = store.addElement(roomId, { type: 'note', x: 200, y: 0, width: 100, height: 80, rotation: 0, data: {} }, sceneId);
+  const link = store.addElement(roomId, { type: 'link', x: 0, y: 0, width: 1, height: 1, rotation: 0, data: { from: a.id, to: b.id } }, sceneId);
+  assert.equal(link.data.from, a.id);
+  assert.equal(link.data.to, b.id);
+  // Une extrémité inexistante reste refusée (garde-fou serveur inchangé).
+  assert.throws(
+    () => store.addElement(roomId, { type: 'link', x: 0, y: 0, width: 1, height: 1, rotation: 0, data: { from: a.id, to: 'inexistant' } }, sceneId),
+    (error) => error.status === 400,
+  );
+});

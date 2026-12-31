@@ -24,6 +24,8 @@ import { expandBoardForElement, expandBoardForElements } from './boardGeometry';
 import { reorderElements, type ZOrderMode } from './elementOrders';
 import { expandIdsToGroups, groupPatches, ungroupPatches } from './elementGroups';
 import { createLinkElement, planCascadeDelete } from './elementLinks';
+import { buildClipboard, planPaste, type ClipboardContent } from './elementClipboard';
+import { SHAPE_PRESETS } from './shapes';
 import type { BoardCenterRequest, BoardElement, Camera, Character, CharacterTemplate, ChatMessage, DiceRoll, ElementPatch, JournalNote, Presence, RoomState, Tool, ToastMessage, User } from './types';
 import './styles.css';
 
@@ -31,6 +33,8 @@ type ModalType = 'invite' | 'library' | 'character' | 'character-create' | 'elem
 type Point = { x: number; y: number };
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const makeId = () => typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'local-' + Date.now() + '-' + Math.random().toString(16).slice(2);
+/** Décalage appliqué aux éléments collés (Ctrl+V) par rapport à leur source. */
+const PASTE_OFFSET = 32;
 
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -65,6 +69,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const roomRef = useRef<RoomState | null>(null);
   roomRef.current = room;
   const [tool, setTool] = useState<Tool>('select');
+  const [shapePresetId, setShapePresetId] = useState(SHAPE_PRESETS[0].id);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const selectedIdsRef = useRef<string[]>([]);
   selectedIdsRef.current = selectedIds;
@@ -629,6 +634,56 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     notify('Groupe dissous.', 'success');
   }, [patchElements, selectedUnits, notify]);
 
+  // --- Presse-papiers du tableau (Ctrl+C / Ctrl+X / Ctrl+V) -----------------
+  const clipboardRef = useRef<ClipboardContent | null>(null);
+
+  const copySelection = useCallback((cut: boolean) => {
+    const current = roomRef.current;
+    if (!current) return;
+    const ids = expandIdsToGroups(current.elements, selectedIdsRef.current);
+    if (!ids.length) return;
+    clipboardRef.current = buildClipboard(current.elements, current.notes, ids);
+    const count = clipboardRef.current.elements.length;
+    const plural = count > 1 ? 's' : '';
+    if (cut) deleteElements(ids);
+    notify(cut ? `${count} élément${plural} coupé${plural}.` : `${count} élément${plural} copié${plural} (Ctrl+V pour coller).`, 'success');
+  }, [deleteElements, notify]);
+
+  const pasteClipboard = useCallback(() => {
+    const clipboard = clipboardRef.current;
+    const current = roomRef.current;
+    const sceneId = current?.sceneId;
+    if (!current || !sceneId) return;
+    if (!clipboard || !clipboard.elements.length) { notify('Presse-papiers vide : copiez des éléments avec Ctrl+C.', 'info'); return; }
+    const plan = planPaste(clipboard, current.elements, PASTE_OFFSET, makeId);
+    if (!plan.elements.length) return;
+    remember();
+    const cardNotesByElement = new Map(plan.cardNotes.map((note) => [note.elementId, note]));
+    const count = plan.elements.length;
+    notify(`${count} élément${count > 1 ? 's' : ''} collé${count > 1 ? 's' : ''}.`, 'success');
+    // Synchronisation HTTP séquentielle dans l'ordre du plan : les extrémités
+    // existent avant leurs liens, et la note d'une carte existe avant d'y
+    // recopier son contenu (pas de course WebSocket/HTTP). Pas d'ajout
+    // optimiste : chaque diffusion d'état remplace la salle entière, les
+    // éléments apparaissent donc au fil des confirmations serveur.
+    void (async () => {
+      for (const element of plan.elements) {
+        try {
+          await createElement(roomId, element, sceneId);
+          const cardNote = cardNotesByElement.get(element.id);
+          if (cardNote && (cardNote.content || cardNote.title !== String(element.data.label ?? ''))) {
+            await saveNoteRequest(roomId, { id: cardNote.noteId, title: cardNote.title, content: cardNote.content }, user.displayName);
+          }
+        } catch (error) {
+          notify(error instanceof Error ? error.message : 'Collage impossible.', 'error');
+        }
+      }
+      // Sélection posée une fois les éléments confirmés : les diffusions
+      // intermédiaires purgent les ids pas encore créés côté serveur.
+      setSelectedIds(plan.elements.map((element) => element.id));
+    })();
+  }, [remember, notify, roomId, user.displayName]);
+
   const commitElements = useCallback((elements: BoardElement[], record = true) => {
     const sceneId = roomRef.current?.sceneId;
     if (!sceneId) return;
@@ -1048,14 +1103,33 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         }
         return;
       }
+      // Presse-papiers du tableau : Ctrl+C / Ctrl+X / Ctrl+V (Cmd sur macOS).
+      // Traité avant les raccourcis d'outils à touche seule pour que Ctrl+C
+      // ne déclenche plus l'outil Carte (« c »). Les champs de saisie sont
+      // déjà exclus plus haut : le copier/coller natif y est préservé.
+      if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+        const key = event.key.toLowerCase();
+        if (key === 'c' || key === 'x' || key === 'v') {
+          if (key === 'v' || selectedIdsRef.current.length) event.preventDefault();
+          if (!event.repeat) {
+            if (key === 'c') copySelection(false);
+            else if (key === 'x') copySelection(true);
+            else pasteClipboard();
+          }
+          return;
+        }
+      }
       if ((event.key === 'Delete' || event.key === 'Backspace') && selectedIds.length) { event.preventDefault(); deleteElements(selectedIds); return; }
       if (event.key === 'Escape') { if (!modal) { setSelectedIds([]); setEditingElementId(null); } return; }
+      // Les raccourcis d'outils à touche seule ignorent toute combinaison avec
+      // Ctrl/Cmd/Alt : sinon Ctrl+C déclenchait l'outil Carte au lieu de copier.
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
       const shortcuts: Record<string, Tool> = { v: 'select', h: 'pan', d: 'draw', n: 'note', t: 'text', r: 'shape', g: 'gauge', i: 'image', c: 'card', l: 'link' };
       const nextTool = shortcuts[event.key.toLowerCase()];
       if (nextTool) { setTool(nextTool); if (nextTool === 'image') setModal('library'); }
     };
     window.addEventListener('keydown', handler); return () => window.removeEventListener('keydown', handler);
-  }, [selectedIds, deleteElements, groupSelection, ungroupSelection, arrangeSelection, undo, redo, modal, searchOpen, closeSearch, handlePanel]);
+  }, [selectedIds, deleteElements, groupSelection, ungroupSelection, arrangeSelection, undo, redo, modal, searchOpen, closeSearch, handlePanel, copySelection, pasteClipboard]);
 
   if (!room) return <div className="app-loading"><div className="loading-brand"><span>◆</span><h1>HUGGINN</h1></div><p>Ouverture de votre table…</p><div className="loading-line"><span /></div></div>;
 
@@ -1078,8 +1152,8 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   return <div className="app-shell game-shell">
     <main className="main-shell game-main">
       <section className="board-column game-board-column">
-        <div className="board-toolbar"><div className="tool-group"><ToolButton icon={MousePointer2} label="Sélection (V)" active={tool === 'select'} onClick={() => setTool('select')} /><ToolButton icon={Hand} label="Déplacer la vue (H)" active={tool === 'pan'} onClick={() => setTool('pan')} /><span className="toolbar-divider" /><ToolButton icon={Pencil} label="Dessiner (D)" active={tool === 'draw'} onClick={() => setTool('draw')} /><ToolButton icon={Square} label="Forme (R)" active={tool === 'shape'} onClick={() => setTool('shape')} /><ToolButton icon={Gauge} label="Cadran (G)" active={tool === 'gauge'} onClick={() => setTool('gauge')} /><ToolButton icon={StickyNote} label="Note (N)" active={tool === 'note'} onClick={() => setTool('note')} /><ToolButton icon={Type} label="Texte (T)" active={tool === 'text'} onClick={() => setTool('text')} /><ToolButton icon={SquareKanban} label="Carte (C)" active={tool === 'card'} onClick={() => setTool('card')} /><ToolButton icon={Spline} label="Lien (L)" active={tool === 'link'} onClick={() => setTool('link')} /><ToolButton icon={Image} label="Image / bibliothèque (I)" active={tool === 'image'} onClick={() => { setTool('image'); setModal('library'); }} /><span className="toolbar-divider" /><ToolButton icon={Trash2} label="Supprimer la sélection (Suppr)" disabled={!selectedIds.length} onClick={() => deleteElements(selectedIds)} /></div><div className="tool-group toolbar-right"><ToolButton icon={Undo2} label="Annuler (Ctrl+Z)" onClick={undo} /><ToolButton icon={Redo2} label="Rétablir (Ctrl+Maj+Z)" onClick={redo} /><span className="toolbar-divider" /><ToolButton icon={Grid3X3} label="Afficher ou masquer la grille" active={room.board.gridVisible} onClick={() => updateBoard({ gridVisible: !room.board.gridVisible })} /><ToolButton icon={Maximize2} label="Ajuster la carte à l’écran" onClick={() => setFitSignal((value) => value + 1)} /></div></div>
-        <Board key={room.sceneId || 'no-scene'} room={room} tool={tool} onToolChange={setTool} selectedIds={selectedIds} onSelect={setSelectedIds} camera={camera} onCameraChange={setCamera} fitSignal={fitSignal} centerRequest={centerRequest} presence={presence} self={self} onAddElement={addElement} onUpdateElement={updateElement} onPatchElements={patchElements} onEditElement={openElement} onOpenCard={openCard} onOpenLibrary={() => setModal('library')} onDropFiles={handleFiles} onDropAsset={(asset, point) => addAsset({ id: makeId(), name: asset.label || 'Élément importé', src: asset.src, kind: asset.kind === 'token' || asset.type === 'token' ? 'token' : 'image', label: asset.label, color: asset.color }, point)} onCursor={handleCursor} onNotify={notify} />
+        <div className="board-toolbar"><div className="tool-group"><ToolButton icon={MousePointer2} label="Sélection (V)" active={tool === 'select'} onClick={() => setTool('select')} /><ToolButton icon={Hand} label="Déplacer la vue (H)" active={tool === 'pan'} onClick={() => setTool('pan')} /><span className="toolbar-divider" /><ToolButton icon={Pencil} label="Dessiner (D)" active={tool === 'draw'} onClick={() => setTool('draw')} /><ToolButton icon={Square} label="Forme (R)" active={tool === 'shape'} onClick={() => setTool('shape')} /><select className="shape-preset-select" value={shapePresetId} title="Forme à créer" aria-label="Forme à créer" onChange={(event) => { setShapePresetId(event.target.value); setTool('shape'); }}>{SHAPE_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}</select><ToolButton icon={Gauge} label="Cadran (G)" active={tool === 'gauge'} onClick={() => setTool('gauge')} /><ToolButton icon={StickyNote} label="Note (N)" active={tool === 'note'} onClick={() => setTool('note')} /><ToolButton icon={Type} label="Texte (T)" active={tool === 'text'} onClick={() => setTool('text')} /><ToolButton icon={SquareKanban} label="Carte (C)" active={tool === 'card'} onClick={() => setTool('card')} /><ToolButton icon={Spline} label="Lien (L)" active={tool === 'link'} onClick={() => setTool('link')} /><ToolButton icon={Image} label="Image / bibliothèque (I)" active={tool === 'image'} onClick={() => { setTool('image'); setModal('library'); }} /><span className="toolbar-divider" /><ToolButton icon={Trash2} label="Supprimer la sélection (Suppr)" disabled={!selectedIds.length} onClick={() => deleteElements(selectedIds)} /></div><div className="tool-group toolbar-right"><ToolButton icon={Undo2} label="Annuler (Ctrl+Z)" onClick={undo} /><ToolButton icon={Redo2} label="Rétablir (Ctrl+Maj+Z)" onClick={redo} /><span className="toolbar-divider" /><ToolButton icon={Grid3X3} label="Afficher ou masquer la grille" active={room.board.gridVisible} onClick={() => updateBoard({ gridVisible: !room.board.gridVisible })} /><ToolButton icon={Maximize2} label="Ajuster la carte à l’écran" onClick={() => setFitSignal((value) => value + 1)} /></div></div>
+        <Board key={room.sceneId || 'no-scene'} room={room} tool={tool} onToolChange={setTool} shapePresetId={shapePresetId} selectedIds={selectedIds} onSelect={setSelectedIds} camera={camera} onCameraChange={setCamera} fitSignal={fitSignal} centerRequest={centerRequest} presence={presence} self={self} onAddElement={addElement} onUpdateElement={updateElement} onPatchElements={patchElements} onEditElement={openElement} onOpenCard={openCard} onOpenLibrary={() => setModal('library')} onDropFiles={handleFiles} onDropAsset={(asset, point) => addAsset({ id: makeId(), name: asset.label || 'Élément importé', src: asset.src, kind: asset.kind === 'token' || asset.type === 'token' ? 'token' : 'image', label: asset.label, color: asset.color }, point)} onCursor={handleCursor} onNotify={notify} />
         <div className="board-statusbar"><div><span>{room.elements.length} éléments</span>{linkCount > 0 && <><i /><span>{linkCount} lien{linkCount > 1 ? 's' : ''}</span></>}<i /><span>Grille {room.board.gridSize} px</span><i /><span>{room.scene}</span></div><div className="zoom-controls"><button onClick={() => zoomBy(0.85)} title="Zoom arrière"><Minus size={14} /></button><button className="zoom-value" onClick={() => setFitSignal((value) => value + 1)}>{Math.round(camera.scale * 100)}%</button><button onClick={() => zoomBy(1.18)} title="Zoom avant"><Plus size={14} /></button><span className="toolbar-divider" /><button onClick={() => setFitSignal((value) => value + 1)} title="Ajuster"><Maximize2 size={14} /></button></div></div>
       </section>
 

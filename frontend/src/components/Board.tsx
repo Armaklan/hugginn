@@ -6,6 +6,8 @@ import { getDragPatch, getResizePatch, type ResizeHandle } from '../elementInter
 import { boundsSize, centerCameraOnElement, getBoardBounds, getElementBounds, makeEndpointResolver, unionBounds } from '../boardGeometry';
 import { expandIdsToGroups, groupMembers } from '../elementGroups';
 import { createLinkElement } from '../elementLinks';
+import { cloneElement } from '../elementClipboard';
+import { SHAPE_DEFAULT_COLOR, SHAPE_DEFAULT_FILL, SHAPE_DEFAULT_STROKE_WIDTH, shapePreset } from '../shapes';
 import { gaugeFilledCount, gaugeSegmentCount, nextGaugeFilled } from '../gauge';
 import { notePreview } from '../journalPreview';
 import type { BoardBounds, BoardCenterRequest, BoardElement, Camera, ElementPatch, Presence, RoomState, Tool } from '../types';
@@ -22,6 +24,8 @@ interface BoardProps {
   room: RoomState;
   tool: Tool;
   onToolChange: (tool: Tool) => void;
+  /** Préréglage de forme à créer avec l'outil Forme (voir shapes.ts). */
+  shapePresetId: string;
   selectedIds: string[];
   onSelect: (ids: string[]) => void;
   camera: Camera;
@@ -49,11 +53,7 @@ const MAX_SCALE = 4;
 /** En deçà de ce déplacement (pixels écran), un appui est traité comme un clic. */
 const CLICK_TOLERANCE_PX = 4;
 
-function copyElement(element: BoardElement): BoardElement {
-  return { ...element, data: { ...element.data, points: element.data.points?.map((point) => [point[0], point[1]] as [number, number]) } };
-}
-
-export default function Board({ room, tool, onToolChange, selectedIds, onSelect, camera, onCameraChange, fitSignal, centerRequest, presence, self, onAddElement, onUpdateElement, onPatchElements, onEditElement, onOpenCard, onOpenLibrary, onDropFiles, onDropAsset, onCursor, onNotify }: BoardProps) {
+export default function Board({ room, tool, onToolChange, shapePresetId, selectedIds, onSelect, camera, onCameraChange, fitSignal, centerRequest, presence, self, onAddElement, onUpdateElement, onPatchElements, onEditElement, onOpenCard, onOpenLibrary, onDropFiles, onDropAsset, onCursor, onNotify }: BoardProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const cameraRef = useRef(camera);
   const dragRef = useRef<DragState | null>(null);
@@ -147,7 +147,10 @@ export default function Board({ room, tool, onToolChange, selectedIds, onSelect,
     else if (tool === 'text') element = { ...base, type: 'text', width: 260, height: 48, data: { text: 'Nouveau texte', color: '#e8e0cd', fontSize: 20 } };
     else if (tool === 'card') element = { ...base, type: 'card', width: 280, height: 170, data: { label: 'Nouvelle carte', color: '#d7b46a', tags: [], noteId: uid() } };
     else if (tool === 'gauge') element = { ...base, type: 'gauge', width: 170, height: 170, data: { label: 'Cadran', gaugeShape: 'round', segments: 6, filled: 0, color: '#d7b46a', fill: '#2a2f3a' } };
-    else element = { ...base, type: 'shape', width: 180, height: 140, data: { shape: 'rect', color: '#b99c62', fill: 'rgba(185,156,98,0.08)', strokeWidth: 2 } };
+    else {
+      const preset = shapePreset(shapePresetId);
+      element = { ...base, type: 'shape', x: point.x - preset.width / 2, y: point.y - preset.height / 2, width: preset.width, height: preset.height, data: { shape: preset.kind, color: SHAPE_DEFAULT_COLOR, fill: SHAPE_DEFAULT_FILL, strokeWidth: SHAPE_DEFAULT_STROKE_WIDTH } };
+    }
     onAddElement(element); onSelect([element.id]); onToolChange('select');
   };
 
@@ -192,7 +195,7 @@ export default function Board({ room, tool, onToolChange, selectedIds, onSelect,
     if (nextSelection !== selectedIds) onSelect(nextSelection);
     const items = room.elements
       .filter((entry) => nextSelection.includes(entry.id) && !entry.locked && entry.type !== 'link')
-      .map((entry) => ({ id: entry.id, element: copyElement(entry) }));
+      .map((entry) => ({ id: entry.id, element: cloneElement(entry) }));
     dragRef.current = {
       pressedId: element.id,
       start: pointFromEvent(event),
@@ -209,7 +212,7 @@ export default function Board({ room, tool, onToolChange, selectedIds, onSelect,
   const handleResizeStart = (event: ReactPointerEvent, element: BoardElement, handle: ResizeHandle) => {
     if (tool !== 'select' || event.button !== 0 || element.locked) return;
     event.preventDefault(); event.stopPropagation(); onSelect([element.id]);
-    resizeRef.current = { id: element.id, element: copyElement(element), handle, start: pointFromEvent(event), lastPatch: { x: element.x, y: element.y, width: element.width, height: element.height } };
+    resizeRef.current = { id: element.id, element: cloneElement(element), handle, start: pointFromEvent(event), lastPatch: { x: element.x, y: element.y, width: element.width, height: element.height } };
     dragRef.current = null;
     viewportRef.current?.setPointerCapture(event.pointerId);
   };

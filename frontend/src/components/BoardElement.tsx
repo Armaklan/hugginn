@@ -2,6 +2,7 @@ import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as Reac
 import { Lock } from 'lucide-react';
 import type { BoardElement as BoardElementModel, Tool } from '../types';
 import { gaugeBarSegmentRects, gaugeFilledCount, gaugeRoundSegmentPaths, gaugeSegmentColor, gaugeSegmentCount, gaugeShape } from '../gauge';
+import { SHAPE_DEFAULT_COLOR, shapeGeometry, shapeKind, shapeStrokeWidth, type ShapeData } from '../shapes';
 
 import type { ResizeHandle } from '../elementInteractions';
 export type { ResizeHandle } from '../elementInteractions';
@@ -53,6 +54,32 @@ function GaugeView({ element, width, height, onSegmentPress }: { element: BoardE
         ))}
     </svg>
     {data.label ? <span className="gauge-label">{data.label}</span> : null}
+  </>;
+}
+
+/** Forme (rectangle, ovale, triangle, losange, hexagone, étoile) : rendu SVG
+ *  dans un viewBox identité `0 0 width height`, contour et fond pilotés par
+ *  data.color / data.fill. La géométrie est calculée par shapes.ts. */
+function ShapeView({ element, width, height }: { element: BoardElementModel; width: number; height: number }) {
+  const data = element.data as ShapeData & Record<string, any>;
+  const strokeWidth = shapeStrokeWidth(data);
+  const stroke = typeof data.color === 'string' && data.color ? data.color : SHAPE_DEFAULT_COLOR;
+  const fill = typeof data.fill === 'string' && data.fill ? data.fill : 'transparent';
+  const geometry = shapeGeometry(shapeKind(data), width, height, strokeWidth);
+  const common = {
+    fill,
+    stroke,
+    strokeWidth,
+    strokeDasharray: data.dashed ? '10 9' : undefined,
+    strokeLinejoin: 'round' as const,
+  };
+  return <>
+    <svg className="shape-svg" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
+      {geometry.type === 'rect' && <rect x={geometry.x} y={geometry.y} width={geometry.width} height={geometry.height} rx={geometry.rx} {...common} />}
+      {geometry.type === 'ellipse' && <ellipse cx={geometry.cx} cy={geometry.cy} rx={geometry.rx} ry={geometry.ry} {...common} />}
+      {geometry.type === 'polygon' && <polygon points={geometry.points.map((point) => point.join(',')).join(' ')} {...common} />}
+    </svg>
+    {data.label ? <span className="shape-label" style={{ color: stroke }}>{data.label}</span> : null}
   </>;
 }
 
@@ -120,7 +147,7 @@ export default function BoardElementView({ element, origin, selected, tool, card
       <button type="button" className="note-edit-button" aria-label="Modifier la note" title="Modifier la note" onPointerDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onDoubleClick(element.id); }}>✎</button>
       <div className="note-fold" style={{ background: data.color || '#e7c76d' }} /><div className="note-pin" /><p>{data.text}</p><span className="note-author">{data.author || 'Note de table'}</span>
     </>}
-    {element.type === 'shape' && <><div className="shape-fill" style={{ border: `${data.strokeWidth || 2}px ${data.dashed ? 'dashed' : 'solid'} ${data.color || '#b99c62'}`, background: data.fill || 'transparent', borderRadius: data.shape === 'ellipse' ? '50%' : '8px' }} />{data.label && <span className="shape-label" style={{ color: data.color }}>{data.label}</span>}</>}
+    {element.type === 'shape' && <ShapeView element={element} width={width} height={height} />}
     {element.type === 'text' && <div className="board-text" style={{ color: data.color || '#e8e0cd', fontSize: data.fontSize || 18, textAlign: data.align || 'left' }}>{data.text}</div>}
     {element.type === 'card' && <div className="card-surface" style={{ borderLeftColor: data.color || '#d7b46a' }}>
       <strong className="card-title">{data.label || 'Carte'}</strong>

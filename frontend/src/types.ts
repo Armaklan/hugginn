@@ -1,4 +1,5 @@
 import type { CharacterSheet, SheetValues } from '../../shared/characterSheet.js';
+import type { ShapeKind } from './shapes';
 
 export type {
   CharacterSheet, SheetValues, SheetElement, SheetSection, SheetAction,
@@ -17,7 +18,8 @@ export interface ElementData {
   status?: string;
   text?: string;
   author?: string;
-  shape?: 'rect' | 'ellipse';
+  /** Forme (type 'shape') : kind géométrie, voir shapes.ts. */
+  shape?: ShapeKind;
   fill?: string;
   strokeWidth?: number;
   dashed?: boolean;

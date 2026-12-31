@@ -1,8 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Check, Copy, Dices, ExternalLink, Image, Link, Plus, Upload, UserPlus, X } from 'lucide-react';
 import type { BoardElement, Character, RoomState, User } from '../types';
 import { getMinimumElementSize } from '../elementInteractions';
 import { GAUGE_MAX_SEGMENTS, gaugeFilledCount, gaugeHexColor, gaugeSegmentCount, gaugeShape, type GaugeShape } from '../gauge';
+import { SHAPE_DEFAULT_COLOR, SHAPE_KINDS, SHAPE_LABELS, shapeFillTransparent, shapeHexColor, shapeKind, type ShapeKind } from '../shapes';
 import { ModalShell } from './ModalShell';
 import DynamicCharacterModal from './DynamicCharacterModal';
 import CharacterOwnerButton from './CharacterOwnerButton';
@@ -162,11 +163,20 @@ export function ElementModal({ element, onClose, onSave }: { element: BoardEleme
   const data = element.data as Record<string, any>;
   const locked = element.locked === true;
   const isGauge = element.type === 'gauge';
+  const isShape = element.type === 'shape';
   const [text, setText] = useState(String(data.text || data.label || ''));
   const [label, setLabel] = useState(String(data.label || ''));
   const [color, setColor] = useState(String(data.color || '#d7b46a'));
   const [image, setImage] = useState(String(data.image || ''));
   const [shape, setShape] = useState<GaugeShape>(gaugeShape(data));
+  const [kind, setKind] = useState<ShapeKind>(shapeKind(data));
+  const [fill, setFill] = useState<string>(() => (shapeFillTransparent(data.fill) ? 'transparent' : String(data.fill)));
+  const lastOpaqueFillRef = useRef<string>(shapeFillTransparent(data.fill) ? SHAPE_DEFAULT_COLOR : String(data.fill));
+  const fillTransparent = shapeFillTransparent(fill);
+  const updateFill = (value: string) => {
+    setFill(value);
+    if (!shapeFillTransparent(value)) lastOpaqueFillRef.current = value;
+  };
   const [segments, setSegments] = useState(gaugeSegmentCount(data));
   const [filled, setFilled] = useState(gaugeFilledCount(data));
   const [fillColor, setFillColor] = useState(gaugeHexColor(data.fill, '#2a2f3a'));
@@ -192,6 +202,10 @@ export function ElementModal({ element, onClose, onSave }: { element: BoardEleme
       nextData.segments = count;
       nextData.filled = Math.max(0, Math.min(count, Math.round(Number(filled)) || 0));
       nextData.fill = gaugeHexColor(fillColor, '#2a2f3a');
+    }
+    if (isShape) {
+      nextData.shape = kind;
+      nextData.fill = fillTransparent ? 'transparent' : fill.trim() || 'transparent';
     }
     if (element.type === 'draw' && element.data.points) {
       const scaleX = nextWidth / Math.max(1, element.width);
@@ -219,7 +233,12 @@ export function ElementModal({ element, onClose, onSave }: { element: BoardEleme
         </div>
         <p className="element-resize-tip">Sur le board, cliquez sur les tronçons pour les remplir les uns après les autres ; cliquez sur le dernier tronçon rempli pour le vider.</p>
       </>}
-      <label><span className="field-label">{isGauge ? 'COULEUR DES TRONÇONS REMPLIS' : 'COULEUR'}</span><div className="color-edit"><input type="color" value={color} disabled={saving} onChange={(event) => setColor(event.target.value)} /><input value={color} disabled={saving} onChange={(event) => setColor(event.target.value)} /></div></label>
+      {isShape && <>
+        <label><span className="field-label">FORME</span><select value={kind} disabled={saving} onChange={(event) => setKind(shapeKind({ shape: event.target.value }))}>{SHAPE_KINDS.map((entry) => <option key={entry} value={entry}>{SHAPE_LABELS[entry]}</option>)}</select></label>
+        <label><span className="field-label">COULEUR DE FOND</span><div className="color-edit"><input type="color" value={shapeHexColor(fill, SHAPE_DEFAULT_COLOR)} disabled={saving || fillTransparent} onChange={(event) => updateFill(event.target.value)} /><input value={fillTransparent ? '' : fill} placeholder="transparent" aria-label="Couleur de fond de la forme" disabled={saving} onChange={(event) => updateFill(event.target.value)} /></div></label>
+        <label className="link-toggle"><input type="checkbox" checked={fillTransparent} disabled={saving} onChange={(event) => setFill(event.target.checked ? 'transparent' : lastOpaqueFillRef.current)} /><span>Fond transparent</span></label>
+      </>}
+      <label><span className="field-label">{isGauge ? 'COULEUR DES TRONÇONS REMPLIS' : isShape ? 'COULEUR DU CONTOUR' : 'COULEUR'}</span><div className="color-edit"><input type="color" value={color} disabled={saving} onChange={(event) => setColor(event.target.value)} /><input value={color} disabled={saving} onChange={(event) => setColor(event.target.value)} /></div></label>
       {isGauge && <label><span className="field-label">COULEUR DE FOND</span><div className="color-edit"><input type="color" value={fillColor} disabled={saving} onChange={(event) => setFillColor(event.target.value)} /><input value={fillColor} disabled={saving} onChange={(event) => setFillColor(event.target.value)} /></div></label>}
       <div className="element-dimensions">
         <label><span className="field-label">POSITION X</span><input type="number" value={x} disabled={saving || locked} onChange={(event) => setX(Number(event.target.value))} /></label>
