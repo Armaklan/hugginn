@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Check, Copy, Dices, ExternalLink, Image, Link, Plus, Upload, UserPlus, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, Copy, Dices, ExternalLink, Link, UserPlus, X } from 'lucide-react';
 import type { BoardElement, Character, RoomState, User } from '../types';
 import { getMinimumElementSize } from '../elementInteractions';
 import { GAUGE_MAX_SEGMENTS, gaugeFilledCount, gaugeHexColor, gaugeSegmentCount, gaugeShape, type GaugeShape } from '../gauge';
@@ -12,18 +12,6 @@ import { AUTO_SAVE_DEBOUNCE_MS, type CharacterSheetMode, type CharacterSheetShar
 
 export { ModalShell } from './ModalShell';
 
-export interface LibraryAsset { id: string; name: string; src: string; kind: 'image' | 'token'; label?: string; color?: string }
-
-export const libraryAssets: LibraryAsset[] = [
-  { id: 'chest', name: 'Coffre ancien', src: '/assets/chest.svg', kind: 'image', label: 'Coffre ancien' },
-  { id: 'lyra', name: 'Lyra', src: '/avatars/lyra.svg', kind: 'token', label: 'Lyra', color: '#d7b46a' },
-  { id: 'kael', name: 'Kael', src: '/avatars/kael.svg', kind: 'token', label: 'Kael', color: '#7f9fb2' },
-  { id: 'brom', name: 'Brom', src: '/avatars/brom.svg', kind: 'token', label: 'Brom', color: '#a47d62' },
-  { id: 'nyx', name: 'Nyx', src: '/avatars/nyx.svg', kind: 'token', label: 'Nyx', color: '#9b87b8' },
-  { id: 'gardien', name: 'Gardien', src: '/avatars/gardien.svg', kind: 'token', label: 'Gardien', color: '#a65f58' },
-  { id: 'map', name: 'Carte d’Aldor', src: '/map-crypt.svg', kind: 'image', label: 'Carte d’Aldor' },
-];
-
 // ModalShell est partagé dans ./ModalShell pour éviter les imports circulaires.
 
 export function InviteModal({ room, onClose, onNotify }: { room: RoomState; onClose: () => void; onNotify: (text: string) => void }) {
@@ -34,14 +22,6 @@ export function InviteModal({ room, onClose, onNotify }: { room: RoomState; onCl
     setCopied(true); onNotify('Lien d’invitation copié.'); window.setTimeout(() => setCopied(false), 1800);
   };
   return <ModalShell title="Réunir la compagnie" eyebrow="INVITER À LA TABLE" onClose={onClose}><div className="invite-modal-body"><div className="invite-illustration"><UserPlus size={30} /><span className="invite-spark spark-one">✦</span><span className="invite-spark spark-two">✧</span></div><p>Partagez ce lien avec vos joueurs. Après connexion avec le compte qui leur a été associé à cette campagne, ils rejoindront <strong>{room.scene}</strong> et verront chaque modification en temps réel.</p><label className="field-label">LIEN FIXE DE LA CAMPAGNE</label><div className="copy-field"><Link size={16} /><input readOnly value={link} onFocus={(event) => event.target.select()} /><button onClick={copy}>{copied ? <Check size={16} /> : <Copy size={16} />}{copied ? 'Copié' : 'Copier'}</button></div><div className="room-code-row"><span>Code de la salle</span><code>{room.id}</code></div><div className="api-invite-note"><span>UNE API POUR VOS PROPRES OUTILS</span><p>Les éléments et les jets sont aussi accessibles via l’API REST.</p><a href="/api/docs" target="_blank" rel="noreferrer">Voir la documentation <ExternalLink size={13} /></a></div></div><footer className="modal-footer"><span><i className="status-dot online" /> Salle active et sauvegardée</span><button className="primary-button" onClick={onClose}>Retour à la table</button></footer></ModalShell>;
-}
-
-export function LibraryModal({ onClose, onAddAsset, onUploadFiles, onNotify }: { onClose: () => void; onAddAsset: (asset: LibraryAsset) => void; onUploadFiles: (files: File[]) => void; onNotify: (text: string) => void }) {
-  const [url, setUrl] = useState('');
-  const [filter, setFilter] = useState('Tous');
-  const submitUrl = (event: FormEvent) => { event.preventDefault(); if (!url.trim()) return; onAddAsset({ id: `url-${Date.now()}`, name: 'Image liée', src: url.trim(), kind: 'image', label: 'Image liée' }); setUrl(''); };
-  const visible = filter === 'Tous' ? libraryAssets : libraryAssets.filter((asset) => asset.kind === filter.toLowerCase());
-  return <ModalShell title="La bibliothèque" eyebrow="DONNER VIE À VOTRE MONDE" onClose={onClose} wide><div className="library-toolbar"><div className="library-filters">{['Tous', 'Image', 'Token'].map((item) => <button key={item} className={filter === item ? 'active' : ''} onClick={() => setFilter(item)}>{item === 'Tous' ? 'Tous les éléments' : item === 'Image' ? 'Images' : 'Jetons'}</button>)}</div><label className="upload-button"><Upload size={15} />Importer une image<input type="file" accept="image/*" multiple hidden onChange={(event) => { const files = Array.from(event.target.files || []); if (files.length) onUploadFiles(files); event.target.value = ''; }} /></label></div><div className="library-grid">{visible.map((asset) => <button key={asset.id} className="library-card" draggable onDragStart={(event) => { event.dataTransfer.setData('application/x-hugginn-asset', JSON.stringify(asset)); event.dataTransfer.effectAllowed = 'copy'; }} onClick={() => onAddAsset(asset)}><div className={`library-card-image ${asset.kind}`}><img src={asset.src} alt={asset.name} /></div><div><strong>{asset.name}</strong><span>{asset.kind === 'token' ? 'Jeton de personnage' : 'Image de table'}</span></div><span className="library-add"><Plus size={15} /></span></button>)}</div><form className="library-url-form" onSubmit={submitUrl}><Image size={17} /><input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="Ou collez l’URL d’une image (https://…)" type="url" /><button type="submit" className="secondary-button">Ajouter par URL</button></form><p className="library-tip">Astuce : vous pouvez aussi glisser-déposer une image depuis votre ordinateur directement sur le board.</p></ModalShell>;
 }
 
 interface CharacterModalProps {

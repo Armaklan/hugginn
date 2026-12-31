@@ -15,7 +15,7 @@ async function loadTypeScriptModule(relativePath) {
   return import(`data:text/javascript;base64,${source}`);
 }
 
-const { groupMembers, expandIdsToGroups, groupPatches, ungroupPatches } = await loadTypeScriptModule('./elementGroups.ts');
+const { groupMembers, expandIdsToGroups, groupPatches, selectionHasGroup, ungroupPatches } = await loadTypeScriptModule('./elementGroups.ts');
 const element = (id, patch = {}) => ({ id, type: 'note', x: 0, y: 0, width: 100, height: 80, rotation: 0, z: 1, data: {}, ...patch });
 
 test('un élément sans groupe forme sa propre unité de sélection', () => {
@@ -38,6 +38,15 @@ test('grouper assigne le nouvel identifiant à toute la sélection étendue', ()
     { id: 'b', patch: { groupId: 'nouveau' } },
     { id: 'c', patch: { groupId: 'nouveau' } },
   ]);
+});
+
+test('selectionHasGroup détecte si la sélection touche un groupe (bascule Ctrl+G)', () => {
+  const elements = [element('a', { groupId: 'g1' }), element('b', { groupId: 'g1' }), element('c')];
+  assert.equal(selectionHasGroup(elements, ['a']), true);
+  assert.equal(selectionHasGroup(elements, ['c', 'b']), true);
+  assert.equal(selectionHasGroup(elements, ['c']), false);
+  assert.equal(selectionHasGroup(elements, []), false);
+  assert.equal(selectionHasGroup(elements, ['inconnu']), false);
 });
 
 test('dégrouper dissout tous les groupes touchés, y compris les membres non sélectionnés', () => {

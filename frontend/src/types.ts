@@ -8,7 +8,7 @@ export type {
 } from '../../shared/characterSheet.js';
 
 export type ElementType = 'token' | 'image' | 'note' | 'shape' | 'text' | 'draw' | 'card' | 'link' | 'gauge';
-export type Tool = 'select' | 'pan' | 'draw' | 'note' | 'text' | 'shape' | 'image' | 'card' | 'link' | 'gauge';
+export type Tool = 'select' | 'pan' | 'draw' | 'note' | 'text' | 'shape' | 'card' | 'link' | 'gauge';
 
 export interface ElementData {
   label?: string;

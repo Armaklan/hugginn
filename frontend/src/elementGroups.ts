@@ -23,6 +23,11 @@ export function groupPatches(elements: BoardElement[], ids: string[], groupId: s
     .map((id) => ({ id, patch: { groupId } }));
 }
 
+/** Vrai si la sélection touche au moins un élément groupé (bascule Ctrl+G : dégrouper dans ce cas, grouper sinon). */
+export function selectionHasGroup(elements: BoardElement[], ids: string[]): boolean {
+  return elements.some((entry) => ids.includes(entry.id) && Boolean(entry.groupId));
+}
+
 /** Patchs qui dissolvent tous les groupes touchés par la sélection (groupId null). */
 export function ungroupPatches(elements: BoardElement[], ids: string[]): ElementPatch[] {
   const groupIds = new Set(

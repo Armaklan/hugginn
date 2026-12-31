@@ -11,7 +11,7 @@ import { isPanelAllowed, panelForShortcut } from './panelShortcuts';
 import MacroPromptModal from './components/MacroPromptModal';
 import { createMacroApi, executeMacro, MacroCancelledError, type MacroPromptRequest } from './macroRuntime';
 import type { MacroDefinition } from './macroStorage';
-import { CharacterModal, ElementModal, InviteModal, LibraryModal, type LibraryAsset } from './components/Modals';
+import { CharacterModal, ElementModal, InviteModal } from './components/Modals';
 import CharacterCreateModal from './components/CharacterCreateModal';
 import SceneModal from './components/SceneModal';
 import { activateSceneRequest, apiRequest, assignCharacterOwnerRequest, createCharacterRequest, createElement, createSceneRequest, deleteElementRequest, deleteMusicTrackRequest, deleteNoteRequest, fetchMusicAudioUrl, getCampaignMembers, getCharacterTemplates, getRoom, patchElementsRequest, renameMusicTrackRequest, replaceElementsRequest, rollRequest, saveNoteRequest, setMusicPlaybackRequest, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateSceneRequest, uploadImageRequest, uploadMusicTrackRequest, type NotePayload } from './api';
@@ -24,14 +24,14 @@ import { resolveInit } from './sceneSync';
 import { expandBoardForElement, expandBoardForElements } from './boardGeometry';
 import { applyElementPatches, applyPendingPatches, confirmPendingPatches, dropPendingSeq, recordPendingPatches, type PendingPatches } from './roomPatches';
 import { reorderElements, type ZOrderMode } from './elementOrders';
-import { expandIdsToGroups, groupPatches, ungroupPatches } from './elementGroups';
+import { expandIdsToGroups, groupPatches, selectionHasGroup, ungroupPatches } from './elementGroups';
 import { createLinkElement, planCascadeDelete } from './elementLinks';
 import { buildClipboard, planPaste, type ClipboardContent } from './elementClipboard';
 import { SHAPE_PRESETS } from './shapes';
 import type { BoardCenterRequest, BoardElement, Camera, Character, CharacterTemplate, ChatMessage, DiceRoll, ElementPatch, JournalNote, Presence, RoomState, Tool, ToastMessage, User } from './types';
 import './styles.css';
 
-type ModalType = 'invite' | 'library' | 'character' | 'character-create' | 'element' | 'link' | null;
+type ModalType = 'invite' | 'character' | 'character-create' | 'element' | 'link' | null;
 type Point = { x: number; y: number };
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const makeId = () => typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'local-' + Date.now() + '-' + Math.random().toString(16).slice(2);
@@ -63,6 +63,8 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const selectedIdsRef = useRef<string[]>([]);
   selectedIdsRef.current = selectedIds;
+  // Champ fichier caché derrière le bouton « Importer une image » de la barre d'outils.
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const [activeCardId, setActiveCardId] = useState<string | null>(null);
   const activeCardIdRef = useRef<string | null>(null);
   activeCardIdRef.current = activeCardId;
@@ -682,6 +684,14 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     notify('Groupe dissous.', 'success');
   }, [patchElements, selectedUnits, notify]);
 
+  /** Bascule Ctrl+G : dégroupe si la sélection touche un groupe, groupe sinon. */
+  const toggleGroupSelection = useCallback(() => {
+    const current = roomRef.current;
+    if (!current) return;
+    if (selectionHasGroup(current.elements, selectedIdsRef.current)) ungroupSelection();
+    else groupSelection();
+  }, [groupSelection, ungroupSelection]);
+
   // --- Presse-papiers du tableau (Ctrl+C / Ctrl+X / Ctrl+V) -----------------
   const clipboardRef = useRef<ClipboardContent | null>(null);
 
@@ -757,14 +767,6 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     setRoom((current) => current?.sceneId === sceneId ? { ...current, board: { ...current.board, ...patch } } : current);
     if (!send({ type: 'board:update', patch, sceneId })) updateBoardRequest(roomId, patch, sceneId).catch((error) => notify(error.message, 'error'));
   }, [send, notify, roomId]);
-
-  const addAsset = useCallback((asset: LibraryAsset, point?: Point) => {
-    const isToken = asset.kind === 'token';
-    const center = point || { x: 735 + Math.random() * 100, y: 420 + Math.random() * 100 };
-    const size = isToken ? 82 : 180;
-    addElement({ id: makeId(), type: isToken ? 'token' : 'image', x: center.x - size / 2, y: center.y - size / 2, width: size, height: size, rotation: 0, z: (roomRef.current?.elements.length || 0) + 1, data: { image: asset.src, label: asset.label || asset.name, color: asset.color || '#d7b46a', ring: asset.color || '#d7b46a', status: 'active' } });
-    setModal(null); notify(asset.name + ' ajouté à la table.', 'success');
-  }, [addElement, notify]);
 
   const handleFiles = useCallback(async (files: File[], point: Point = { x: 760, y: 470 }) => {
     const sceneId = roomRef.current?.sceneId;
@@ -1144,7 +1146,15 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); event.shiftKey ? redo() : undo(); return; }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'g') {
         event.preventDefault();
-        if (!event.repeat) { event.shiftKey ? ungroupSelection() : groupSelection(); }
+        // Ctrl+G bascule grouper/dégrouper ; Ctrl+Maj+G force le dégroupage.
+        if (!event.repeat) { event.shiftKey ? ungroupSelection() : toggleGroupSelection(); }
+        return;
+      }
+      // Verrouillage de la sélection : Ctrl+Maj+L. Ctrl+L seul est réservé par
+      // les navigateurs (barre d'adresse) et ne parvient jamais jusqu'à la page.
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'l') {
+        event.preventDefault();
+        if (!event.repeat) toggleLockSelection();
         return;
       }
       if ((event.ctrlKey || event.metaKey) && (event.code === 'BracketRight' || event.code === 'BracketLeft')) {
@@ -1176,12 +1186,12 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       // Les raccourcis d'outils à touche seule ignorent toute combinaison avec
       // Ctrl/Cmd/Alt : sinon Ctrl+C déclenchait l'outil Carte au lieu de copier.
       if (event.ctrlKey || event.metaKey || event.altKey) return;
-      const shortcuts: Record<string, Tool> = { v: 'select', h: 'pan', d: 'draw', n: 'note', t: 'text', r: 'shape', g: 'gauge', i: 'image', c: 'card', l: 'link' };
+      const shortcuts: Record<string, Tool> = { v: 'select', h: 'pan', d: 'draw', n: 'note', t: 'text', r: 'shape', g: 'gauge', c: 'card', l: 'link' };
       const nextTool = shortcuts[event.key.toLowerCase()];
-      if (nextTool) { setTool(nextTool); if (nextTool === 'image') setModal('library'); }
+      if (nextTool) setTool(nextTool);
     };
     window.addEventListener('keydown', handler); return () => window.removeEventListener('keydown', handler);
-  }, [selectedIds, deleteElements, groupSelection, ungroupSelection, arrangeSelection, undo, redo, modal, searchOpen, closeSearch, handlePanel, copySelection, pasteClipboard]);
+  }, [selectedIds, deleteElements, groupSelection, ungroupSelection, toggleGroupSelection, toggleLockSelection, arrangeSelection, undo, redo, modal, searchOpen, closeSearch, handlePanel, copySelection, pasteClipboard]);
 
   if (!room) return <div className="app-loading"><div className="loading-brand"><span>◆</span><h1>HUGGINN</h1></div><p>Ouverture de votre table…</p><div className="loading-line"><span /></div></div>;
 
@@ -1204,8 +1214,9 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   return <div className="app-shell game-shell">
     <main className="main-shell game-main">
       <section className="board-column game-board-column">
-        <div className="board-toolbar"><div className="tool-group"><ToolButton icon={MousePointer2} label="Sélection (V)" active={tool === 'select'} onClick={() => setTool('select')} /><ToolButton icon={Hand} label="Déplacer la vue (H)" active={tool === 'pan'} onClick={() => setTool('pan')} /><span className="toolbar-divider" /><ToolButton icon={Pencil} label="Dessiner (D)" active={tool === 'draw'} onClick={() => setTool('draw')} /><ToolButton icon={Square} label="Forme (R)" active={tool === 'shape'} onClick={() => setTool('shape')} /><select className="shape-preset-select" value={shapePresetId} title="Forme à créer" aria-label="Forme à créer" onChange={(event) => { setShapePresetId(event.target.value); setTool('shape'); }}>{SHAPE_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}</select><ToolButton icon={Gauge} label="Cadran (G)" active={tool === 'gauge'} onClick={() => setTool('gauge')} /><ToolButton icon={StickyNote} label="Note (N)" active={tool === 'note'} onClick={() => setTool('note')} /><ToolButton icon={Type} label="Texte (T)" active={tool === 'text'} onClick={() => setTool('text')} /><ToolButton icon={SquareKanban} label="Carte (C)" active={tool === 'card'} onClick={() => setTool('card')} /><ToolButton icon={Spline} label="Lien (L)" active={tool === 'link'} onClick={() => setTool('link')} /><ToolButton icon={Image} label="Image / bibliothèque (I)" active={tool === 'image'} onClick={() => { setTool('image'); setModal('library'); }} /><span className="toolbar-divider" /><div className="toolbar-colors" role="group" aria-label="Couleurs par défaut des nouveaux éléments"><input type="color" className="toolbar-color" value={boardColors.primary} title="Couleur principale : textes, traits et bordures des nouveaux éléments" aria-label="Couleur principale (textes, traits, bordures)" onChange={(event) => setBoardColors((current) => ({ ...current, primary: event.target.value }))} /><input type="color" className="toolbar-color" value={boardColors.secondary} title="Couleur secondaire : fond des nouvelles formes, cadrans et notes" aria-label="Couleur secondaire (fonds)" onChange={(event) => setBoardColors((current) => ({ ...current, secondary: event.target.value }))} /></div><span className="toolbar-divider" /><ToolButton icon={Trash2} label="Supprimer la sélection (Suppr)" disabled={!selectedIds.length} onClick={() => deleteElements(selectedIds)} /></div><div className="tool-group toolbar-right"><ToolButton icon={Undo2} label="Annuler (Ctrl+Z)" onClick={undo} /><ToolButton icon={Redo2} label="Rétablir (Ctrl+Maj+Z)" onClick={redo} /><span className="toolbar-divider" /><ToolButton icon={Grid3X3} label="Afficher ou masquer la grille" active={room.board.gridVisible} onClick={() => updateBoard({ gridVisible: !room.board.gridVisible })} /><ToolButton icon={Maximize2} label="Ajuster la carte à l’écran" onClick={() => setFitSignal((value) => value + 1)} /></div></div>
-        <Board key={room.sceneId || 'no-scene'} room={room} tool={tool} onToolChange={setTool} shapePresetId={shapePresetId} boardColors={boardColors} selectedIds={selectedIds} onSelect={setSelectedIds} camera={camera} onCameraChange={setCamera} fitSignal={fitSignal} centerRequest={centerRequest} presence={presence} self={self} onAddElement={addElement} onUpdateElement={updateElement} onPatchElements={patchElements} onEditElement={openElement} onOpenCard={openCard} onOpenLibrary={() => setModal('library')} onDropFiles={handleFiles} onDropAsset={(asset, point) => addAsset({ id: makeId(), name: asset.label || 'Élément importé', src: asset.src, kind: asset.kind === 'token' || asset.type === 'token' ? 'token' : 'image', label: asset.label, color: asset.color }, point)} onCursor={handleCursor} onNotify={notify} />
+        <div className="board-toolbar"><div className="tool-group"><ToolButton icon={MousePointer2} label="Sélection (V)" active={tool === 'select'} onClick={() => setTool('select')} /><ToolButton icon={Hand} label="Déplacer la vue (H)" active={tool === 'pan'} onClick={() => setTool('pan')} /><span className="toolbar-divider" /><ToolButton icon={Pencil} label="Dessiner (D)" active={tool === 'draw'} onClick={() => setTool('draw')} /><ToolButton icon={Square} label="Forme (R)" active={tool === 'shape'} onClick={() => setTool('shape')} /><select className="shape-preset-select" value={shapePresetId} title="Forme à créer" aria-label="Forme à créer" onChange={(event) => { setShapePresetId(event.target.value); setTool('shape'); }}>{SHAPE_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}</select><ToolButton icon={Gauge} label="Cadran (G)" active={tool === 'gauge'} onClick={() => setTool('gauge')} /><ToolButton icon={StickyNote} label="Note (N)" active={tool === 'note'} onClick={() => setTool('note')} /><ToolButton icon={Type} label="Texte (T)" active={tool === 'text'} onClick={() => setTool('text')} /><ToolButton icon={SquareKanban} label="Carte (C)" active={tool === 'card'} onClick={() => setTool('card')} /><ToolButton icon={Spline} label="Lien (L)" active={tool === 'link'} onClick={() => setTool('link')} /><ToolButton icon={Image} label="Importer une image" onClick={() => imageInputRef.current?.click()} /><span className="toolbar-divider" /><div className="toolbar-colors" role="group" aria-label="Couleurs par défaut des nouveaux éléments"><input type="color" className="toolbar-color" value={boardColors.primary} title="Couleur principale : textes, traits et bordures des nouveaux éléments" aria-label="Couleur principale (textes, traits, bordures)" onChange={(event) => setBoardColors((current) => ({ ...current, primary: event.target.value }))} /><input type="color" className="toolbar-color" value={boardColors.secondary} title="Couleur secondaire : fond des nouvelles formes, cadrans et notes" aria-label="Couleur secondaire (fonds)" onChange={(event) => setBoardColors((current) => ({ ...current, secondary: event.target.value }))} /></div><span className="toolbar-divider" /><ToolButton icon={Trash2} label="Supprimer la sélection (Suppr)" disabled={!selectedIds.length} onClick={() => deleteElements(selectedIds)} /></div><div className="tool-group toolbar-right"><ToolButton icon={Undo2} label="Annuler (Ctrl+Z)" onClick={undo} /><ToolButton icon={Redo2} label="Rétablir (Ctrl+Maj+Z)" onClick={redo} /><span className="toolbar-divider" /><ToolButton icon={Grid3X3} label="Afficher ou masquer la grille" active={room.board.gridVisible} onClick={() => updateBoard({ gridVisible: !room.board.gridVisible })} /><ToolButton icon={Maximize2} label="Ajuster la carte à l’écran" onClick={() => setFitSignal((value) => value + 1)} /></div></div>
+        <input ref={imageInputRef} type="file" accept="image/*" multiple hidden onChange={(event) => { const files = Array.from(event.target.files || []); if (files.length) void handleFiles(files); event.target.value = ''; }} />
+        <Board key={room.sceneId || 'no-scene'} room={room} tool={tool} onToolChange={setTool} shapePresetId={shapePresetId} boardColors={boardColors} selectedIds={selectedIds} onSelect={setSelectedIds} camera={camera} onCameraChange={setCamera} fitSignal={fitSignal} centerRequest={centerRequest} presence={presence} self={self} onAddElement={addElement} onUpdateElement={updateElement} onPatchElements={patchElements} onEditElement={openElement} onOpenCard={openCard} onDropFiles={handleFiles} onCursor={handleCursor} />
         <div className="board-statusbar"><div><span>{room.elements.length} éléments</span>{linkCount > 0 && <><i /><span>{linkCount} lien{linkCount > 1 ? 's' : ''}</span></>}<i /><span>Grille {room.board.gridSize} px</span><i /><span>{room.scene}</span></div><div className="zoom-controls"><button onClick={() => zoomBy(0.85)} title="Zoom arrière"><Minus size={14} /></button><button className="zoom-value" onClick={() => setFitSignal((value) => value + 1)}>{Math.round(camera.scale * 100)}%</button><button onClick={() => zoomBy(1.18)} title="Zoom avant"><Plus size={14} /></button><span className="toolbar-divider" /><button onClick={() => setFitSignal((value) => value + 1)} title="Ajuster"><Maximize2 size={14} /></button></div></div>
       </section>
 
@@ -1215,7 +1226,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
           <div className="selection-float-copy"><strong>{String(selectedElement.data.label || selectedElement.data.text || (selectedElement.type === 'link' ? 'Lien' : selectedElement.type))}</strong><span>{selectedElement.type === 'link' ? 'lien · double-clic pour éditer' : `${selectedElement.type} · ${Math.round(selectedElement.width)} × ${Math.round(selectedElement.height)}`}</span></div>
         </button> : <div className="selection-float-copy"><strong>{selectedElements.length} éléments sélectionnés</strong><span>Maj+clic ou rectangle pour ajuster</span></div>}
         <span className="toolbar-divider" />
-        <button className="icon-button tiny" title={allSelectedLocked ? 'Déverrouiller la position' : 'Verrouiller la position'} aria-label={allSelectedLocked ? 'Déverrouiller la position' : 'Verrouiller la position'} aria-pressed={allSelectedLocked} onClick={toggleLockSelection}>{allSelectedLocked ? <LockOpen size={14} /> : <Lock size={14} />}</button>
+        <button className="icon-button tiny" title={allSelectedLocked ? 'Déverrouiller la position (Ctrl+Maj+L)' : 'Verrouiller la position (Ctrl+Maj+L)'} aria-label={allSelectedLocked ? 'Déverrouiller la position' : 'Verrouiller la position'} aria-pressed={allSelectedLocked} onClick={toggleLockSelection}>{allSelectedLocked ? <LockOpen size={14} /> : <Lock size={14} />}</button>
         <div className="selection-float-group" role="group" aria-label="Ordre d’affichage">
           <button type="button" title="Premier plan (Ctrl+Maj+])" aria-label="Premier plan" onClick={() => arrangeSelection('front')}><ArrowUpToLine size={14} /></button>
           <button type="button" title="Avancer d’un plan (Ctrl+])" aria-label="Avancer d’un plan" onClick={() => arrangeSelection('forward')}><ArrowUp size={14} /></button>
@@ -1223,7 +1234,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
           <button type="button" title="Dernier plan (Ctrl+Maj+[)" aria-label="Dernier plan" onClick={() => arrangeSelection('back')}><ArrowDownToLine size={14} /></button>
         </div>
         <button className="icon-button tiny" title="Grouper (Ctrl+G)" aria-label="Grouper" disabled={selectedElements.length < 2} onClick={groupSelection}><Group size={14} /></button>
-        <button className="icon-button tiny" title="Dégrouper (Ctrl+Maj+G)" aria-label="Dégrouper" disabled={!hasGroupedSelection} onClick={ungroupSelection}><Ungroup size={14} /></button>
+        <button className="icon-button tiny" title="Dégrouper (Ctrl+G)" aria-label="Dégrouper" disabled={!hasGroupedSelection} onClick={ungroupSelection}><Ungroup size={14} /></button>
         {linkableSelection && <button className="icon-button tiny" title="Créer un lien entre ces deux éléments" aria-label="Créer un lien entre ces deux éléments" onClick={() => createLinkBetween(selectedElements[0].id, selectedElements[1].id)}><Spline size={14} /></button>}
         <button className="icon-button tiny" title="Supprimer la sélection" aria-label="Supprimer la sélection" onClick={() => deleteElements(selectedIds)}><Trash2 size={14} /></button>
         <button className="icon-button tiny" title="Désélectionner" aria-label="Désélectionner" onClick={() => setSelectedIds([])}><X size={14} /></button>
@@ -1264,7 +1275,6 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     </main>
 
     {modal === 'invite' && <InviteModal room={room} onClose={() => setModal(null)} onNotify={notify} />}
-    {modal === 'library' && <LibraryModal onClose={() => setModal(null)} onAddAsset={(asset) => addAsset(asset)} onUploadFiles={(files) => handleFiles(files)} onNotify={notify} />}
     {modal === 'character-create' && <CharacterCreateModal templates={characterTemplates} loading={characterTemplatesLoading} loadError={characterTemplatesError} onRetry={refreshCharacterTemplates} onClose={() => setModal(null)} onCreate={createCharacter} />}
     {modal === 'character' && activeCharacter && <CharacterModal
       character={activeCharacter}

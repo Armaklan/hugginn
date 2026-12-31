@@ -20,7 +20,6 @@ interface DragState { pressedId: string; start: Point; startClient: Point; point
 interface ResizeState { id: string; element: BoardElement; handle: ResizeHandle; start: Point; lastPatch: Partial<BoardElement> }
 interface PanState { startX: number; startY: number; camera: Camera }
 interface RectState { start: Point; startClient: Point; current: Point; pointerId: number; additive: boolean }
-interface AssetDrop { src: string; label?: string; type?: string; kind?: string; color?: string }
 
 interface BoardProps {
   room: RoomState;
@@ -43,11 +42,8 @@ interface BoardProps {
   onPatchElements: (patches: ElementPatch[], sync?: boolean) => void;
   onEditElement: (id: string) => void;
   onOpenCard: (id: string) => void;
-  onOpenLibrary: () => void;
   onDropFiles: (files: File[], point: Point) => void;
-  onDropAsset: (asset: AssetDrop, point: Point) => void;
   onCursor: (point: Point | null) => void;
-  onNotify: (text: string) => void;
 }
 
 const uid = () => typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'element-' + Date.now() + '-' + Math.random().toString(16).slice(2);
@@ -57,7 +53,7 @@ const MAX_SCALE = 4;
 /** En deçà de ce déplacement (pixels écran), un appui est traité comme un clic. */
 const CLICK_TOLERANCE_PX = 4;
 
-export default function Board({ room, tool, onToolChange, shapePresetId, boardColors, selectedIds, onSelect, camera, onCameraChange, fitSignal, centerRequest, presence, self, onAddElement, onUpdateElement, onPatchElements, onEditElement, onOpenCard, onOpenLibrary, onDropFiles, onDropAsset, onCursor, onNotify }: BoardProps) {
+export default function Board({ room, tool, onToolChange, shapePresetId, boardColors, selectedIds, onSelect, camera, onCameraChange, fitSignal, centerRequest, presence, self, onAddElement, onUpdateElement, onPatchElements, onEditElement, onOpenCard, onDropFiles, onCursor }: BoardProps) {
   // Couleurs par défaut de création (repli sur les défauts si absentes).
   const colors = normalizeBoardColors(boardColors);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -141,7 +137,6 @@ export default function Board({ room, tool, onToolChange, shapePresetId, boardCo
       viewportRef.current?.setPointerCapture(event.pointerId);
       return;
     }
-    if (tool === 'image') { onOpenLibrary(); return; }
     if (tool === 'draw') {
       const element: BoardElement = { id: uid(), type: 'draw', x: point.x, y: point.y, width: 1, height: 1, rotation: 0, z: room.elements.length + 1, data: { strokeWidth: 4, points: [[point.x, point.y]], ...boardColorDefaults('draw', colors) } };
       drawRef.current = element; setDraft(element); viewportRef.current?.setPointerCapture(event.pointerId); return;
@@ -356,11 +351,8 @@ export default function Board({ room, tool, onToolChange, shapePresetId, boardCo
 
   const handleDrop = (event: ReactDragEvent<HTMLDivElement>) => {
     event.preventDefault(); setDropActive(false);
-    const point = pointFromEvent(event);
     const files = Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith('image/'));
-    if (files.length) { onDropFiles(files, point); return; }
-    const raw = event.dataTransfer.getData('application/x-hugginn-asset');
-    if (raw) { try { onDropAsset(JSON.parse(raw), point); } catch { onNotify('Cet élément ne peut pas être ajouté.'); } }
+    if (files.length) onDropFiles(files, pointFromEvent(event));
   };
 
   const contentBounds = getBoardBounds(room.board, draft ? [...room.elements, draft] : room.elements);
@@ -407,7 +399,7 @@ export default function Board({ room, tool, onToolChange, shapePresetId, boardCo
       {rectStyle && <div className="selection-rectangle" style={rectStyle} />}
       {remoteCursors.map((player) => <div key={player.id} className="remote-cursor" style={{ left: player.cursor!.x - origin.x, top: player.cursor!.y - origin.y, color: player.color }}><Navigation size={17} fill="currentColor" /><span style={{ background: player.color }}>{player.name}</span></div>)}
     </div>
-    {hintVisible && <div className="board-drop-hint"><div className="drop-hint-icon"><Upload size={17} /></div><div><strong>Ajoutez un élément à la table</strong><span>Glissez une image ici</span></div><button onClick={onOpenLibrary}>Parcourir</button><button className="hint-close" onClick={() => setHintVisible(false)} aria-label="Masquer l’astuce"><X size={13} /></button></div>}
+    {hintVisible && <div className="board-drop-hint"><div className="drop-hint-icon"><Upload size={17} /></div><div><strong>Ajoutez un élément à la table</strong><span>Glissez une image ici</span></div><button className="hint-close" onClick={() => setHintVisible(false)} aria-label="Masquer l’astuce"><X size={13} /></button></div>}
     {tool === 'link' && <div className="link-tool-hint">{linkFrom ? 'Cliquez sur l’élément cible — Échap pour annuler' : 'Cliquez sur l’élément source du lien'}</div>}
     {dropActive && <div className="file-drop-overlay"><div><Upload size={32} /><strong>Déposez votre image sur la table</strong></div></div>}
   </div>;
