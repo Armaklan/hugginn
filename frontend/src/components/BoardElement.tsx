@@ -4,6 +4,7 @@ import { authenticatedFileUrl } from '../api';
 import type { BoardElement as BoardElementModel, Tool } from '../types';
 import { gaugeBarSegmentRects, gaugeFilledCount, gaugeRoundSegmentPaths, gaugeSegmentColor, gaugeSegmentCount, gaugeShape } from '../gauge';
 import { SHAPE_DEFAULT_COLOR, shapeGeometry, shapeKind, shapeStrokeWidth, type ShapeData } from '../shapes';
+import { cropClipPath, cropInnerStyle, hasCrop, normalizeCrop } from '../elementCrop';
 
 import type { ResizeHandle } from '../elementInteractions';
 export type { ResizeHandle } from '../elementInteractions';
@@ -84,6 +85,20 @@ function ShapeView({ element, width, height }: { element: BoardElementModel; wid
   </>;
 }
 
+/** Image rognée (image ou jeton) : quand data.crop est actif, le contenu est
+ *  ramené à la taille du cadre complet puis décalé dans un cadre overflow
+ *  hidden qui ne montre que la fenêtre de rognage ; data.cropShape applique en
+ *  plus un clip CSS géométrique sur ce cadre. Sans rognage, l'image est rendue
+ *  directement, strictement comme avant. */
+function CroppedImage({ element, className, src, alt, clipPath }: { element: BoardElementModel; className?: string; src: string; alt: string; clipPath?: string }) {
+  const crop = normalizeCrop(element.data?.crop);
+  const img = <img className={className} src={src} alt={alt} draggable={false} />;
+  if (!hasCrop(crop) && !clipPath) return img;
+  return <div className="element-crop-frame" style={clipPath ? { clipPath } : undefined}>
+    <div className="element-crop-inner" style={cropInnerStyle(crop)}>{img}</div>
+  </div>;
+}
+
 export default function BoardElementView({ element, origin, selected, tool, cardPreview, linkSource, onGaugeSegmentPress, onPointerDown, onDoubleClick, onResizeStart }: BoardElementProps) {
   const data = element.data as Record<string, any>;
   const width = Math.max(1, element.width);
@@ -105,6 +120,9 @@ export default function BoardElementView({ element, origin, selected, tool, card
   const lockBadge = element.locked
     ? <span className="element-lock-badge" title="Position verrouillée"><Lock size={10} strokeWidth={2.5} /></span>
     : null;
+  // Rognage en forme géométrique : clip CSS porté par le visuel de l'élément
+  // (anneau compris pour un jeton), jamais par les poignées ni les libellés.
+  const clipPath = cropClipPath(data.cropShape);
   const renderHandles = () => selected && tool === 'select' && !element.locked ? <>
     {handles.map((handle) => <button
       key={handle.id}
@@ -113,7 +131,7 @@ export default function BoardElementView({ element, origin, selected, tool, card
       data-resize-handle={handle.id}
       aria-label={`Redimensionner ${String(data.label || data.text || element.type)} · ${handle.label}`}
       title={`Redimensionner · ${handle.label}`}
-      onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); onResizeStart(event, element, handle.id); }}
+      onPointerDown={(event) => { if (event.button === 0) { event.preventDefault(); event.stopPropagation(); } onResizeStart(event, element, handle.id); }}
     />)}
     <span className="selection-label">Glisser pour déplacer · poignées pour redimensionner</span>
   </> : null;
@@ -141,8 +159,8 @@ export default function BoardElementView({ element, origin, selected, tool, card
   }
 
   return <div {...common}>
-    {element.type === 'token' && <><div className="token-circle" style={{ borderColor: data.ring || data.color || '#d7b46a', boxShadow: `0 0 0 4px ${data.color || '#d7b46a'}22, 0 8px 18px #0008` }}><img src={authenticatedFileUrl(data.image || '/avatars/lyra.svg')} alt={data.label || 'Jeton'} draggable={false} /></div><span className="token-label" style={{ background: data.color || '#d7b46a' }}>{data.label}</span>{data.status === 'enemy' && <span className="enemy-marker">!</span>}</>}
-    {element.type === 'image' && <><img className="board-image" src={authenticatedFileUrl(data.image)} alt={data.label || 'Image'} draggable={false} />{data.label && <span className="image-label">{data.label}</span>}</>}
+    {element.type === 'token' && <><div className="token-circle" style={{ borderColor: data.ring || data.color || '#d7b46a', boxShadow: `0 0 0 4px ${data.color || '#d7b46a'}22, 0 8px 18px #0008`, clipPath }}><CroppedImage element={element} src={authenticatedFileUrl(data.image || '/avatars/lyra.svg')} alt={data.label || 'Jeton'} /></div><span className="token-label" style={{ background: data.color || '#d7b46a' }}>{data.label}</span>{data.status === 'enemy' && <span className="enemy-marker">!</span>}</>}
+    {element.type === 'image' && <><CroppedImage element={element} className="board-image" src={authenticatedFileUrl(data.image)} alt={data.label || 'Image'} clipPath={clipPath} />{data.label && <span className="image-label">{data.label}</span>}</>}
     {element.type === 'note' && <>
       <div className="note-surface" style={{ background: data.color || '#e7c76d' }} />
       <button type="button" className="note-edit-button" aria-label="Modifier la note" title="Modifier la note" onPointerDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onDoubleClick(element.id); }}>✎</button>

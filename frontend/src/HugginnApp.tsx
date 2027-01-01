@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { AlertCircle, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, Check, Dices, Gauge, Grid3X3, Group, Hand, Image, Lock, LockOpen, Maximize2, Minus, MousePointer2, Pencil, Plus, Redo2, Spline, Square, SquareKanban, StickyNote, Trash2, Type, Undo2, Ungroup, Volume2, X } from 'lucide-react';
+import { AlertCircle, Check, Dices, Gauge, Grid3X3, Hand, Image, Maximize2, Minus, MousePointer2, Pencil, Plus, Redo2, Spline, Square, SquareKanban, StickyNote, Trash2, Type, Undo2, Volume2, X } from 'lucide-react';
 import Board from './components/Board';
 import DiceThrowLayer from './components/DiceThrowLayer';
 import GameRail, { type RailPanel } from './components/GameRail';
@@ -30,6 +30,7 @@ import { expandIdsToGroups, groupPatches, selectionHasGroup, ungroupPatches } fr
 import { createLinkElement, planCascadeDelete } from './elementLinks';
 import { buildClipboard, planPaste, type ClipboardContent } from './elementClipboard';
 import { SHAPE_PRESETS } from './shapes';
+import type { LinkTarget } from './linkTarget';
 import type { BoardCenterRequest, BoardElement, Camera, Character, CharacterTemplate, ChatMessage, DiceRoll, ElementPatch, JournalNote, Presence, RoomState, SnackbarMessage, Tool, ToastMessage, User } from './types';
 import './styles.css';
 
@@ -1141,6 +1142,23 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     setSelectedNoteId(id);
     openPanel('journal');
   }, [openPanel]);
+  /** Suit un lien « Lien vers » EXTERNE au tableau : réutilise les mêmes
+   *  actions que la palette de recherche (fiche personnage, note du journal,
+   *  scène). Une cible disparue est signalée sans rien casser. */
+  const openLinkTarget = useCallback((target: LinkTarget) => {
+    const current = roomRef.current;
+    if (!current) return;
+    if (target.kind === 'character') {
+      if (current.characters.some((character) => character.id === target.id)) openCharacter(target.id);
+      else notify('Ce personnage n’existe plus.', 'info');
+    } else if (target.kind === 'note') {
+      if (current.notes.some((note) => note.id === target.id)) openJournalNote(target.id);
+      else notify('Cette note n’existe plus.', 'info');
+    } else if (target.kind === 'scene') {
+      if (current.scenes.some((scene) => scene.id === target.id)) joinScene(target.id);
+      else notify('Cette scène n’existe plus ou n’est plus visible.', 'info');
+    }
+  }, [openCharacter, openJournalNote, joinScene, notify]);
   const closeSearch = useCallback(() => { setSearchOpen(false); setSearchQuery(''); }, []);
   const selectSearchResult = useCallback((result: SearchResult) => {
     if (result.kind === 'panel' && result.panelId) handlePanel(result.panelId);
@@ -1254,11 +1272,6 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
 
   if (!room) return <div className="app-loading"><div className="loading-brand"><span>◆</span><h1>HUGGINN</h1></div><p>Ouverture de votre table…</p><div className="loading-line"><span /></div></div>;
 
-  const selectedElements = room.elements.filter((element) => selectedIds.includes(element.id));
-  const selectedElement = selectedElements.length === 1 ? selectedElements[0] : null;
-  const allSelectedLocked = selectedElements.length > 0 && selectedElements.every((element) => element.locked === true);
-  const hasGroupedSelection = selectedElements.some((element) => Boolean(element.groupId));
-  const linkableSelection = selectedElements.length === 2 && selectedElements.every((element) => element.type !== 'link');
   const editingElement = room.elements.find((element) => element.id === editingElementId);
   const activeCard = activeCardId ? room.elements.find((element) => element.id === activeCardId && element.type === 'card') ?? null : null;
   const activeCardNote = activeCard && typeof activeCard.data.noteId === 'string'
@@ -1274,30 +1287,10 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       <section className="board-column game-board-column">
         <div className="board-toolbar"><div className="tool-group"><ToolButton icon={MousePointer2} label="Sélection (V)" active={tool === 'select'} onClick={() => setTool('select')} /><ToolButton icon={Hand} label="Déplacer la vue (H)" active={tool === 'pan'} onClick={() => setTool('pan')} /><span className="toolbar-divider" /><ToolButton icon={Pencil} label="Dessiner (D)" active={tool === 'draw'} onClick={() => setTool('draw')} /><ToolButton icon={Square} label="Forme (R)" active={tool === 'shape'} onClick={() => setTool('shape')} /><select className="shape-preset-select" value={shapePresetId} title="Forme à créer" aria-label="Forme à créer" onChange={(event) => { setShapePresetId(event.target.value); setTool('shape'); }}>{SHAPE_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}</select><ToolButton icon={Gauge} label="Cadran (G)" active={tool === 'gauge'} onClick={() => setTool('gauge')} /><ToolButton icon={StickyNote} label="Note (N)" active={tool === 'note'} onClick={() => setTool('note')} /><ToolButton icon={Type} label="Texte (T)" active={tool === 'text'} onClick={() => setTool('text')} /><ToolButton icon={SquareKanban} label="Carte (C)" active={tool === 'card'} onClick={() => setTool('card')} /><ToolButton icon={Spline} label="Lien (L)" active={tool === 'link'} onClick={() => setTool('link')} /><ToolButton icon={Image} label="Importer une image" onClick={() => imageInputRef.current?.click()} /><span className="toolbar-divider" /><div className="toolbar-colors" role="group" aria-label="Couleurs par défaut des nouveaux éléments"><input type="color" className="toolbar-color" value={boardColors.primary} title="Couleur principale : textes, traits et bordures des nouveaux éléments" aria-label="Couleur principale (textes, traits, bordures)" onChange={(event) => setBoardColors((current) => ({ ...current, primary: event.target.value }))} /><input type="color" className="toolbar-color" value={boardColors.secondary} title="Couleur secondaire : fond des nouvelles formes, cadrans et notes" aria-label="Couleur secondaire (fonds)" onChange={(event) => setBoardColors((current) => ({ ...current, secondary: event.target.value }))} /></div><span className="toolbar-divider" /><ToolButton icon={Trash2} label="Supprimer la sélection (Suppr)" disabled={!selectedIds.length} onClick={() => deleteElements(selectedIds)} /></div><div className="tool-group toolbar-right"><ToolButton icon={Undo2} label="Annuler (Ctrl+Z)" onClick={undo} /><ToolButton icon={Redo2} label="Rétablir (Ctrl+Maj+Z)" onClick={redo} /><span className="toolbar-divider" /><ToolButton icon={Grid3X3} label="Afficher ou masquer la grille" active={room.board.gridVisible} onClick={() => updateBoard({ gridVisible: !room.board.gridVisible })} /><ToolButton icon={Maximize2} label="Ajuster la carte à l’écran" onClick={() => setFitSignal((value) => value + 1)} /></div></div>
         <input ref={imageInputRef} type="file" accept="image/*" multiple hidden onChange={(event) => { const files = Array.from(event.target.files || []); if (files.length) void handleFiles(files); event.target.value = ''; }} />
-        <Board key={room.sceneId || 'no-scene'} room={room} tool={tool} onToolChange={setTool} shapePresetId={shapePresetId} boardColors={boardColors} selectedIds={selectedIds} onSelect={setSelectedIds} camera={camera} onCameraChange={setCamera} fitSignal={fitSignal} centerRequest={centerRequest} presence={presence} self={self} onAddElement={addElement} onUpdateElement={updateElement} onPatchElements={patchElements} onEditElement={openElement} onOpenCard={openCard} onDropFiles={handleFiles} onCursor={handleCursor} />
+        <Board key={room.sceneId || 'no-scene'} room={room} tool={tool} onToolChange={setTool} shapePresetId={shapePresetId} boardColors={boardColors} selectedIds={selectedIds} onSelect={setSelectedIds} camera={camera} onCameraChange={setCamera} fitSignal={fitSignal} centerRequest={centerRequest} presence={presence} self={self} onAddElement={addElement} onUpdateElement={updateElement} onPatchElements={patchElements} onEditElement={openElement} onOpenCard={openCard} onDropFiles={handleFiles} onCursor={handleCursor} onToggleLockSelection={toggleLockSelection} onArrangeSelection={arrangeSelection} onGroupSelection={groupSelection} onUngroupSelection={ungroupSelection} onCreateLinkBetween={createLinkBetween} onDeleteSelection={() => deleteElements(selectedIds)} onOpenLinkTarget={openLinkTarget} />
         <div className="board-statusbar"><div><span>{room.scene}</span></div><div className="zoom-controls"><button onClick={() => zoomBy(0.85)} title="Zoom arrière"><Minus size={14} /></button><button className="zoom-value" onClick={() => setFitSignal((value) => value + 1)}>{Math.round(camera.scale * 100)}%</button><button onClick={() => zoomBy(1.18)} title="Zoom avant"><Plus size={14} /></button><span className="toolbar-divider" /><button onClick={() => setFitSignal((value) => value + 1)} title="Ajuster"><Maximize2 size={14} /></button></div></div>
         {!openPanels.includes('chat') && <QuickChatBar snackbars={snackbars} onDismissSnackbar={dismissSnackbar} onSubmit={handleChatInput} />}
       </section>
-
-      {selectedElements.length > 0 && <div className="selection-float">
-        {selectedElement ? <button type="button" className="selected-element-open" aria-label="Modifier l’élément sélectionné" title="Modifier l’élément sélectionné" onClick={() => openElement(selectedElement.id)}>
-          <div className="selected-element-icon">{selectedElement.type === 'token' ? '♙' : selectedElement.type === 'note' ? '▤' : selectedElement.type === 'image' ? '▧' : selectedElement.type === 'card' ? '▣' : selectedElement.type === 'link' ? '⟶' : '◇'}</div>
-          <div className="selection-float-copy"><strong>{String(selectedElement.data.label || selectedElement.data.text || (selectedElement.type === 'link' ? 'Lien' : selectedElement.type))}</strong><span>{selectedElement.type === 'link' ? 'lien · double-clic pour éditer' : `${selectedElement.type} · ${Math.round(selectedElement.width)} × ${Math.round(selectedElement.height)}`}</span></div>
-        </button> : <div className="selection-float-copy"><strong>{selectedElements.length} éléments sélectionnés</strong><span>Maj+clic ou rectangle pour ajuster</span></div>}
-        <span className="toolbar-divider" />
-        <button className="icon-button tiny" title={allSelectedLocked ? 'Déverrouiller la position (Ctrl+Maj+L)' : 'Verrouiller la position (Ctrl+Maj+L)'} aria-label={allSelectedLocked ? 'Déverrouiller la position' : 'Verrouiller la position'} aria-pressed={allSelectedLocked} onClick={toggleLockSelection}>{allSelectedLocked ? <LockOpen size={14} /> : <Lock size={14} />}</button>
-        <div className="selection-float-group" role="group" aria-label="Ordre d’affichage">
-          <button type="button" title="Premier plan (Ctrl+Maj+])" aria-label="Premier plan" onClick={() => arrangeSelection('front')}><ArrowUpToLine size={14} /></button>
-          <button type="button" title="Avancer d’un plan (Ctrl+])" aria-label="Avancer d’un plan" onClick={() => arrangeSelection('forward')}><ArrowUp size={14} /></button>
-          <button type="button" title="Reculer d’un plan (Ctrl+[)" aria-label="Reculer d’un plan" onClick={() => arrangeSelection('backward')}><ArrowDown size={14} /></button>
-          <button type="button" title="Dernier plan (Ctrl+Maj+[)" aria-label="Dernier plan" onClick={() => arrangeSelection('back')}><ArrowDownToLine size={14} /></button>
-        </div>
-        <button className="icon-button tiny" title="Grouper (Ctrl+G)" aria-label="Grouper" disabled={selectedElements.length < 2} onClick={groupSelection}><Group size={14} /></button>
-        <button className="icon-button tiny" title="Dégrouper (Ctrl+G)" aria-label="Dégrouper" disabled={!hasGroupedSelection} onClick={ungroupSelection}><Ungroup size={14} /></button>
-        {linkableSelection && <button className="icon-button tiny" title="Créer un lien entre ces deux éléments" aria-label="Créer un lien entre ces deux éléments" onClick={() => createLinkBetween(selectedElements[0].id, selectedElements[1].id)}><Spline size={14} /></button>}
-        <button className="icon-button tiny" title="Supprimer la sélection" aria-label="Supprimer la sélection" onClick={() => deleteElements(selectedIds)}><Trash2 size={14} /></button>
-        <button className="icon-button tiny" title="Désélectionner" aria-label="Désélectionner" onClick={() => setSelectedIds([])}><X size={14} /></button>
-      </div>}
 
       <GameRail
         room={room} user={user} presence={presence} self={self} connected={connected}

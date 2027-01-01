@@ -66,6 +66,8 @@ function boardProps(room, overrides = {}) {
     camera: { x: 0, y: 0, scale: 1 }, onCameraChange: noop, fitSignal: 0, presence: [], self: null,
     onAddElement: noop, onUpdateElement: noop, onPatchElements: noop, onEditElement: noop, onOpenCard: noop, onOpenLibrary: noop,
     onDropFiles: noop, onDropAsset: noop, onCursor: noop, onNotify: noop,
+    onToggleLockSelection: noop, onArrangeSelection: noop, onGroupSelection: noop, onUngroupSelection: noop,
+    onCreateLinkBetween: noop, onDeleteSelection: noop, onOpenLinkTarget: noop,
     ...overrides,
   };
 }

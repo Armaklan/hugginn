@@ -3,8 +3,10 @@ import { Navigation, Upload, X } from 'lucide-react';
 import { authenticatedFileUrl } from '../api';
 import BoardElementView from './BoardElement';
 import BoardLinkView from './BoardLinkView';
+import SelectionToolbar from './SelectionToolbar';
+import CropOverlay from './CropOverlay';
 import { getDragPatch, getResizePatch, type ResizeHandle } from '../elementInteractions';
-import { boundsSize, centerCameraOnElement, getBoardBounds, getElementBounds, makeEndpointResolver, unionBounds } from '../boardGeometry';
+import { boundsSize, centerCameraOnElement, focusCameraOnElement, getBoardBounds, getElementBounds, makeEndpointResolver, unionBounds, MIN_CAMERA_SCALE, MAX_CAMERA_SCALE } from '../boardGeometry';
 import { expandIdsToGroups, groupMembers } from '../elementGroups';
 import { createLinkElement } from '../elementLinks';
 import { cloneElement } from '../elementClipboard';
@@ -13,7 +15,10 @@ import { boardColorDefaults, normalizeBoardColors, type BoardColors } from '../b
 import { isBoardFocused } from '../boardShortcuts';
 import { gaugeFilledCount, gaugeSegmentCount, nextGaugeFilled } from '../gauge';
 import { notePreview } from '../journalPreview';
-import type { BoardBounds, BoardCenterRequest, BoardElement, Camera, ElementPatch, Presence, RoomState, Tool } from '../types';
+import { FULL_CROP, applyCropRect, isCropable, shapeCropPatch } from '../elementCrop';
+import { externalLinkTargetGroups, formatLinkTarget, parseLinkTarget, type LinkTarget, type LinkTargetKind } from '../linkTarget';
+import type { ZOrderMode } from '../elementOrders';
+import type { BoardBounds, BoardCenterRequest, BoardElement, Camera, CropRect, CropShape, ElementPatch, Presence, RoomState, Tool } from '../types';
 
 interface Point { x: number; y: number }
 interface DragItem { id: string; element: BoardElement }
@@ -45,16 +50,26 @@ interface BoardProps {
   onOpenCard: (id: string) => void;
   onDropFiles: (files: File[], point: Point) => void;
   onCursor: (point: Point | null) => void;
+  /** Actions de la barre de sélection flottante (câblées par HugginnApp). */
+  onToggleLockSelection: () => void;
+  onArrangeSelection: (mode: ZOrderMode) => void;
+  onGroupSelection: () => void;
+  onUngroupSelection: () => void;
+  onCreateLinkBetween: (from: string, to: string) => void;
+  onDeleteSelection: () => void;
+  /** Suit un lien « Lien vers » EXTERNE (personnage, note, scène) : câblé par
+   *  HugginnApp qui réutilise les actions de la palette de recherche. */
+  onOpenLinkTarget: (target: LinkTarget) => void;
 }
 
 const uid = () => typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'element-' + Date.now() + '-' + Math.random().toString(16).slice(2);
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
-const MIN_SCALE = 0.05;
-const MAX_SCALE = 4;
+const MIN_SCALE = MIN_CAMERA_SCALE;
+const MAX_SCALE = MAX_CAMERA_SCALE;
 /** En deçà de ce déplacement (pixels écran), un appui est traité comme un clic. */
 const CLICK_TOLERANCE_PX = 4;
 
-export default function Board({ room, tool, onToolChange, shapePresetId, boardColors, selectedIds, onSelect, camera, onCameraChange, fitSignal, centerRequest, presence, self, onAddElement, onUpdateElement, onPatchElements, onEditElement, onOpenCard, onDropFiles, onCursor }: BoardProps) {
+export default function Board({ room, tool, onToolChange, shapePresetId, boardColors, selectedIds, onSelect, camera, onCameraChange, fitSignal, centerRequest, presence, self, onAddElement, onUpdateElement, onPatchElements, onEditElement, onOpenCard, onDropFiles, onCursor, onToggleLockSelection, onArrangeSelection, onGroupSelection, onUngroupSelection, onCreateLinkBetween, onDeleteSelection, onOpenLinkTarget }: BoardProps) {
   // Couleurs par défaut de création (repli sur les défauts si absentes).
   const colors = normalizeBoardColors(boardColors);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -76,6 +91,18 @@ export default function Board({ room, tool, onToolChange, shapePresetId, boardCo
   linkFromRef.current = linkFrom;
   /** Tronçon de cadran pressé lors de l'appui courant (consommé au relâchement). */
   const gaugePressRef = useRef<{ id: string; index: number } | null>(null);
+  /** Mode rognage : id de l'élément rogné et rectangle courant (relatif 0..1).
+   *  Le rectangle n'est qu'un brouillon tant que l'utilisateur n'applique pas. */
+  const [cropId, setCropId] = useState<string | null>(null);
+  const [cropRect, setCropRect] = useState<CropRect>(FULL_CROP);
+  const cropIdRef = useRef<string | null>(null);
+  cropIdRef.current = cropId;
+  const cropElement = cropId ? room.elements.find((element) => element.id === cropId) ?? null : null;
+  /** Mode « Lien vers » : id de l'élément source en attente de sa cible.
+   *  Le prochain clic sur un élément désigne la cible du lien de navigation. */
+  const [linkToPick, setLinkToPick] = useState<string | null>(null);
+  const linkToPickRef = useRef<string | null>(null);
+  linkToPickRef.current = linkToPick;
   cameraRef.current = camera;
 
   const fit = () => {
@@ -110,6 +137,8 @@ export default function Board({ room, tool, onToolChange, shapePresetId, boardCo
       if (['INPUT', 'TEXTAREA'].includes(target.tagName) || target.isContentEditable) return;
       if (event.code === 'Space') { spaceRef.current = true; setSpacePressed(true); event.preventDefault(); }
       if (event.key === 'Escape' && linkFromRef.current) setLinkFrom(null);
+      if (event.key === 'Escape' && cropIdRef.current) { setCropId(null); setCropRect(FULL_CROP); }
+      if (event.key === 'Escape' && linkToPickRef.current) setLinkToPick(null);
     };
     const up = (event: KeyboardEvent) => { if (event.code === 'Space') { spaceRef.current = false; setSpacePressed(false); } };
     window.addEventListener('keydown', down); window.addEventListener('keyup', up);
@@ -122,13 +151,95 @@ export default function Board({ room, tool, onToolChange, shapePresetId, boardCo
     return { x: (event.clientX - rect.left - current.x) / current.scale, y: (event.clientY - rect.top - current.y) / current.scale };
   };
 
+  /** Convertit un événement pointeur en coordonnées LOCALES de l'élément
+   *  (0..width, 0..height), rotation inverse comprise — pour le rognage. */
+  const pointToElementLocal = (event: { clientX: number; clientY: number }, element: BoardElement): Point => {
+    const world = pointFromEvent(event);
+    const angle = (-(element.rotation || 0) * Math.PI) / 180;
+    const centerX = element.x + element.width / 2;
+    const centerY = element.y + element.height / 2;
+    const dx = world.x - centerX;
+    const dy = world.y - centerY;
+    return {
+      x: centerX + dx * Math.cos(angle) - dy * Math.sin(angle) - element.x,
+      y: centerY + dx * Math.sin(angle) + dy * Math.cos(angle) - element.y,
+    };
+  };
+
+  // --- Rognage interactif (images et jetons) ---------------------------------
+
+  /** Le rognage s'annule si l'élément sort de la sélection ou disparaît. */
+  useEffect(() => {
+    if (cropId && (!cropElement || !selectedIds.includes(cropId))) { setCropId(null); setCropRect(FULL_CROP); }
+  }, [cropId, cropElement, selectedIds]);
+
+  const startCrop = () => {
+    const target = selectedIds.length === 1 ? room.elements.find((element) => element.id === selectedIds[0]) : null;
+    if (!isCropable(target) || target.locked) return;
+    setCropRect(FULL_CROP);
+    setCropId(target.id);
+    onToolChange('select');
+  };
+
+  const cancelCrop = () => { setCropId(null); setCropRect(FULL_CROP); };
+
+  /** Applique le rectangle brouillon : la boîte rétrécit, le contenu reste en
+   *  place (data.crop cumulé). Synchronisé comme une édition discrète. */
+  const applyCrop = () => {
+    if (!cropElement) { cancelCrop(); return; }
+    const patch = applyCropRect(cropElement, cropRect);
+    cancelCrop();
+    onUpdateElement(cropElement.id, patch, true);
+  };
+
+  /** Applique (ou retire avec null) une forme de rognage géométrique. */
+  const applyShapeCrop = (shape: CropShape | null) => {
+    const target = selectedIds.length === 1 ? room.elements.find((element) => element.id === selectedIds[0]) : null;
+    if (!isCropable(target) || target.locked) return;
+    onUpdateElement(target.id, shapeCropPatch(shape), true);
+  };
+
+  // --- Lien « Lien vers » (navigation par clic sur la source) -----------------
+
+  /** La prise de cible s'annule si la source quitte la sélection ou disparaît. */
+  useEffect(() => {
+    if (linkToPick && (!selectedIds.includes(linkToPick) || !room.elements.some((element) => element.id === linkToPick))) setLinkToPick(null);
+  }, [linkToPick, selectedIds, room.elements]);
+  // Changer d'outil annule la prise de cible, comme la source de l'outil Lien.
+  useEffect(() => { if (tool !== 'select') setLinkToPick(null); }, [tool]);
+
+  /** Bouton « Lien vers » de la barre flottante : en prise de cible → annule ;
+   *  lien existant → le supprime ; sinon → entre en prise de cible. */
+  const handleLinkToButton = () => {
+    const source = selectedIds.length === 1 ? room.elements.find((element) => element.id === selectedIds[0]) : null;
+    if (!source || source.type === 'link') return;
+    if (linkToPick) { setLinkToPick(null); return; }
+    if (typeof source.data.linkTo === 'string' && source.data.linkTo) {
+      onUpdateElement(source.id, { data: { linkTo: null } }, true);
+      return;
+    }
+    setLinkToPick(source.id);
+    onToolChange('select');
+  };
+
+  /** Cible EXTERNE choisie dans le menu « Lien vers » (personnage, note, scène). */
+  const pickExternalLinkTarget = (kind: LinkTargetKind, id: string) => {
+    if (!linkToPick || kind === 'element') return;
+    onUpdateElement(linkToPick, { data: { linkTo: formatLinkTarget(kind, id) } }, true);
+    setLinkToPick(null);
+  };
+
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button === 1 || tool === 'pan' || spaceRef.current) {
+    // Pan à la molette centrale (bouton 1), au clic droit (bouton 2), à l'outil
+    // Main ou à la barre Espace : même geste de déplacement de la vue.
+    if (event.button === 1 || event.button === 2 || tool === 'pan' || spaceRef.current) {
       panRef.current = { startX: event.clientX, startY: event.clientY, camera: cameraRef.current };
-      viewportRef.current?.setPointerCapture(event.pointerId);
+      viewportRef.current?.setPointerCapture?.(event.pointerId);
       event.preventDefault(); return;
     }
     if (event.button !== 0) return;
+    // Mode « Lien vers » : un clic sur le fond annule la prise de cible.
+    if (linkToPick) { setLinkToPick(null); return; }
     // Outil Lien : un clic sur le fond annule la source en attente.
     if (tool === 'link') { setLinkFrom(null); return; }
     const point = pointFromEvent(event);
@@ -137,12 +248,12 @@ export default function Board({ room, tool, onToolChange, shapePresetId, boardCo
       // (détecté au relâchement) vide la sélection.
       rectRef.current = { start: point, startClient: { x: event.clientX, y: event.clientY }, current: point, pointerId: event.pointerId, additive: event.shiftKey };
       dragRef.current = null;
-      viewportRef.current?.setPointerCapture(event.pointerId);
+      viewportRef.current?.setPointerCapture?.(event.pointerId);
       return;
     }
     if (tool === 'draw') {
       const element: BoardElement = { id: uid(), type: 'draw', x: point.x, y: point.y, width: 1, height: 1, rotation: 0, z: room.elements.length + 1, data: { strokeWidth: 4, points: [[point.x, point.y]], ...boardColorDefaults('draw', colors) } };
-      drawRef.current = element; setDraft(element); viewportRef.current?.setPointerCapture(event.pointerId); return;
+      drawRef.current = element; setDraft(element); viewportRef.current?.setPointerCapture?.(event.pointerId); return;
     }
     const base = { id: uid(), x: point.x - 70, y: point.y - 45, rotation: 0, z: room.elements.length + 1 };
     let element: BoardElement;
@@ -159,6 +270,18 @@ export default function Board({ room, tool, onToolChange, shapePresetId, boardCo
 
   const handleElementPointerDown = (event: ReactPointerEvent, element: BoardElement) => {
     if (event.button !== 0) return;
+    // Mode rognage : les interactions habituelles de l'élément sont suspendues
+    // le temps d'ajuster le rectangle (appliquer ou annuler via la barre).
+    if (cropId) return;
+    // Mode « Lien vers » : le clic désigne la cible du lien de la source.
+    // Ni un lien ni la source elle-même ne peuvent être cible.
+    if (linkToPick) {
+      event.stopPropagation();
+      if (element.type === 'link' || element.id === linkToPick) return;
+      onUpdateElement(linkToPick, { data: { linkTo: formatLinkTarget('element', element.id) } }, true);
+      setLinkToPick(null);
+      return;
+    }
     // Outil Lien : un clic sur la source puis un clic sur la cible crée le lien.
     if (tool === 'link') {
       event.stopPropagation();
@@ -213,11 +336,11 @@ export default function Board({ room, tool, onToolChange, shapePresetId, boardCo
   };
 
   const handleResizeStart = (event: ReactPointerEvent, element: BoardElement, handle: ResizeHandle) => {
-    if (tool !== 'select' || event.button !== 0 || element.locked) return;
+    if (tool !== 'select' || event.button !== 0 || element.locked || cropId) return;
     event.preventDefault(); event.stopPropagation(); onSelect([element.id]);
     resizeRef.current = { id: element.id, element: cloneElement(element), handle, start: pointFromEvent(event), lastPatch: { x: element.x, y: element.y, width: element.width, height: element.height } };
     dragRef.current = null;
-    viewportRef.current?.setPointerCapture(event.pointerId);
+    viewportRef.current?.setPointerCapture?.(event.pointerId);
   };
 
   /** Relâchement d'un glisser : une seule synchronisation, avec la position
@@ -252,7 +375,7 @@ export default function Board({ room, tool, onToolChange, shapePresetId, boardCo
       if (!drag.moved && distance < CLICK_TOLERANCE_PX) return;
       if (!drag.moved) {
         drag.moved = true;
-        viewportRef.current?.setPointerCapture(drag.pointerId);
+        viewportRef.current?.setPointerCapture?.(drag.pointerId);
       }
       if (!drag.items.length) return;
       const patches: ElementPatch[] = drag.items.map((item) => ({ id: item.id, patch: getDragPatch(item.element, drag.start, point) }));
@@ -319,6 +442,24 @@ export default function Board({ room, tool, onToolChange, shapePresetId, boardCo
         const pressed = room.elements.find((element) => element.id === drag.pressedId);
         if (pressed) {
           onSelect(groupMembers(room.elements, pressed.id));
+          // « Lien vers » : un clic simple (sans glisser) sur la source suit le
+          // lien. Cible élément du tableau → la vue se déplace et zoome dessus ;
+          // cible externe (personnage, note, scène) → ouverte par HugginnApp.
+          // Maj+clic et rectangle ne suivent pas le lien (ils ne passent pas par
+          // cette branche de clic simple).
+          const linkTarget = parseLinkTarget(pressed.data.linkTo);
+          if (linkTarget && linkTarget.kind === 'element') {
+            const target = room.elements.find((element) => element.id === linkTarget.id);
+            if (target && target.id !== pressed.id) {
+              const viewport = viewportRef.current;
+              if (viewport) {
+                const rect = viewport.getBoundingClientRect();
+                onCameraChange(focusCameraOnElement(target, rect.width, rect.height));
+              }
+            }
+          } else if (linkTarget) {
+            onOpenLinkTarget(linkTarget);
+          }
           if (pressed.type === 'card') onOpenCard(pressed.id);
           // Cadran : un clic sur un tronçon le remplit (ou le vide s'il était
           // le dernier rempli) ; le glisser-déposer, lui, déplace l'élément.
@@ -339,7 +480,7 @@ export default function Board({ room, tool, onToolChange, shapePresetId, boardCo
     }
     panRef.current = null;
     gaugePressRef.current = null;
-    if (viewportRef.current?.hasPointerCapture(event.pointerId)) viewportRef.current.releasePointerCapture(event.pointerId);
+    if (viewportRef.current?.hasPointerCapture?.(event.pointerId)) viewportRef.current.releasePointerCapture?.(event.pointerId);
   };
 
   const handleWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
@@ -374,6 +515,7 @@ export default function Board({ room, tool, onToolChange, shapePresetId, boardCo
   const size = boundsSize(renderBounds);
   const worldTransform = 'translate(' + (camera.x + renderBounds.minX * camera.scale) + 'px, ' + (camera.y + renderBounds.minY * camera.scale) + 'px) scale(' + camera.scale + ')';
   const sortedElements = [...room.elements].sort((a, b) => a.z - b.z);
+  const selectedElements = room.elements.filter((element) => selectedIds.includes(element.id));
   // Résolveur unique partagé par tous les liens affichés (géométrie dérivée
   // des positions courantes des extrémités).
   const endpointResolver = makeEndpointResolver(room.elements);
@@ -391,19 +533,46 @@ export default function Board({ room, tool, onToolChange, shapePresetId, boardCo
     height: Math.abs(rectDraft.current.y - rectDraft.start.y),
   } : null;
 
-  return <div ref={viewportRef} tabIndex={0} aria-label="Tableau blanc" className={'board-viewport tool-' + tool + (spacePressed ? ' space-pressed' : '') + (dropActive ? ' is-dragging-file' : '')} onPointerDownCapture={(event) => event.currentTarget.focus()} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerUp} onPointerLeave={() => onCursor(null)} onWheel={handleWheel} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropActive(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropActive(false); }} onDrop={handleDrop}>
+  return <div ref={viewportRef} tabIndex={0} aria-label="Tableau blanc" className={'board-viewport tool-' + tool + (spacePressed ? ' space-pressed' : '') + (dropActive ? ' is-dragging-file' : '')} onPointerDownCapture={(event) => event.currentTarget.focus()} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerUp} onPointerLeave={() => onCursor(null)} onWheel={handleWheel} onContextMenu={(event) => event.preventDefault()} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropActive(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropActive(false); }} onDrop={handleDrop}>
     <div className="board-world" style={{ width: size.width, height: size.height, background: room.board.backgroundColor, transform: worldTransform }}>
       {room.board.background && <img className="board-background" src={authenticatedFileUrl(room.board.background)} alt={`Carte de ${room.scene}`} draggable={false} style={{ left: -origin.x, top: -origin.y, width: room.board.width, height: room.board.height }} />}
       {room.board.gridVisible && <div className="board-grid" style={{ backgroundSize: room.board.gridSize + 'px ' + room.board.gridSize + 'px', backgroundPosition: (-origin.x) + 'px ' + (-origin.y) + 'px' }} />}
       {sortedElements.map((element) => element.type === 'link'
         ? <BoardLinkView key={element.id} element={element} origin={origin} selected={selectedIds.includes(element.id)} resolveEndpoint={endpointResolver} onPointerDown={handleElementPointerDown} onDoubleClick={onEditElement} />
-        : <BoardElementView key={element.id} element={element} origin={origin} selected={selectedIds.includes(element.id)} tool={tool} cardPreview={element.type === 'card' ? cardPreviewFor(element) : undefined} linkSource={tool === 'link' && linkFrom === element.id} onGaugeSegmentPress={(id, index) => { gaugePressRef.current = { id, index }; }} onPointerDown={handleElementPointerDown} onDoubleClick={onEditElement} onResizeStart={handleResizeStart} />)}
+        : <BoardElementView key={element.id} element={element} origin={origin} selected={selectedIds.includes(element.id) && cropId !== element.id} tool={tool} cardPreview={element.type === 'card' ? cardPreviewFor(element) : undefined} linkSource={tool === 'link' && linkFrom === element.id} onGaugeSegmentPress={(id, index) => { gaugePressRef.current = { id, index }; }} onPointerDown={handleElementPointerDown} onDoubleClick={onEditElement} onResizeStart={handleResizeStart} />)}
       {draft && <BoardElementView element={draft} origin={origin} selected={false} tool={tool} onPointerDown={() => undefined} onDoubleClick={() => undefined} onResizeStart={() => undefined} />}
+      {cropElement && <CropOverlay element={cropElement} origin={origin} rect={cropRect} toLocal={(event) => pointToElementLocal(event, cropElement)} onRectChange={setCropRect} />}
       {rectStyle && <div className="selection-rectangle" style={rectStyle} />}
       {remoteCursors.map((player) => <div key={player.id} className="remote-cursor" style={{ left: player.cursor!.x - origin.x, top: player.cursor!.y - origin.y, color: player.color }}><Navigation size={17} fill="currentColor" /><span style={{ background: player.color }}>{player.name}</span></div>)}
     </div>
     {hintVisible && <div className="board-drop-hint"><div className="drop-hint-icon"><Upload size={17} /></div><div><strong>Ajoutez un élément à la table</strong><span>Glissez une image ici</span></div><button className="hint-close" onClick={() => setHintVisible(false)} aria-label="Masquer l’astuce"><X size={13} /></button></div>}
+    {selectedElements.length > 0 && <SelectionToolbar
+      elements={selectedElements}
+      camera={camera}
+      viewportRef={viewportRef}
+      cropActive={cropId !== null}
+      onCropStart={startCrop}
+      onCropApply={applyCrop}
+      onCropCancel={cancelCrop}
+      onShapeCrop={applyShapeCrop}
+      linkToActive={selectedElements.length === 1 && typeof selectedElements[0].data.linkTo === 'string' && Boolean(selectedElements[0].data.linkTo)}
+      linkToPicking={linkToPick !== null}
+      onLinkTo={handleLinkToButton}
+      linkPickerGroups={externalLinkTargetGroups(room)}
+      onLinkToPickExternal={pickExternalLinkTarget}
+      onToggleLock={onToggleLockSelection}
+      onArrange={onArrangeSelection}
+      onGroup={onGroupSelection}
+      onUngroup={onUngroupSelection}
+      onCreateLink={() => {
+        const pair = selectedElements.filter((element) => element.type !== 'link');
+        if (pair.length === 2) onCreateLinkBetween(pair[0].id, pair[1].id);
+      }}
+      onDelete={onDeleteSelection}
+      onDeselect={() => onSelect([])}
+    />}
     {tool === 'link' && <div className="link-tool-hint">{linkFrom ? 'Cliquez sur l’élément cible — Échap pour annuler' : 'Cliquez sur l’élément source du lien'}</div>}
+    {linkToPick && <div className="link-tool-hint">Lien vers : cliquez sur un élément du tableau ou choisissez une cible dans le menu — Échap pour annuler</div>}
     {dropActive && <div className="file-drop-overlay"><div><Upload size={32} /><strong>Déposez votre image sur la table</strong></div></div>}
   </div>;
 }

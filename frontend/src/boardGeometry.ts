@@ -2,8 +2,12 @@ import type { BoardBounds, BoardElement, BoardSettings, Camera } from './types';
 import { computeLinkGeometry, isEllipseElement, type LinkEndpointResolver } from '../../shared/linkGeometry.js';
 
 export const BOARD_PADDING = 80;
+/** Limites de zoom de la caméra, partagées avec Board.tsx. */
+export const MIN_CAMERA_SCALE = 0.05;
+export const MAX_CAMERA_SCALE = 4;
 
 const finite = (value: unknown, fallback: number) => typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
 export function normalizeBounds(board: BoardSettings): BoardBounds {
   const width = Math.max(1, finite(board.width, 1600));
@@ -78,6 +82,29 @@ export function getElementBounds(element: BoardElement, resolveEndpoint: LinkEnd
 /** Centre un élément dans le viewport sans modifier le zoom courant. */
 export function centerCameraOnElement(element: BoardElement, viewportWidth: number, viewportHeight: number, scale: number): Camera {
   const bounds = getElementBounds(element);
+  const centerX = (bounds.minX + bounds.maxX) / 2;
+  const centerY = (bounds.minY + bounds.maxY) / 2;
+  return {
+    scale,
+    x: viewportWidth / 2 - centerX * scale,
+    y: viewportHeight / 2 - centerY * scale,
+  };
+}
+
+/**
+ * Caméra qui centre un élément dans le viewport EN ajustant le zoom : la cible
+ * est ajustée avec une marge `margin` (pixels écran) autour d'elle, sans sortir
+ * des limites de zoom. Utilisée par les liens « Lien vers » : un clic sur
+ * l'élément source déplace et zoome la vue sur la cible.
+ */
+export function focusCameraOnElement(element: BoardElement, viewportWidth: number, viewportHeight: number, margin = 80): Camera {
+  const bounds = getElementBounds(element);
+  const size = boundsSize(bounds);
+  const scale = clamp(
+    Math.min((viewportWidth - margin * 2) / size.width, (viewportHeight - margin * 2) / size.height),
+    MIN_CAMERA_SCALE,
+    MAX_CAMERA_SCALE,
+  );
   const centerX = (bounds.minX + bounds.maxX) / 2;
   const centerY = (bounds.minY + bounds.maxY) / 2;
   return {

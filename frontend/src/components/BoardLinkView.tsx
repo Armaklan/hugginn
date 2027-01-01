@@ -25,7 +25,9 @@ export default function BoardLinkView({ element, origin, selected, resolveEndpoi
   const width = Math.max(1, bounds.maxX - bounds.minX);
   const height = Math.max(1, bounds.maxY - bounds.minY);
   const viewBox = [bounds.minX, bounds.minY, width, height].join(' ');
-  const handlePointerDown = (event: ReactPointerEvent) => { event.stopPropagation(); onPointerDown(event, element); };
+  // Seul le clic gauche est absorbé (sélection du lien) : les autres boutons
+  // (molette, clic droit) remontent au viewport pour déplacer la vue.
+  const handlePointerDown = (event: ReactPointerEvent) => { if (event.button === 0) event.stopPropagation(); onPointerDown(event, element); };
   const handleDoubleClick = (event: ReactMouseEvent) => { event.stopPropagation(); onDoubleClick(element.id); };
   const arrowPoints = (arrow: { points: [number, number][] }) => arrow.points.map((point) => point.join(',')).join(' ');
 

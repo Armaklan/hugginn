@@ -37,9 +37,5 @@
 .element-note .selection-handle::after { position: absolute; inset: -4px; content: ''; }
 .element-note .selection-label { z-index: 20; }
 .element-save-error { margin: 0; padding: 9px 11px; color: #f0aaa0; background: #a65f5818; border: 1px solid #a65f5855; border-radius: 5px; font-size: 10px; }
-.selected-element-open { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0; color: inherit; text-align: left; background: transparent; border: 0; }
-.selected-element-open > div:nth-child(2) { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 3px; }
-.selected-element-open > svg { flex: 0 0 auto; color: #777d8d; }
-.selected-element-open:hover > svg { color: #d8c9f5; transform: translateX(2px); }
 @media (max-width: 620px) { .element-dimensions { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .gauge-dimensions { grid-template-columns: repeat(2, minmax(0, 1fr)); }

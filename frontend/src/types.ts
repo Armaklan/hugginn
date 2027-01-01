@@ -10,6 +10,17 @@ export type {
 export type ElementType = 'token' | 'image' | 'note' | 'shape' | 'text' | 'draw' | 'card' | 'link' | 'gauge';
 export type Tool = 'select' | 'pan' | 'draw' | 'note' | 'text' | 'shape' | 'card' | 'link' | 'gauge';
 
+/** Rectangle de rognage en coordonnées relatives (0..1) du contenu source. */
+export interface CropRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Forme de rognage géométrique (clip CSS) ; 'rect' = aucun rognage en forme. */
+export type CropShape = ShapeKind | 'circle';
+
 export interface ElementData {
   label?: string;
   image?: string;
@@ -45,6 +56,18 @@ export interface ElementData {
   segments?: number;
   /** Cadran : nombre de tronçons remplis (0..segments). */
   filled?: number;
+  /** Rognage (image/token) : sous-rectangle visible du contenu, en coordonnées
+   *  relatives (0..1) du contenu source. Absent = cadre complet. Voir elementCrop.ts. */
+  crop?: CropRect;
+  /** Rognage en forme géométrique (image/token) : clip CSS ovale, cercle, losange…
+   *  Absent, null ou 'rect' = rendu rectangle d'origine. */
+  cropShape?: CropShape | null;
+  /** Lien « Lien vers » (navigation) : cible sérialisée « kind:id » — element,
+   *  character, note ou scene (voir linkTarget.ts). Un identifiant nu historique
+   *  est lu comme un élément du tableau. Un clic simple sur la source suit le
+   *  lien : caméra sur un élément, ouverture de la cible externe sinon.
+   *  Absent ou null = pas de lien. */
+  linkTo?: string | null;
   [key: string]: unknown;
 }
 

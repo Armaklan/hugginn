@@ -16,7 +16,7 @@ async function loadTypeScriptModule(relativePath) {
 }
 
 const { getDragPatch, getResizePatch } = await loadTypeScriptModule('./elementInteractions.ts');
-const { centerCameraOnElement, expandBoardForElement, normalizeBounds } = await loadTypeScriptModule('./boardGeometry.ts');
+const { centerCameraOnElement, focusCameraOnElement, expandBoardForElement, normalizeBounds, MIN_CAMERA_SCALE, MAX_CAMERA_SCALE } = await loadTypeScriptModule('./boardGeometry.ts');
 const element = (patch = {}) => ({ id: 'element', type: 'image', x: 100, y: 100, width: 200, height: 100, rotation: 0, data: {}, ...patch });
 
 test('le déplacement accepte des coordonnées négatives', () => {
@@ -96,6 +96,32 @@ test('centrer une image trouvée place son centre au milieu du viewport sans cha
   const center = { x: 200, y: 150 };
   assert.equal(camera.x + center.x * camera.scale, 500);
   assert.equal(camera.y + center.y * camera.scale, 400);
+});
+
+test('focusCameraOnElement : centre la cible et ajuste le zoom avec marge', () => {
+  // Cible 300 × 200 à (100, 100) dans un viewport 1000 × 800, marge 80 :
+  // échelle = min(840/300, 640/200) = min(2,8 ; 3,2) = 2,8 (sous le plafond).
+  const target = element({ width: 300, height: 200 });
+  const camera = focusCameraOnElement(target, 1000, 800);
+  assert.equal(camera.scale, 2.8);
+  // Le centre de la cible (250, 200) tombe au milieu du viewport (500, 400).
+  assert.equal(camera.x + 250 * camera.scale, 500);
+  assert.equal(camera.y + 200 * camera.scale, 400);
+  // La cible tient dans le viewport avec sa marge.
+  assert.ok(300 * camera.scale <= 1000 - 160);
+  assert.ok(200 * camera.scale <= 800 - 160);
+});
+
+test('focusCameraOnElement : zoom borné aux limites de la caméra', () => {
+  // Toute petite cible : le zoom ne dépasse pas MAX_CAMERA_SCALE.
+  const tiny = focusCameraOnElement(element({ width: 10, height: 10 }), 1000, 800);
+  assert.equal(tiny.scale, MAX_CAMERA_SCALE);
+  // Énorme cible : le zoom ne descend pas sous MIN_CAMERA_SCALE.
+  const huge = focusCameraOnElement(element({ width: 1000000, height: 1000000 }), 1000, 800);
+  assert.equal(huge.scale, MIN_CAMERA_SCALE);
+  // Viewport minuscule (moins que la marge) : borné au minimum, sans valeur absurde.
+  const cramped = focusCameraOnElement(element(), 100, 100);
+  assert.equal(cramped.scale, MIN_CAMERA_SCALE);
 });
 
 test('une carte conserve une zone minimale lisible de 160 × 100', () => {
