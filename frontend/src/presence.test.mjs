@@ -62,7 +62,7 @@ const room = {
 };
 const user = { id: 'user-1', login: 'lea', displayName: 'Léa', role: 'user', campaignIds: ['aldor'], createdAt: '' };
 const noop = () => undefined;
-function rail(activePanel, openPanels, roomOverride = room, userOverride = user) {
+function rail(activePanel, openPanels, roomOverride = room, userOverride = user, extraProps = {}) {
   return React.createElement(GameRail, {
     room: roomOverride, user: userOverride, presence, self: secondTab, connected: true, unreadRolls: 0, unreadMessages: 0,
     activePanel, openPanels, onPanel: noop, onRoll: noop, onDiceColor: noop, onSendMessage: noop,
@@ -72,6 +72,7 @@ function rail(activePanel, openPanels, roomOverride = room, userOverride = user)
     musicVolume: 0.7, onMusicVolume: noop, audioBlocked: false, onEnableAudio: noop,
     onUploadMusic: async () => undefined, onPlayMusic: noop, onStopMusic: noop,
     onRenameMusic: async () => undefined, onDeleteMusic: noop,
+    ...extraProps,
   });
 }
 const fragment = (element) => new JSDOM(renderToStaticMarkup(element)).window.document;
@@ -124,6 +125,22 @@ test('plusieurs panneaux restent ouverts simultanément et ont chacun leur état
   assert.equal(documentFragment.querySelectorAll('.game-rail-button.active').length, 2);
   assert.ok(documentFragment.querySelector('.chat-panel'));
   assert.ok(documentFragment.querySelector('.dice-section'));
+});
+
+test('une fiche ouverte dans son panel reste flottante et indépendante des autres panels', () => {
+  const sheet = React.createElement('div', { className: 'character-sheet-panel' }, 'Fiche de Lyra');
+  const documentFragment = fragment(rail(null, ['chat', 'character'], room, user, {
+    characterPanel: sheet,
+    characterPanelTitle: 'Lyra',
+  }));
+  const panel = documentFragment.querySelector('[data-panel-id="character"]');
+  assert.ok(panel, 'le panel de fiche est rendu');
+  assert.equal(panel.getAttribute('aria-label'), 'Lyra');
+  assert.ok(panel.querySelector('.character-sheet-panel'));
+  assert.equal(panel.querySelector('.game-panel-header').getAttribute('title'), 'Glisser pour déplacer le panneau');
+  assert.ok(documentFragment.querySelector('[data-panel-id="chat"]'), 'les autres panels restent ouverts');
+  assert.equal(documentFragment.querySelector('.modal-backdrop'), null, 'aucun backdrop ne bloque le plateau');
+  assert.equal(documentFragment.querySelector('.game-rail-button[aria-label="Lyra"]'), null, 'pas de bouton rail dédié');
 });
 
 test('les raccourcis F1 à F7 sont exposés dans le rail (le panel Carte n’a pas de bouton)', () => {

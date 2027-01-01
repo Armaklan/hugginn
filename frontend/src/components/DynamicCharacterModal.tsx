@@ -11,7 +11,7 @@ import type {
 import { readAvatarFile } from '../avatarImage';
 import { groupSectionsByTab } from '../characterSheetTabs';
 import { AUTO_SAVE_DEBOUNCE_MS, type CharacterSheetSharedProps } from './characterSheetShared';
-import { ModalShell } from './ModalShell';
+import CharacterSheetShell from './CharacterSheetShell';
 import CharacterOwnerButton from './CharacterOwnerButton';
 import CharacterHeaderActions from './CharacterHeaderActions';
 
@@ -164,7 +164,7 @@ function TableEditor({ element, value, onChange, disabled = false, onRollRow }: 
 
 export default function DynamicCharacterModal({
   character, sheet, initialValues, onClose, onSave, onRoll,
-  canEdit, mode, onStartEdit, onExitEdit,
+  canEdit, mode, variant = 'modal', onStartEdit, onExitEdit,
   canAssign, assignableUsers = [], assignableUsersLoading = false, onAssignOwner,
   canDelete, onDelete,
   roomId, onPopoutError,
@@ -304,7 +304,7 @@ export default function DynamicCharacterModal({
   }, [canEdit, mode, initialValues]);
 
   // Échap ferme la modale superposée (paramètres d'action ou choix d'état)
-  // sans fermer la fiche (capture : la modale parente écoute aussi Échap en bubble).
+  // sans fermer la fiche, en panel comme dans la vue détachée.
   useEffect(() => {
     if (!pendingAction && !statePickerOpen) return;
     const handler = (event: KeyboardEvent) => {
@@ -449,7 +449,7 @@ export default function DynamicCharacterModal({
   const displayName = typeof draftName === 'string' && draftName.trim() ? draftName : character.name;
   const level = sheet.summary?.level && evaluation.result ? evaluation.result.resolve(sheet.summary.level) : character.level;
 
-  // Le nom se modifie dans le header de la popup ; les ressources du résumé
+  // Le nom se modifie dans le header de la fiche ; les ressources du résumé
   // s'affichent dans la barre d'en-tête. Ces éléments sont retirés des grilles.
   const nameElement = useMemo(() => (nameId
     ? listSheetElements(sheet).find(({ element }) => element.id === nameId)?.element
@@ -481,7 +481,7 @@ export default function DynamicCharacterModal({
     .join(' · ');
   const stateTitle = (state: SheetState) => [state.description, modifierSummary(state)].filter(Boolean).join(' — ');
 
-  // Nom éditable directement dans le header de la popup (mode édition).
+  // Nom éditable directement dans le header de la fiche (mode édition).
   const headerNameEditor = mode === 'edit' && canEdit && nameElement ? (
     nameElement.type === 'select' ? <select className="modal-title-input" aria-label="Nom du personnage"
       value={Math.max(0, nameElement.options.findIndex((option) => option.value === draft[nameId!]))}
@@ -548,7 +548,7 @@ export default function DynamicCharacterModal({
     <div className="dynamic-section-grid" style={{ gridTemplateColumns: `repeat(${section.columns}, minmax(0, 1fr))` }}>{elements.map((element) => renderElement(element, section))}</div>
   </section>)}</div>;
 
-  return <ModalShell title={displayName} titleContent={headerNameEditor} eyebrow={character.templateName || sheet.name} onClose={busy ? () => undefined : requestClose} wide
+  return <CharacterSheetShell title={displayName} titleContent={headerNameEditor} eyebrow={character.templateName || sheet.name} onClose={busy ? () => undefined : requestClose} wide variant={variant}
     headerActions={<><CharacterHeaderActions characterId={character.id} roomId={roomId} mode={mode} canEdit={canEdit} busy={busy} onStartEdit={onStartEdit} onPopoutError={onPopoutError} canDelete={canDelete} onDelete={onDelete} />
       {canAssign && onAssignOwner && <CharacterOwnerButton character={character} users={assignableUsers} loading={assignableUsersLoading} onAssign={onAssignOwner} />}
       {canEdit && sheetStates.length > 0 && <button type="button" className="secondary-button compact character-state-apply-button"
@@ -643,5 +643,5 @@ export default function DynamicCharacterModal({
         <button type="button" className="text-button" onClick={requestClose}>Fermer</button>
       </>}
     </footer>
-  </ModalShell>;
+  </CharacterSheetShell>;
 }

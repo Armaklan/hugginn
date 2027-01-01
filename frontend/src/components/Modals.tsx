@@ -6,10 +6,11 @@ import { getMinimumElementSize } from '../elementInteractions';
 import { GAUGE_MAX_SEGMENTS, gaugeFilledCount, gaugeHexColor, gaugeSegmentCount, gaugeShape, type GaugeShape } from '../gauge';
 import { SHAPE_DEFAULT_COLOR, SHAPE_KINDS, SHAPE_LABELS, shapeFillTransparent, shapeHexColor, shapeKind, type ShapeKind } from '../shapes';
 import { ModalShell } from './ModalShell';
+import CharacterSheetShell from './CharacterSheetShell';
 import DynamicCharacterModal from './DynamicCharacterModal';
 import CharacterOwnerButton from './CharacterOwnerButton';
 import CharacterHeaderActions from './CharacterHeaderActions';
-import { AUTO_SAVE_DEBOUNCE_MS, type CharacterSheetMode, type CharacterSheetSharedProps } from './characterSheetShared';
+import { AUTO_SAVE_DEBOUNCE_MS, type CharacterSheetMode, type CharacterSheetSharedProps, type CharacterSheetVariant } from './characterSheetShared';
 
 export { ModalShell } from './ModalShell';
 
@@ -143,6 +144,8 @@ interface CharacterModalProps {
   onAssignOwner?: (ownerId: string | null) => Promise<void>;
   roomId?: string;
   onPopoutError?: () => void;
+  /** `panel` est utilisé dans la table ; le défaut conserve la vue détachée. */
+  variant?: CharacterSheetVariant;
 }
 
 export function CharacterModal(props: CharacterModalProps) {
@@ -165,7 +168,7 @@ export function CharacterModal(props: CharacterModalProps) {
 }
 
 function LegacyCharacterModal({
-  character, onClose, onSave, onRoll, canEdit, mode, onStartEdit, onExitEdit,
+  character, onClose, onSave, onRoll, canEdit, mode, variant = 'modal', onStartEdit, onExitEdit,
   canAssign, assignableUsers = [], assignableUsersLoading = false, onAssignOwner,
   canDelete, onDelete,
   roomId, onPopoutError,
@@ -294,7 +297,7 @@ function LegacyCharacterModal({
     onClose();
   };
 
-  return <ModalShell title={draft.name} eyebrow={`NIVEAU ${draft.level} · ${draft.class.toUpperCase()}`} onClose={saving ? () => undefined : requestClose} wide
+  return <CharacterSheetShell title={draft.name} eyebrow={`NIVEAU ${draft.level} · ${draft.class.toUpperCase()}`} onClose={saving ? () => undefined : requestClose} wide variant={variant}
     headerActions={<><CharacterHeaderActions characterId={character.id} roomId={roomId} mode={mode} canEdit={canEdit} busy={saving} onStartEdit={onStartEdit} onPopoutError={onPopoutError} canDelete={canDelete} onDelete={onDelete} />
       {canAssign && onAssignOwner && <CharacterOwnerButton character={character} users={assignableUsers} loading={assignableUsersLoading} onAssign={onAssignOwner} />}</>}>
     <div className="character-sheet">
@@ -329,7 +332,7 @@ function LegacyCharacterModal({
         <button type="button" className="text-button" onClick={requestClose}>Fermer</button>
       </>}
     </footer>
-  </ModalShell>;
+  </CharacterSheetShell>;
 }
 
 export function ElementModal({ element, onClose, onSave }: { element: BoardElement; onClose: () => void; onSave: (patch: Partial<BoardElement>) => void | Promise<void> }) {

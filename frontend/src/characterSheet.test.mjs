@@ -177,6 +177,32 @@ test('un joueur non associé est en lecture seule sans contrôles de modificatio
   await view.unmount();
 });
 
+test('les fiches dynamiques et historiques en panel ne créent aucune modale bloquante', async () => {
+  const legacy = {
+    id: 'legacy-panel', name: 'Ancien', class: 'Rôdeur', level: 7, player: 'Armand', avatar: '/avatars/lyra.svg',
+    color: '#d7b46a', hp: 20, maxHp: 30, status: 'Prêt', stats: { FOR: 14 },
+  };
+  for (const character of [makeCharacter(false), legacy]) {
+    const view = await render(modal(character, { variant: 'panel' }));
+    assert.ok(view.container.querySelector('.character-sheet-panel'));
+    assert.equal(view.container.querySelector('.modal-backdrop'), null);
+    assert.equal(view.container.querySelector('.modal'), null);
+    assert.equal(view.container.querySelector('[aria-modal="true"]'), null);
+
+    // Les actions métier et l'édition restent disponibles dans le panel.
+    const edit = view.container.querySelector('.character-sheet-panel-header .character-edit-button');
+    assert.ok(edit, 'Éditer reste dans le header de la fiche en panel');
+    await act(async () => { edit.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+    const finish = [...view.container.querySelectorAll('.character-sheet-panel .modal-footer button')]
+      .find((button) => button.textContent.includes('Terminer'));
+    assert.ok(finish, 'Terminer reste accessible dans le panel');
+    await act(async () => { finish.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+    assert.ok(view.container.querySelector('.character-sheet-panel-header .character-edit-button'));
+    assert.equal(view.container.querySelector('.modal-backdrop'), null);
+    await view.unmount();
+  }
+});
+
 test('les libellés de mode sont retirés et Éditer est placé dans le header des deux fiches', async () => {
   const legacy = {
     id: 'legacy-labels', name: 'Ancien', class: 'Rôdeur', level: 7, player: 'Armand', avatar: '/avatars/lyra.svg',

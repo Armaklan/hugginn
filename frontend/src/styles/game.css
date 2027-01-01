@@ -19,6 +19,7 @@
 
 /* --- Panneau flottant d'un onglet --- */
 .game-panel{--panel-offset:0px;--panel-offset-mobile:0px;position:absolute;top:calc(14px + var(--panel-offset));right:calc(72px + var(--panel-offset));bottom:14px;display:flex;flex-direction:column;width:min(340px,calc(100vw - 110px));overflow:hidden;background:var(--panel-bg);border:1px solid var(--line-soft);border-radius:12px;box-shadow:0 18px 50px #0008;backdrop-filter:blur(14px)}
+.game-panel[data-panel-id='character']{width:min(720px,calc(100vw - 110px))}
 .game-panel.front{border-color:#514561}
 .game-panel-header{display:flex;align-items:center;flex:0 0 44px;gap:8px;padding:0 12px;color:var(--accent-soft);border-bottom:1px solid #2b2e38;cursor:grab;touch-action:none;user-select:none}
 .game-panel-header:active{cursor:grabbing}
@@ -115,6 +116,7 @@
   .game-rail{right:8px;gap:3px;padding:6px 4px}
   .game-rail-button{width:36px;height:36px}
   .game-panel{top:calc(8px + var(--panel-offset-mobile));right:calc(60px + var(--panel-offset-mobile));bottom:8px;left:8px;width:auto}
+  .game-panel[data-panel-id='character']{width:auto}
   .quick-chat-bar{right:64px;bottom:52px;width:min(260px,calc(100vw - 130px))}
 }
 

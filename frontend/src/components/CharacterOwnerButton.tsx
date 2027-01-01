@@ -5,8 +5,8 @@ import CharacterOwnerSelect from './CharacterOwnerSelect';
 
 /**
  * Bouton d'en-tête ouvrant la modale d'association à un joueur.
- * Échap et un clic sur le fond ferment la modale sans fermer la fiche
- * (capture : la modale parente écoute aussi Échap en bubble).
+ * Échap et un clic sur le fond ferment la modale sans fermer la fiche,
+ * en panel comme dans la vue détachée.
  */
 export default function CharacterOwnerButton({ character, users, loading = false, onAssign }: {
   character: Character;

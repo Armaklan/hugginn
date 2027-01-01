@@ -51,7 +51,7 @@ La copie du template dans le personnage fige sa structure de départ. **Supprime
 - `columns` définit la grille de la section (1 à 6). Les tables et zones de texte long occupent toute la largeur ; `wide: true` force ce comportement pour un autre élément.
 - `summary` est facultatif. Il relie les informations utilisées dans la liste des personnages et dans l'en-tête de la fiche :
   - `name`, `subtitle`, `level` et `hitPoints` (qui doit désigner une `resource`) pour la liste des personnages ; à défaut de `hitPoints`, la première ressource de `resources` sert de jauge ;
-  - `resources` : liste de 1 à 20 identifiants de `resource` affichés dans une **barre de résumé** en haut de la fiche (avec boutons −5 / − / + / +5 en lecture) **et dans la liste des personnages**, une ligne par ressource : **jauge** (barre + « 45 / 45 PV ») pour les ressources avec maximum, **score texte** (« 7 Jetons ») pour celles sans maximum. Ces éléments, comme celui désigné par `name`, ne sont **pas répétés** dans les grilles de sections : le nom se modifie dans le header de la popup, les ressources dans la barre.
+  - `resources` : liste de 1 à 20 identifiants de `resource` affichés dans une **barre de résumé** en haut de la fiche (avec boutons −5 / − / + / +5 en lecture) **et dans la liste des personnages**, une ligne par ressource : **jauge** (barre + « 45 / 45 PV ») pour les ressources avec maximum, **score texte** (« 7 Jetons ») pour celles sans maximum. Ces éléments, comme celui désigné par `name`, ne sont **pas répétés** dans les grilles de sections : le nom se modifie dans le header de la fiche, les ressources dans la barre.
 
 ## Onglets
 
@@ -330,12 +330,12 @@ Un template peut déclarer des **`states`** : des états qu'on applique ou retir
 
 ## Lecture, édition et propriétaire
 
-Chaque fiche s'ouvre en **mode lecture**. Le joueur associé et l'administrateur peuvent :
+Chaque fiche s'ouvre en **mode lecture**. Dans la table, elle s'affiche dans un **panel flottant déplaçable et redimensionnable**, sans backdrop : le plateau et les autres panels restent utilisables autour. Sa position et sa taille sont conservées localement comme celles du journal. Le joueur associé et l'administrateur peuvent :
 
 - modifier les ressources avec les boutons **−5 / − / + / +5**, sauvegardés immédiatement sans envoyer les autres champs ;
 - changer l'**image du personnage** en cliquant dessus ou en y déposant un fichier image (PNG, JPEG, WebP ou GIF, 2 Mo maximum, réduite à 256 px) : sauvegarde immédiate, en lecture comme en édition ;
 - appliquer ou retirer un **état** : enregistré aussitôt, en lecture comme en édition ;
-- cliquer sur **Éditer** dans l’en-tête de la fiche pour passer en mode édition. En édition, le **nom du personnage se modifie directement dans le header** de la popup (élément désigné par `summary.name`) et **chaque modification est enregistrée automatiquement** : les saisies texte (y compris rich text) partent après une courte pause (~1 s d'inactivité), les listes déroulantes, cases à cocher et ajouts/suppressions de lignes de table partent aussitôt. Il n'y a **ni bouton « Enregistrer » ni bouton « Annuler »** : le bouton **Terminer** quitte le mode édition en envoyant immédiatement les saisies en attente, et fermer la fiche enregistre également ce qui reste en attente.
+- cliquer sur **Éditer** dans l’en-tête de la fiche pour passer en mode édition. En édition, le **nom du personnage se modifie directement dans le header** de la fiche (élément désigné par `summary.name`) et **chaque modification est enregistrée automatiquement** : les saisies texte (y compris rich text) partent après une courte pause (~1 s d'inactivité), les listes déroulantes, cases à cocher et ajouts/suppressions de lignes de table partent aussitôt. Il n'y a **ni bouton « Enregistrer » ni bouton « Annuler »** : le bouton **Terminer** quitte le mode édition en envoyant immédiatement les saisies en attente, et fermer la fiche enregistre également ce qui reste en attente.
 
 Détails de l'enregistrement automatique en édition :
 

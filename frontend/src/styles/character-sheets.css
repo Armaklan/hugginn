@@ -1,6 +1,17 @@
 /* Feuilles de personnage définies par un template JSON. */
 .modal-wide:has(.dynamic-character-sheet){width:min(1060px,100%)}
 .dynamic-character-sheet{padding-top:18px}
+/* Dans la table, la fiche vit dans le panel flottant : seul son rectangle
+   capture les clics, le plateau reste utilisable autour. Le header externe du
+   panel assure le titre et le déplacement ; celui-ci porte les actions métier. */
+.character-sheet-panel{display:flex;flex:1;flex-direction:column;min-height:0;background:var(--surface-raised)}
+.character-sheet-panel-header{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:12px 14px;border-bottom:1px solid #2e313d}
+.character-sheet-panel-heading{flex:1 1 180px;min-width:0}
+.character-sheet-panel-actions{display:flex;align-items:center;justify-content:flex-end;flex:0 1 auto;flex-wrap:wrap;gap:6px;min-width:0;max-width:100%}
+.character-sheet-panel-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.character-sheet-panel-body>.character-sheet{padding:14px}
+.character-sheet-panel-body>.dynamic-character-sheet{padding-top:14px}
+.character-sheet-panel .modal-footer{position:sticky;bottom:0;z-index:3;padding:12px 14px}
 .dynamic-sheet-hero{flex-wrap:wrap;padding-bottom:16px}
 .modal-title-input{width:100%;max-width:430px;padding:4px 9px;color:var(--text);background:var(--surface-field);border:1px solid var(--accent-strong);border-radius:6px;outline:0;font-family:var(--font-display);font-size:19px;font-weight:500;letter-spacing:-.4px}
 .modal-title-input:focus{border-color:var(--accent-bright)}

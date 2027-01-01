@@ -39,7 +39,7 @@ import type { BoardCenterRequest, BoardElement, Camera, Character, CharacterTemp
 import { applyTheme, DEFAULT_THEME, type ThemeCustom } from './themes';
 import './styles.css';
 
-type ModalType = 'invite' | 'character' | 'character-create' | 'element' | 'link' | 'members' | 'templates' | 'dice-systems' | 'theme' | null;
+type ModalType = 'invite' | 'character-create' | 'element' | 'link' | 'members' | 'templates' | 'dice-systems' | 'theme' | null;
 type Point = { x: number; y: number };
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const makeId = () => typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'local-' + Date.now() + '-' + Math.random().toString(16).slice(2);
@@ -138,6 +138,13 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const pendingPatchesRef = useRef<PendingPatches>(new Map());
   // Séquence de mutation courante, propre à la connexion WebSocket (reset à chaque connexion).
   const mutationSeqRef = useRef(0);
+
+  // Une suppression distante ne doit pas laisser un panel de fiche vide ouvert.
+  useEffect(() => {
+    if (!room || !activeCharacterId || room.characters.some((character) => character.id === activeCharacterId)) return;
+    setActiveCharacterId(null);
+    setOpenPanels((current) => current.filter((panel) => panel !== 'character'));
+  }, [room, activeCharacterId]);
 
   const notify = useCallback((text: string, kind: 'success' | 'info' | 'error' = 'info') => {
     const id = Date.now() + Math.random();
@@ -357,11 +364,17 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     if (panel === 'chat') setUnreadMessages(0);
   }, []);
 
+  const closeCharacter = useCallback(() => {
+    setOpenPanels((current) => current.filter((panel) => panel !== 'character'));
+    setActiveCharacterId(null);
+  }, []);
+
   const handlePanel = useCallback((panel: RailPanel | null) => {
     if (panel === null) {
       setOpenPanels([]);
       setSelectedNoteId(null);
       setActiveCardId(null);
+      setActiveCharacterId(null);
       return;
     }
     // Panels réservés au MJ (Macro) : aucune porte d'entrée pour les joueurs,
@@ -370,6 +383,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     if (openPanelsRef.current.includes(panel)) {
       setOpenPanels((current) => current.filter((id) => id !== panel));
       if (panel === 'journal') setSelectedNoteId(null);
+      if (panel === 'character') setActiveCharacterId(null);
       return;
     }
     openPanel(panel);
@@ -387,6 +401,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       setSelectedIds([]);
       setEditingElementId(null);
       setActiveCharacterId(null);
+      setOpenPanels((current) => current.filter((panel) => panel !== 'character'));
       setActiveCardId(null);
       setModal(null);
       setSceneModal(null);
@@ -1029,9 +1044,10 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       characters: [...current.characters.filter((entry) => entry.id !== character.id), character],
     } : current);
     setActiveCharacterId(character.id);
-    setModal('character');
+    setModal(null);
+    openPanel('character');
     notify(`Personnage « ${character.name} » créé.`, 'success');
-  }, [roomId, notify]);
+  }, [roomId, notify, openPanel]);
 
   /** MJ : suppression d'un personnage. Retrait optimiste local puis message
    *  WebSocket (repli HTTP) ; la confirmation et la fermeture de la fiche
@@ -1224,9 +1240,10 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
 
   const openCharacter = useCallback((id: string) => {
     setActiveCharacterId(id);
-    setModal('character');
+    setModal(null);
+    openPanel('character');
     if (isGm) void refreshCampaignMembers();
-  }, [isGm, refreshCampaignMembers]);
+  }, [isGm, refreshCampaignMembers, openPanel]);
   const openCharacterCreate = useCallback(() => {
     setModal('character-create');
     // Recharge à chaque ouverture : une importation ou une association faite
@@ -1404,6 +1421,26 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     ? room.notes.find((note) => note.id === activeCard.data.noteId)
     : undefined;
   const activeCharacter = room.characters.find((character) => character.id === activeCharacterId);
+  const characterPanel = activeCharacter ? <CharacterModal
+    character={activeCharacter}
+    variant="panel"
+    roomId={roomId}
+    onPopoutError={() => notify('Le navigateur a bloqué la fenêtre. Utilisez Ctrl/Cmd + clic sur « Détacher » pour ouvrir un onglet.', 'error')}
+    canEdit={isGm || activeCharacter.canEdit === true || Boolean(activeCharacter.ownerId && activeCharacter.ownerId === user.id)}
+    canAssign={isGm}
+    canDelete={isGm}
+    onDelete={() => {
+      if (!window.confirm(`Supprimer définitivement le personnage « ${activeCharacter.name} » ?`)) return;
+      deleteCharacter(activeCharacter.id);
+      closeCharacter();
+    }}
+    assignableUsers={campaignMembers}
+    assignableUsersLoading={campaignMembersLoading}
+    onAssignOwner={(ownerId) => assignOwner(activeCharacter.id, ownerId)}
+    onClose={closeCharacter}
+    onSave={(patch) => saveCharacter(activeCharacter.id, patch)}
+    onRoll={roll}
+  /> : null;
   const editingScene = sceneModal?.mode === 'edit' ? room.scenes.find((scene) => scene.id === sceneModal.sceneId) : null;
   const searchCommand = parseSearchCommand(searchQuery);
   const searchResults: SearchResult[] = buildSearchResults(room, searchQuery, isGm, openPanels);
@@ -1424,6 +1461,8 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         selectedNoteId={selectedNoteId} onSelectNote={setSelectedNoteId}
         onRoll={roll} onDiceColor={changeDiceColor} onSendMessage={handleChatInput} onOpenCharacter={openCharacter}
         onCreateCharacter={openCharacterCreate}
+        characterPanel={characterPanel}
+        characterPanelTitle={activeCharacter?.name}
         onInvite={() => setModal('invite')}
         onManageMembers={isGm ? openMembersManagement : undefined}
         onManageTemplates={isGm ? openTemplatesManagement : undefined}
@@ -1475,26 +1514,6 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     {modal === 'theme' && <ThemeModal room={room} onClose={() => setModal(null)} onSelect={changeTheme} onSaveCustom={saveThemeCustom} />}
     {modal === 'dice-systems' && <DiceSystemsModal systems={room.diceSystems || []} onClose={() => setModal(null)} onSave={saveDiceSystems} />}
     {modal === 'character-create' && <CharacterCreateModal templates={characterTemplates} loading={characterTemplatesLoading} loadError={characterTemplatesError} onRetry={refreshCharacterTemplates} onClose={() => setModal(null)} onCreate={createCharacter} />}
-    {modal === 'character' && activeCharacter && <CharacterModal
-      character={activeCharacter}
-      roomId={roomId}
-      onPopoutError={() => notify('Le navigateur a bloqué la fenêtre. Utilisez Ctrl/Cmd + clic sur « Détacher » pour ouvrir un onglet.', 'error')}
-      canEdit={isGm || activeCharacter.canEdit === true || Boolean(activeCharacter.ownerId && activeCharacter.ownerId === user.id)}
-      canAssign={isGm}
-      canDelete={isGm}
-      onDelete={() => {
-        if (!window.confirm(`Supprimer définitivement le personnage « ${activeCharacter.name} » ?`)) return;
-        deleteCharacter(activeCharacter.id);
-        setModal(null);
-        setActiveCharacterId(null);
-      }}
-      assignableUsers={campaignMembers}
-      assignableUsersLoading={campaignMembersLoading}
-      onAssignOwner={(ownerId) => assignOwner(activeCharacter.id, ownerId)}
-      onClose={() => setModal(null)}
-      onSave={(patch) => saveCharacter(activeCharacter.id, patch)}
-      onRoll={roll}
-    />}
     {modal === 'element' && editingElement && <ElementModal key={editingElement.id} element={editingElement} onClose={closeElementEditor} onSave={(patch) => saveElementDetails(editingElement.id, patch)} />}
     {modal === 'link' && editingElement && editingElement.type === 'link' && <LinkModal key={editingElement.id} element={editingElement} onClose={closeElementEditor} onSave={(patch) => saveElementDetails(editingElement.id, patch)} onDelete={() => { deleteElements([editingElement.id]); closeElementEditor(); }} />}
     {sceneModal?.mode === 'create' && <SceneModal defaultChapter={room.chapter} onClose={() => setSceneModal(null)} onSubmit={handleCreateScene} />}
@@ -1506,7 +1525,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       onSubmit={(value) => settleMacroPrompt({ value })}
       onCancel={() => macroPrompt.request.kind === 'confirm' ? settleMacroPrompt({ value: false }) : settleMacroPrompt({ cancelled: true })}
     />}
-    <DiceThrowLayer queue={throwQueue} activeModal={modal} onDone={() => setThrowQueue((current) => current.slice(1))} />
+    <DiceThrowLayer queue={throwQueue} activeModal={modal ?? (openPanels.includes('character') ? 'character' : null)} onDone={() => setThrowQueue((current) => current.slice(1))} />
     <div className="toast-stack">{toasts.map((toast) => <div key={toast.id} className={'toast toast-' + (toast.kind || 'info')}>{toast.kind === 'error' ? <AlertCircle size={17} /> : toast.kind === 'success' ? <Check size={17} /> : <Dices size={17} />}<span>{toast.text}</span><button onClick={() => setToasts((current) => current.filter((item) => item.id !== toast.id))}><X size={13} /></button></div>)}</div>
   </div>;
 }
