@@ -78,3 +78,37 @@ test('les styles calculés placent bien les dés 3D au-dessus de la feuille sans
   sheetModal.remove();
   style.remove();
 });
+
+test('les dés 3D passent au-dessus des panels flottants comme le journal, pas au-dessus des modales', async () => {
+  const style = document.createElement('style');
+  style.textContent = [
+    fs.readFileSync(new URL('./styles/dice.css', import.meta.url), 'utf8'),
+    fs.readFileSync(new URL('./styles/game.css', import.meta.url), 'utf8'),
+    fs.readFileSync(new URL('./styles/views.css', import.meta.url), 'utf8'),
+  ].join('\n');
+  document.head.appendChild(style);
+  const rail = document.createElement('div');
+  rail.className = 'game-rail-wrap';
+  const journalPanel = document.createElement('section');
+  journalPanel.className = 'game-panel front';
+  journalPanel.dataset.panelId = 'journal';
+  journalPanel.style.zIndex = '55';
+  rail.appendChild(journalPanel);
+  document.body.appendChild(rail);
+  const ordinaryModal = document.createElement('div');
+  ordinaryModal.className = 'modal-backdrop';
+  document.body.appendChild(ordinaryModal);
+
+  const view = await render(React.createElement(DiceThrowLayer, { queue: [roll], activeModal: null, onDone: () => undefined }));
+  const overlayStyle = window.getComputedStyle(view.container.querySelector('.dice-overlay'));
+  assert.equal(overlayStyle.zIndex, '70');
+  assert.ok(Number(overlayStyle.zIndex) > Number(window.getComputedStyle(rail).zIndex), 'au-dessus du conteneur des panels');
+  assert.ok(Number(overlayStyle.zIndex) > Number(window.getComputedStyle(journalPanel).zIndex), 'au-dessus du panel Journal au premier plan');
+  assert.ok(Number(overlayStyle.zIndex) < Number(window.getComputedStyle(ordinaryModal).zIndex), 'sous les modales ordinaires');
+  assert.equal(overlayStyle.pointerEvents, 'none');
+
+  await view.unmount();
+  ordinaryModal.remove();
+  rail.remove();
+  style.remove();
+});

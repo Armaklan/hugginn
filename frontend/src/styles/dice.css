@@ -1,5 +1,7 @@
-/* --- Dés 3D qui roulent au-dessus de la scène ------------------------------ */
-.dice-overlay{position:fixed;inset:0;z-index:35;overflow:hidden;pointer-events:none}
+/* --- Dés 3D qui roulent au-dessus de la scène ------------------------------
+   70 : au-dessus du rail (60) et des panels flottants (40/55), mais sous les
+   modales ordinaires (100). La fiche personnage conserve sa priorité à 120. */
+.dice-overlay{position:fixed;inset:0;z-index:70;overflow:hidden;pointer-events:none}
 .dice-overlay-above-modal{z-index:120}
 .dice-overlay canvas{display:block;width:100%!important;height:100%!important}
 .dice-overflow-badge{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);padding:4px 11px;color:#e7e3d8;background:color-mix(in srgb, var(--surface-bar) 85.1%, transparent);border:1px solid #3a3d49;border-radius:20px;font-size:10px;backdrop-filter:blur(6px);white-space:nowrap}
