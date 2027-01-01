@@ -1,7 +1,11 @@
 import { useRef, useState, type DragEvent } from 'react';
-import { Check, FileAudio, ListMusic, Loader2, Music, Pencil, Play, Square, Trash2, Upload, Volume2, VolumeX, X } from 'lucide-react';
+import { Check, FileAudio, FolderPlus, ListMusic, Loader2, Music, Pencil, Play, Square, Trash2, Upload, Volume2, VolumeX, X } from 'lucide-react';
 import type { MusicTrack, RoomState, User } from '../types';
 import { defaultTrackName, formatTrackSize, isAudioFile, MUSIC_MAX_FILE_SIZE } from '../musicUtils';
+import { dragMimeForKind, folderIdByItemId, groupByFolders, unfiledFolder, UNFILED_FOLDER_ID, type FolderActions } from '../folders';
+import { useCollapsedFolders } from '../useCollapsedFolders';
+import FolderSection from './FolderSection';
+import FolderAssignMenu from './FolderAssignMenu';
 
 interface PendingFile {
   id: string;
@@ -24,13 +28,25 @@ interface MusicPanelProps {
   onRename: (trackId: string, name: string) => Promise<void>;
   onDelete: (trackId: string) => void;
   onNotify?: (message: string) => void;
+  /** Actions MJ sur les dossiers de musiques (absent = lecture seule). */
+  folderActions?: FolderActions;
 }
 
 const makePendingId = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 
-export default function MusicPanel({ room, user, volume, onVolumeChange, audioBlocked, onEnableAudio, onUpload, onPlay, onStop, onRename, onDelete, onNotify }: MusicPanelProps) {
+export default function MusicPanel({ room, user, volume, onVolumeChange, audioBlocked, onEnableAudio, onUpload, onPlay, onStop, onRename, onDelete, onNotify, folderActions }: MusicPanelProps) {
   const isAdmin = room.isGm;
+  const canManageFolders = isAdmin && Boolean(folderActions);
   const tracks = room.musicTracks ?? [];
+  const folders = room.musicFolders ?? [];
+  const { groups, unfiled } = groupByFolders(tracks, folders);
+  const folderOf = folderIdByItemId(folders);
+  const { collapsedIds, toggle } = useCollapsedFolders(room.id, 'music');
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [folderName, setFolderName] = useState('');
+  // Drag'n'drop de rangement (MJ) : identifiant de la piste en cours de drag.
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const dragMime = dragMimeForKind('music');
   const playback = room.musicPlayback ?? { trackId: null, playing: false, startedAt: null, startedBy: null };
   const currentTrack = playback.playing ? tracks.find((track) => track.id === playback.trackId) ?? null : null;
   const [pending, setPending] = useState<PendingFile[]>([]);
@@ -79,6 +95,74 @@ export default function MusicPanel({ room, user, volume, onVolumeChange, audioBl
     } catch { /* le parent notifie l'erreur ; la saisie reste ouverte */ }
   };
 
+  const submitCreateFolder = async () => {
+    const name = folderName.trim();
+    if (!name || !folderActions) return;
+    try {
+      await folderActions.onCreate(name);
+      setFolderName('');
+      setCreatingFolder(false);
+    } catch { /* le parent notifie l'erreur ; la saisie reste ouverte */ }
+  };
+
+  /** Ligne de piste de la bibliothèque (renommage inline compris). */
+  const renderTrack = (track: MusicTrack) => {
+    const isCurrent = playback.playing && playback.trackId === track.id;
+    const renaming = renamingId === track.id;
+    return <div className={'music-track-row' + (isCurrent ? ' playing' : '') + (draggingId === track.id ? ' dragging' : '')}
+      data-item-id={track.id}
+      // Pas de drag pendant le renommage : préserver la sélection de texte dans la saisie.
+      draggable={canManageFolders && !renaming}
+      onDragStart={(event) => {
+        if (!canManageFolders || renaming) return;
+        event.dataTransfer.setData(dragMime, track.id);
+        event.dataTransfer.effectAllowed = 'move';
+        setDraggingId(track.id);
+      }}
+      onDragEnd={() => setDraggingId(null)}
+    >
+      {renaming ? <div className="music-rename-form">
+        <input value={renameValue} autoFocus aria-label="Nouveau nom de la musique" maxLength={120}
+          onChange={(event) => setRenameValue(event.target.value)}
+          onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void submitRename(); } if (event.key === 'Escape') setRenamingId(null); }} />
+        <button type="button" className="icon-button tiny" title="Valider le nom" aria-label="Valider le nom" onClick={() => void submitRename()}><Check size={14} /></button>
+        <button type="button" className="icon-button tiny" title="Annuler" aria-label="Annuler le renommage" onClick={() => setRenamingId(null)}><X size={14} /></button>
+      </div> : <>
+        <FileAudio size={15} className="music-track-icon" />
+        <div className="music-track-main">
+          <strong>{track.name}</strong>
+          <span>{[formatTrackSize(track.size), track.addedBy].filter(Boolean).join(' · ')}</span>
+        </div>
+        {isCurrent && <span className="music-playing-badge">En cours</span>}
+        {isAdmin && <div className="music-track-actions">
+          <button type="button" className="icon-button tiny" title={isCurrent ? 'Arrêter la diffusion' : 'Diffuser cette musique pour tout le monde'}
+            aria-label={isCurrent ? `Arrêter ${track.name}` : `Diffuser ${track.name}`}
+            onClick={() => (isCurrent ? onStop() : onPlay(track.id))}>
+            {isCurrent ? <Square size={13} /> : <Play size={13} />}
+          </button>
+          {canManageFolders && folders.length > 0 && <FolderAssignMenu
+            folders={folders}
+            currentFolderId={folderOf.get(track.id) ?? null}
+            itemLabel={track.name}
+            onAssign={(folderId) => { void folderActions?.onAssign(track.id, folderId); }}
+          />}
+          <button type="button" className="icon-button tiny" title="Renommer" aria-label={`Renommer ${track.name}`} onClick={() => startRename(track)}><Pencil size={13} /></button>
+          <button type="button" className="icon-button tiny" title="Supprimer" aria-label={`Supprimer ${track.name}`}
+            onClick={() => { if (window.confirm(`Supprimer « ${track.name} » de la bibliothèque ?`)) onDelete(track.id); }}>
+            <Trash2 size={13} />
+          </button>
+        </div>}
+      </>}
+    </div>;
+  };
+
+  /** Dépôt sur un dossier : range la piste ; sur « Sans dossier » : la retire. */
+  const dropProps = (folderId: string | null) => canManageFolders && folderActions ? {
+    dragMimeType: dragMime,
+    dragActive: draggingId !== null,
+    onDropItem: (itemId: string) => { void folderActions.onAssign(itemId, folderId); },
+  } : {};
+
   return <div className="right-panel-scroll music-panel">
     <section className="panel-section">
       <div className="panel-heading"><span><Volume2 size={14} /> VOLUME SONORE</span><span className="music-volume-value">{Math.round(volume * 100)} %</span></div>
@@ -106,42 +190,50 @@ export default function MusicPanel({ room, user, volume, onVolumeChange, audioBl
     </section>
 
     <section className="panel-section">
-      <div className="panel-heading"><span><Music size={14} /> BIBLIOTHÈQUE <b>{tracks.length}</b></span></div>
-      <div className="music-track-list">
-        {tracks.map((track) => {
-          const isCurrent = playback.playing && playback.trackId === track.id;
-          const renaming = renamingId === track.id;
-          return <div className={'music-track-row' + (isCurrent ? ' playing' : '')} key={track.id}>
-            {renaming ? <div className="music-rename-form">
-              <input value={renameValue} autoFocus aria-label="Nouveau nom de la musique" maxLength={120}
-                onChange={(event) => setRenameValue(event.target.value)}
-                onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void submitRename(); } if (event.key === 'Escape') setRenamingId(null); }} />
-              <button type="button" className="icon-button tiny" title="Valider le nom" aria-label="Valider le nom" onClick={() => void submitRename()}><Check size={14} /></button>
-              <button type="button" className="icon-button tiny" title="Annuler" aria-label="Annuler le renommage" onClick={() => setRenamingId(null)}><X size={14} /></button>
-            </div> : <>
-              <FileAudio size={15} className="music-track-icon" />
-              <div className="music-track-main">
-                <strong>{track.name}</strong>
-                <span>{[formatTrackSize(track.size), track.addedBy].filter(Boolean).join(' · ')}</span>
-              </div>
-              {isCurrent && <span className="music-playing-badge">En cours</span>}
-              {isAdmin && <div className="music-track-actions">
-                <button type="button" className="icon-button tiny" title={isCurrent ? 'Arrêter la diffusion' : 'Diffuser cette musique pour tout le monde'}
-                  aria-label={isCurrent ? `Arrêter ${track.name}` : `Diffuser ${track.name}`}
-                  onClick={() => (isCurrent ? onStop() : onPlay(track.id))}>
-                  {isCurrent ? <Square size={13} /> : <Play size={13} />}
-                </button>
-                <button type="button" className="icon-button tiny" title="Renommer" aria-label={`Renommer ${track.name}`} onClick={() => startRename(track)}><Pencil size={13} /></button>
-                <button type="button" className="icon-button tiny" title="Supprimer" aria-label={`Supprimer ${track.name}`}
-                  onClick={() => { if (window.confirm(`Supprimer « ${track.name} » de la bibliothèque ?`)) onDelete(track.id); }}>
-                  <Trash2 size={13} />
-                </button>
-              </div>}
-            </>}
-          </div>;
-        })}
-        {tracks.length === 0 && <p className="empty-copy">Aucune musique dans la bibliothèque.{isAdmin ? ' Ajoutez-en une ci-dessous.' : ''}</p>}
+      <div className="panel-heading"><span><Music size={14} /> BIBLIOTHÈQUE <b>{tracks.length}</b></span>
+        {canManageFolders && <button type="button" className="icon-button tiny" title="Nouveau dossier" aria-label="Nouveau dossier de musiques"
+          onClick={() => { setFolderName(''); setCreatingFolder((value) => !value); }}><FolderPlus size={14} /></button>}
       </div>
+      {creatingFolder && <div className="folder-create-form">
+        <input value={folderName} autoFocus maxLength={60} placeholder="Nom du dossier…" aria-label="Nom du nouveau dossier de musiques"
+          onChange={(event) => setFolderName(event.target.value)}
+          onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void submitCreateFolder(); } if (event.key === 'Escape') setCreatingFolder(false); }} />
+        <button type="button" className="icon-button tiny" title="Créer le dossier" aria-label="Créer le dossier de musiques" onClick={() => void submitCreateFolder()}><Check size={14} /></button>
+        <button type="button" className="icon-button tiny" title="Annuler" aria-label="Annuler la création du dossier" onClick={() => setCreatingFolder(false)}><X size={14} /></button>
+      </div>}
+      {folders.length === 0 ? (
+        <div className="music-track-list">
+          {tracks.map((track) => <div key={track.id}>{renderTrack(track)}</div>)}
+          {tracks.length === 0 && <p className="empty-copy">Aucune musique dans la bibliothèque.{isAdmin ? ' Ajoutez-en une ci-dessous.' : ''}</p>}
+        </div>
+      ) : (
+        <div className="music-track-list">
+          {groups.map(({ folder, items }) => <FolderSection
+            key={folder.id}
+            folder={folder}
+            items={items}
+            itemKey={(track) => track.id}
+            collapsed={collapsedIds.includes(folder.id)}
+            onToggle={() => toggle(folder.id)}
+            renderItem={renderTrack}
+            isGm={canManageFolders}
+            onRename={folderActions ? (name) => folderActions.onRename(folder.id, name) : undefined}
+            onDelete={folderActions ? () => { void folderActions.onDelete(folder.id); } : undefined}
+            emptyLabel="Dossier vide : rangez des musiques ici."
+            {...dropProps(folder.id)}
+          />)}
+          {unfiled.length > 0 && <FolderSection
+            folder={unfiledFolder()}
+            items={unfiled}
+            itemKey={(track) => track.id}
+            collapsed={collapsedIds.includes(UNFILED_FOLDER_ID)}
+            onToggle={() => toggle(UNFILED_FOLDER_ID)}
+            renderItem={renderTrack}
+            {...dropProps(null)}
+          />}
+          {tracks.length === 0 && <p className="empty-copy">Aucune musique dans la bibliothèque.{isAdmin ? ' Ajoutez-en une ci-dessous.' : ''}</p>}
+        </div>
+      )}
     </section>
 
     {isAdmin && <section className="panel-section">

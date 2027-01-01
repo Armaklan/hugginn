@@ -243,6 +243,18 @@ export interface MusicPlayback {
 
 export type SceneVisibility = 'public' | 'private';
 
+/** Dossier de campagne rangeant des personnages ou des pistes de musique.
+ *  Données partagées gérées par le MJ ; l'état plié/déplié est local à chaque
+ *  client (folders.ts), jamais synchronisé. */
+export interface Folder {
+  id: string;
+  name: string;
+  /** Identifiants des éléments rangés (personnages ou pistes selon la collection). */
+  itemIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface SceneSummary {
   id: string;
   name: string;
@@ -287,6 +299,10 @@ export interface RoomState {
   /** Systèmes de dés déclaratifs de la campagne (jetons « d… » utilisables
    *  dans les formules), saisis par le MJ ou contribués par les templates. */
   diceSystems: DiceSystem[];
+  /** Dossiers rangeant les personnages de la campagne (gérés par le MJ). */
+  characterFolders: Folder[];
+  /** Dossiers rangeant les musiques de la bibliothèque (gérés par le MJ). */
+  musicFolders: Folder[];
   /** Indique si l'utilisateur courant est le MJ de cette campagne. */
   isGm: boolean;
 }

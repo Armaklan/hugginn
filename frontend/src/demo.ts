@@ -42,6 +42,8 @@ export function createDemoRoom(): RoomState {
     theme: 'standard',
     themeCustom: null,
     diceSystems: [],
+    characterFolders: [],
+    musicFolders: [],
     isGm: true,
   };
 }

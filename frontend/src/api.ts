@@ -1,4 +1,4 @@
-import type { AdminOverview, BoardElement, Campaign, Character, CharacterTemplate, DiceSystem, ElementPatch, JournalNote, MusicPlayback, MusicTrack, RoomState, SceneSummary, SceneVisibility, ThemeCustom, ThemeId, User } from './types';
+import type { AdminOverview, BoardElement, Campaign, Character, CharacterTemplate, DiceSystem, ElementPatch, Folder, JournalNote, MusicPlayback, MusicTrack, RoomState, SceneSummary, SceneVisibility, ThemeCustom, ThemeId, User } from './types';
 import { appendQueryParam, isApiResourceUrl } from './fileUrl';
 
 // import.meta.env est absent hors Vite (tests node / esbuild) : accès prudent.
@@ -167,6 +167,18 @@ export const assignCharacterOwnerRequest = (roomId: string, id: string, ownerId:
 export const deleteCharacterRequest = (roomId: string, id: string) =>
   apiRequest<{ id: string }>(`/api/rooms/${encodeURIComponent(roomId)}/characters/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
+// --- Dossiers de personnages (MJ) ---------------------------------------------
+
+export const createCharacterFolderRequest = (roomId: string, name: string) =>
+  apiRequest<Folder>(`/api/rooms/${encodeURIComponent(roomId)}/character-folders`, { method: 'POST', body: JSON.stringify({ name }) });
+export const renameCharacterFolderRequest = (roomId: string, folderId: string, name: string) =>
+  apiRequest<Folder>(`/api/rooms/${encodeURIComponent(roomId)}/character-folders/${encodeURIComponent(folderId)}`, { method: 'PATCH', body: JSON.stringify({ name }) });
+export const deleteCharacterFolderRequest = (roomId: string, folderId: string) =>
+  apiRequest<{ id: string }>(`/api/rooms/${encodeURIComponent(roomId)}/character-folders/${encodeURIComponent(folderId)}`, { method: 'DELETE' });
+/** Range le personnage dans un dossier, ou le retire de tout dossier (null). */
+export const assignCharacterFolderRequest = (roomId: string, characterId: string, folderId: string | null) =>
+  apiRequest<{ itemId: string; folderId: string | null }>(`/api/rooms/${encodeURIComponent(roomId)}/characters/${encodeURIComponent(characterId)}/folder`, { method: 'PATCH', body: JSON.stringify({ folderId }) });
+
 /** Repli HTTP quand le WebSocket est coupé : persiste la couleur de dés du compte. */
 export const updateDiceColorRequest = (color: string) =>
   apiRequest<{ user: User }>('/api/auth/me/dice-color', { method: 'PATCH', body: JSON.stringify({ color }) });
@@ -237,6 +249,18 @@ export const deleteMusicTrackRequest = (roomId: string, trackId: string) =>
 /** Repli HTTP du message WebSocket music:playback. */
 export const setMusicPlaybackRequest = (roomId: string, trackId: string | null, playing: boolean) =>
   apiRequest<MusicPlayback>(`/api/rooms/${encodeURIComponent(roomId)}/music/playback`, { method: 'PUT', body: JSON.stringify({ trackId, playing }) });
+
+// --- Dossiers de musiques (MJ) -------------------------------------------------
+
+export const createMusicFolderRequest = (roomId: string, name: string) =>
+  apiRequest<Folder>(`/api/rooms/${encodeURIComponent(roomId)}/music-folders`, { method: 'POST', body: JSON.stringify({ name }) });
+export const renameMusicFolderRequest = (roomId: string, folderId: string, name: string) =>
+  apiRequest<Folder>(`/api/rooms/${encodeURIComponent(roomId)}/music-folders/${encodeURIComponent(folderId)}`, { method: 'PATCH', body: JSON.stringify({ name }) });
+export const deleteMusicFolderRequest = (roomId: string, folderId: string) =>
+  apiRequest<{ id: string }>(`/api/rooms/${encodeURIComponent(roomId)}/music-folders/${encodeURIComponent(folderId)}`, { method: 'DELETE' });
+/** Range la piste dans un dossier, ou la retire de tout dossier (null). */
+export const assignMusicTrackFolderRequest = (roomId: string, trackId: string, folderId: string | null) =>
+  apiRequest<{ itemId: string; folderId: string | null }>(`/api/rooms/${encodeURIComponent(roomId)}/music/${encodeURIComponent(trackId)}/folder`, { method: 'PATCH', body: JSON.stringify({ folderId }) });
 
 /** Charge utile de theme:set : thème seul, personnalisation seule, ou les deux. */
 export interface ThemePayload {

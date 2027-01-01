@@ -118,3 +118,35 @@ test('un journal privé n’est projeté que pour le MJ et les joueurs autorisé
   const externalView = projectRoom(state, null, { fullAccess: true });
   assert.deepEqual(externalView.notes.map((note) => note.id), ['pub']);
 });
+
+test('les dossiers de campagne se normalisent (orphelins, doublons) et se projettent', () => {
+  const state = normalizeRoom({
+    ...legacyRoom(),
+    characters: [{ id: 'c1', name: 'Un' }, { id: 'c2', name: 'Deux' }],
+    characterFolders: [
+      { id: 'f1', name: 'PJ', itemIds: ['c1', 'inconnu', 'c1'] },
+      { id: 'f1', name: 'Doublon', itemIds: ['c2'] },
+      { id: 'f2', name: 'PNJ', itemIds: ['c1'] },
+      null,
+      { id: 'f3', itemIds: [] },
+    ],
+  });
+
+  // Anciennes salles : les collections démarrent vides.
+  assert.deepEqual(state.musicFolders, []);
+
+  assert.equal(state.characterFolders.length, 4, 'entrée invalide ignorée');
+  const [f1, f1bis, f2, f3] = state.characterFolders;
+  assert.equal(f1.name, 'PJ');
+  assert.deepEqual(f1.itemIds, ['c1'], 'élément inconnu et doublon retirés');
+  assert.notEqual(f1bis.id, 'f1', 'identifiant de dossier dédoublonné');
+  assert.deepEqual(f1bis.itemIds, ['c2']);
+  assert.deepEqual(f2.itemIds, [], 'un élément n’appartient qu’à un seul dossier (le premier gagne)');
+  assert.equal(f3.name, 'Dossier 4', 'nom de repli');
+
+  // Projection : les dossiers sont visibles par tout membre de la campagne.
+  const view = projectRoom(state, player);
+  assert.equal(view.characterFolders.length, 4);
+  assert.deepEqual(view.characterFolders[0].itemIds, ['c1']);
+  assert.deepEqual(view.musicFolders, []);
+});

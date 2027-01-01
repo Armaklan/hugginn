@@ -1,0 +1,43 @@
+/* --- Dossiers de campagne (personnages et musiques) --- */
+/* Rangement partagé géré par le MJ ; l'état plié/déplié est local à chaque client. */
+
+.folder-section{margin:2px 0}
+.folder-header{display:flex;align-items:center;gap:2px}
+.folder-toggle{display:flex;align-items:center;gap:6px;flex:1;min-width:0;padding:5px 6px;color:var(--text-label);background:transparent;border:0;border-radius:6px;font-size:11px;font-weight:700;letter-spacing:.4px;cursor:pointer;text-align:left}
+.folder-toggle:hover{background:var(--surface-2)}
+.folder-toggle>svg{flex:0 0 auto;color:var(--text-faint)}
+.folder-toggle .folder-icon{color:var(--accent-dim-2)}
+.folder-toggle strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.folder-count{display:inline-grid;place-items:center;min-width:16px;height:16px;margin-left:auto;padding:0 3px;color:var(--accent-dim-2);background:color-mix(in srgb, var(--accent) 7.84%, transparent);border-radius:4px;font-size:10px;font-weight:500}
+.folder-actions{display:flex;flex:0 0 auto;gap:1px}
+.folder-body{display:flex;flex-direction:column;gap:5px;margin:2px 0 6px 11px;padding:4px 0 4px 8px;border-left:1px solid var(--line-softer)}
+.folder-body .empty-copy{margin:2px 0}
+
+/* Création / renommage inline d'un dossier. */
+.folder-create-form,.folder-rename-form{display:flex;align-items:center;gap:4px;margin:6px 0}
+.folder-create-form input,.folder-rename-form input{flex:1;min-width:0;box-sizing:border-box;padding:5px 8px;color:var(--text-body);background:var(--surface-field);border:1px solid var(--line-strong);border-radius:6px;font-size:12px}
+.folder-create-form input:focus,.folder-rename-form input:focus{border-color:var(--accent-strong);outline:none}
+
+/* Bouton « ranger dans un dossier » et son menu (MJ). */
+.folder-assign{position:relative;flex:0 0 auto;display:inline-flex}
+.folder-menu-backdrop{position:fixed;inset:0;z-index:60;background:transparent;cursor:default}
+.folder-menu{position:absolute;top:calc(100% + 4px);right:0;z-index:61;display:flex;flex-direction:column;min-width:180px;max-height:260px;overflow-y:auto;padding:4px;background:var(--panel-raised);border:1px solid var(--line-strong);border-radius:8px;box-shadow:0 10px 28px rgba(0,0,0,.5)}
+.folder-menu-label{padding:4px 8px 6px;color:var(--text-ghost);font-size:10px;font-weight:700;letter-spacing:.6px;text-transform:uppercase}
+.folder-menu button{display:flex;align-items:center;gap:6px;padding:6px 8px;color:var(--text-body);background:transparent;border:0;border-radius:6px;font-size:12px;text-align:left;cursor:pointer}
+.folder-menu button:hover{background:var(--surface-2)}
+.folder-menu button.active{color:var(--accent-pale)}
+.folder-menu-check{display:inline-block;flex:0 0 auto;width:12px}
+
+/* Ligne personnage avec son bouton de rangement à côté (le bouton ligne reste cliquable). */
+.character-row-item{display:flex;align-items:center;gap:2px}
+.character-row-item .character-row{flex:1;min-width:0}
+.panel-heading-actions{display:inline-flex;align-items:center;gap:4px}
+
+/* --- Drag'n'drop de rangement (MJ) --- */
+/* Source en cours de drag : ligne estompée. */
+.character-row-item.dragging,.music-track-row.dragging{opacity:.4}
+.character-row-item[draggable="true"] .character-row,.music-track-row[draggable="true"]{cursor:grab}
+.character-row-item[draggable="true"] .character-row:active,.music-track-row[draggable="true"]:active{cursor:grabbing}
+/* Cible survolée pendant un drag valide : contour pointillé accentué. */
+.folder-section.drag-over{border-radius:8px;outline:1px dashed var(--accent-strong);outline-offset:2px;background:color-mix(in srgb, var(--accent) 8%, transparent)}
+.folder-section.drag-over .folder-toggle{color:var(--accent-pale)}

@@ -747,6 +747,10 @@ export function deleteCharacter(roomId, characterId, { user = null, isGm = false
     const index = state.characters.findIndex((entry) => entry.id === characterId);
     if (index === -1) throw httpError(404, 'Personnage introuvable');
     state.characters = state.characters.filter((entry) => entry.id !== characterId);
+    // Le personnage supprimé quitte aussi ses dossiers.
+    state.characterFolders = state.characterFolders.map((folder) => folder.itemIds.includes(characterId)
+      ? { ...folder, itemIds: folder.itemIds.filter((id) => id !== characterId), updatedAt: new Date().toISOString() }
+      : folder);
     return { id: characterId };
   });
 }
@@ -899,6 +903,10 @@ export function deleteMusicTrack(roomId, trackId) {
     if (state.musicPlayback.trackId === trackId) {
       state.musicPlayback = { trackId: null, playing: false, startedAt: null, startedBy: null };
     }
+    // La piste supprimée quitte aussi ses dossiers.
+    state.musicFolders = state.musicFolders.map((folder) => folder.itemIds.includes(trackId)
+      ? { ...folder, itemIds: folder.itemIds.filter((id) => id !== trackId), updatedAt: new Date().toISOString() }
+      : folder);
     return { id: trackId };
   });
 }
@@ -1011,4 +1019,119 @@ export function syncTemplateDiceSystems(roomId, contributed) {
     state.diceSystems = [...manual, ...systems];
     return clone(state.diceSystems);
   });
+}
+
+// --- Dossiers de campagne (personnages et musiques) ---------------------------
+// Les dossiers rangent les personnages (characterFolders) et les pistes
+// (musicFolders) de la campagne : données partagées, gérées par le seul MJ.
+// L'état plié/déplié n'est PAS stocké ici : c'est un réglage local de chaque
+// client (frontend/src/folders.ts), comme le volume ou les layouts de panels.
+// Un élément n'appartient qu'à un dossier au maximum ; le retirer d'un dossier
+// le rend « sans dossier ». Supprimer un dossier ne supprime pas ses éléments.
+
+const FOLDER_COLLECTIONS = { characters: 'characterFolders', music: 'musicFolders' };
+
+function cleanFolderName(name) {
+  const cleaned = String(name ?? '').trim().slice(0, 60);
+  if (!cleaned) throw httpError(400, 'Le nom du dossier est requis');
+  return cleaned;
+}
+
+function folderCollection(state, kind) {
+  const key = FOLDER_COLLECTIONS[kind];
+  if (!key) throw httpError(400, 'Type de dossier inconnu');
+  return key;
+}
+
+function createFolder(roomId, kind, name, { isGm = false } = {}) {
+  if (!isGm) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
+  const cleaned = cleanFolderName(name);
+  return mutateRoom(roomId, (state) => {
+    const key = folderCollection(state, kind);
+    const now = new Date().toISOString();
+    const folder = { id: crypto.randomUUID(), name: cleaned, itemIds: [], createdAt: now, updatedAt: now };
+    state[key] = [...state[key], folder];
+    return clone(folder);
+  });
+}
+
+function renameFolder(roomId, kind, folderId, name, { isGm = false } = {}) {
+  if (!isGm) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
+  const cleaned = cleanFolderName(name);
+  return mutateRoom(roomId, (state) => {
+    const key = folderCollection(state, kind);
+    const folder = state[key].find((entry) => entry.id === folderId);
+    if (!folder) throw httpError(404, 'Dossier introuvable');
+    folder.name = cleaned;
+    folder.updatedAt = new Date().toISOString();
+    return clone(folder);
+  });
+}
+
+function deleteFolder(roomId, kind, folderId, { isGm = false } = {}) {
+  if (!isGm) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
+  return mutateRoom(roomId, (state) => {
+    const key = folderCollection(state, kind);
+    if (!state[key].some((entry) => entry.id === folderId)) throw httpError(404, 'Dossier introuvable');
+    // Les éléments du dossier redeviennent « sans dossier », ils ne sont pas supprimés.
+    state[key] = state[key].filter((entry) => entry.id !== folderId);
+    return { id: folderId };
+  });
+}
+
+/** Range un élément dans un dossier (ou le retire de tout dossier si null) :
+ *  il est retiré de tous les autres dossiers, puis ajouté au dossier cible. */
+function assignFolder(roomId, kind, itemId, folderId, itemKindLabel, { isGm = false } = {}) {
+  if (!isGm) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
+  const targetId = folderId === null ? null : String(folderId || '').trim();
+  if (folderId !== null && !targetId) throw httpError(400, 'Dossier invalide');
+  return mutateRoom(roomId, (state) => {
+    const key = folderCollection(state, kind);
+    const items = kind === 'characters' ? state.characters : state.musicTracks;
+    if (!items.some((entry) => entry.id === itemId)) throw httpError(404, itemKindLabel);
+    const target = targetId ? state[key].find((entry) => entry.id === targetId) : null;
+    if (targetId && !target) throw httpError(404, 'Dossier introuvable');
+    // Déjà rangé dans le dossier cible : rien à changer (pas de déplacement
+    // en fin de liste ni de updatedAt pour un no-op, ex. dépôt drag'n'drop).
+    if (target && target.itemIds.includes(itemId)) return { itemId, folderId: targetId };
+    const now = new Date().toISOString();
+    state[key] = state[key].map((folder) => {
+      const itemIds = folder.itemIds.filter((id) => id !== itemId);
+      if (folder.id === targetId) itemIds.push(itemId);
+      return itemIds.length === folder.itemIds.length ? folder : { ...folder, itemIds, updatedAt: now };
+    });
+    return { itemId, folderId: targetId };
+  });
+}
+
+export function createCharacterFolder(roomId, name, options = {}) {
+  return createFolder(roomId, 'characters', name, options);
+}
+
+export function renameCharacterFolder(roomId, folderId, name, options = {}) {
+  return renameFolder(roomId, 'characters', folderId, name, options);
+}
+
+export function deleteCharacterFolder(roomId, folderId, options = {}) {
+  return deleteFolder(roomId, 'characters', folderId, options);
+}
+
+export function assignCharacterFolder(roomId, characterId, folderId, options = {}) {
+  return assignFolder(roomId, 'characters', characterId, folderId, 'Personnage introuvable', options);
+}
+
+export function createMusicFolder(roomId, name, options = {}) {
+  return createFolder(roomId, 'music', name, options);
+}
+
+export function renameMusicFolder(roomId, folderId, name, options = {}) {
+  return renameFolder(roomId, 'music', folderId, name, options);
+}
+
+export function deleteMusicFolder(roomId, folderId, options = {}) {
+  return deleteFolder(roomId, 'music', folderId, options);
+}
+
+export function assignMusicTrackFolder(roomId, trackId, folderId, options = {}) {
+  return assignFolder(roomId, 'music', trackId, folderId, 'Musique introuvable', options);
 }

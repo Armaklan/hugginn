@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { BookOpen, Dices, FileJson, History, LogOut, Map as MapIcon, MessageSquare, Music, Palette, RotateCcw, Search, Send, Settings, Shield, Sparkles, SquareKanban, SquareTerminal, UserPlus, Users, X, ChevronRight } from 'lucide-react';
-import type { BoardElement, Character, DiceRoll, JournalNote, Presence, RoomState, User } from '../types';
+import { BookOpen, Dices, FileJson, History, LogOut, Map as MapIcon, MessageSquare, Music, Palette, RotateCcw, Search, Send, Settings, Shield, Sparkles, SquareKanban, SquareTerminal, UserPlus, Users, X } from 'lucide-react';
+import type { BoardElement, DiceRoll, JournalNote, Presence, RoomState, User } from '../types';
 import type { NotePayload } from '../api';
 import type { NoteVisibilityPatch } from './NoteVisibilityModal';
+import type { FolderActions } from '../folders';
 import type { MacroDefinition } from '../macroStorage';
-import { getCharacterResources, shortResourceLabel } from '../characterResources';
 import { contrastTextColor, DICE_COLORS, GM_DICE_COLOR } from '../diceColors';
 import { clampPanelRect, loadPanelLayouts, movePanelRect, resizePanelRect, savePanelLayouts, type PanelId, type PanelLayoutMap, type PanelRect } from '../panelLayout';
 import { shortcutForPanel, visiblePanelShortcuts } from '../panelShortcuts';
@@ -14,6 +14,7 @@ import RollResult from './RollResult';
 import ScenePanel from './ScenePanel';
 import JournalPanel from './JournalPanel';
 import CardPanel from './CardPanel';
+import CharactersPanel from './CharactersPanel';
 import MusicPanel from './MusicPanel';
 import MacroPanel from './MacroPanel';
 
@@ -49,6 +50,10 @@ interface GameRailProps {
   onSendMessage: (text: string) => void;
   onOpenCharacter: (id: string) => void;
   onCreateCharacter: () => void;
+  /** MJ : gestion des dossiers de personnages (création, renommage, rangement). */
+  characterFolderActions?: FolderActions;
+  /** MJ : gestion des dossiers de musiques. */
+  musicFolderActions?: FolderActions;
   /** Fiche ouverte dans son propre panel flottant, sans backdrop modal. */
   characterPanel?: ReactNode;
   characterPanelTitle?: string;
@@ -116,29 +121,6 @@ const tabIcons: Record<RailPanel, LucideIcon> = {
   card: SquareKanban,
 };
 
-function CharacterRow({ character, onOpen }: { character: Character; onOpen: () => void }) {
-  const hpPercent = character.maxHp > 0 ? Math.max(0, Math.min(100, (character.hp / character.maxHp) * 100)) : 0;
-  // Fiches dynamiques : les ressources du summary remplacent la jauge PV unique.
-  const resources = getCharacterResources(character);
-  return <button className="character-row" onClick={onOpen}>
-    <div className="character-avatar-wrap"><img src={character.avatar} alt="" className="character-avatar" />{character.level > 0 && <span className="character-level">{character.level}</span>}</div>
-    <div className="character-row-main"><div className="character-row-title"><strong>{character.name}</strong><ChevronRight size={13} /></div><span className="character-class">{character.class} <i>·</i> {character.player}</span>
-      {resources.length > 0 ? <div className="character-resources">{resources.map((resource) => resource.max !== null ? (
-        // Ressource bornée : jauge colorée (couleur du template ou auto), une par ligne.
-        <div key={resource.id} className="character-resource-line" title={`${resource.label} : ${resource.current} / ${resource.max}`}>
-          <div className="hp-track"><span style={{ width: `${Math.max(0, Math.min(100, (resource.current / Math.max(1, resource.max)) * 100))}%`, background: resource.color }} /></div>
-          <span>{resource.current}<small> / {resource.max} {shortResourceLabel(resource.label)}</small></span>
-        </div>
-      ) : (
-        // Ressource sans maximum : score texte, valeur teintée de sa couleur.
-        <div key={resource.id} className="character-resource-score" title={`${resource.label} : ${resource.current}`}>
-          <span><b style={{ color: resource.color }}>{resource.current}</b><small> {shortResourceLabel(resource.label)}</small></span>
-        </div>
-      ))}</div> : <div className="hp-line"><div className="hp-track"><span style={{ width: `${hpPercent}%`, background: character.color }} /></div><span>{character.maxHp > 0 ? <>{character.hp}<small> / {character.maxHp} PV</small></> : 'Fiche dynamique'}</span></div>}
-    </div>
-  </button>;
-}
-
 function ChatPanel({ room, onSendMessage }: { room: RoomState; onSendMessage: (text: string) => void }) {
   const [message, setMessage] = useState('');
   const submitMessage = (event: FormEvent) => { event.preventDefault(); if (!message.trim()) return; onSendMessage(message.trim()); setMessage(''); };
@@ -178,16 +160,6 @@ function DicePanel({ room, onRoll }: { room: RoomState; onRoll: (formula: string
       {lastRoll && !showHistory && <div className="last-roll" key={lastRoll.id}><div className="last-roll-top"><span>DERNIER JET</span><span>{lastRoll.author}</span></div><RollResult roll={lastRoll} trailing={<Sparkles size={17} />} /></div>}
       {!showHistory && previousRolls.length > 0 && <div className="roll-history roll-history-recent">{previousRolls.map(renderRollRow)}</div>}
       {showHistory && <div className="roll-history">{recentRolls.slice(0, 12).map(renderRollRow)}{room.rolls.length === 0 && <p className="empty-copy">Aucun jet pour le moment.</p>}</div>}
-    </section>
-  </div>;
-}
-
-function CharactersPanel({ room, onOpenCharacter, onCreateCharacter }: { room: RoomState; onOpenCharacter: (id: string) => void; onCreateCharacter: () => void }) {
-  return <div className="right-panel-scroll">
-    <section className="panel-section adventurers-section">
-      <div className="panel-heading"><span>LES AVENTURIERS <b>{room.characters.length}</b></span><button className="icon-button tiny" title="Nouveau personnage" aria-label="Nouveau personnage" onClick={onCreateCharacter}><UserPlus size={14} /></button></div>
-      <div className="character-list">{room.characters.map((character) => <CharacterRow key={character.id} character={character} onOpen={() => onOpenCharacter(character.id)} />)}</div>
-      {room.characters.length === 0 && <p className="empty-copy">Aucun personnage dans cette campagne.</p>}
     </section>
   </div>;
 }
@@ -242,7 +214,7 @@ function PlayersPanel({ presence, self, user, isGm, onInvite, onManageMembers, o
   </div>;
 }
 
-export default function GameRail({ room, user, presence, self, unreadRolls, unreadMessages, activePanel, openPanels, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, characterPanel, characterPanelTitle, onInvite, onManageMembers, onManageTemplates, onManageTheme, onManageDiceSystems, onSaveNote, onDeleteNote, onCreateNote, journalMembers, onSaveNoteVisibility, activeCard, cardNote, onPatchCard, onDeleteCard, selectedNoteId, onSelectNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onDeleteScene, onSceneSettings, onSearch, onExit, onAdmin, musicVolume, onMusicVolume, audioBlocked, onEnableAudio, onUploadMusic, onPlayMusic, onStopMusic, onRenameMusic, onDeleteMusic, onRunMacro }: GameRailProps) {
+export default function GameRail({ room, user, presence, self, unreadRolls, unreadMessages, activePanel, openPanels, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, characterFolderActions, musicFolderActions, characterPanel, characterPanelTitle, onInvite, onManageMembers, onManageTemplates, onManageTheme, onManageDiceSystems, onSaveNote, onDeleteNote, onCreateNote, journalMembers, onSaveNoteVisibility, activeCard, cardNote, onPatchCard, onDeleteCard, selectedNoteId, onSelectNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onDeleteScene, onSceneSettings, onSearch, onExit, onAdmin, musicVolume, onMusicVolume, audioBlocked, onEnableAudio, onUploadMusic, onPlayMusic, onStopMusic, onRenameMusic, onDeleteMusic, onRunMacro }: GameRailProps) {
   // Boutons du rail : uniquement les panels à raccourci visibles pour ce rôle
   // (Macro est réservé au MJ). Les panels Carte et Fiche n'ont pas de bouton —
   // ils s'ouvrent depuis une carte du tableau ou un personnage.
@@ -417,13 +389,13 @@ export default function GameRail({ room, user, presence, self, unreadRolls, unre
         <div className="game-panel-body">
           {tab.id === 'chat' && <ChatPanel room={room} onSendMessage={onSendMessage} />}
           {tab.id === 'dice' && <DicePanel room={room} onRoll={onRoll} />}
-          {tab.id === 'characters' && <CharactersPanel room={room} onOpenCharacter={onOpenCharacter} onCreateCharacter={onCreateCharacter} />}
+          {tab.id === 'characters' && <CharactersPanel room={room} onOpenCharacter={onOpenCharacter} onCreateCharacter={onCreateCharacter} folderActions={characterFolderActions} />}
           {tab.id === 'character' && characterPanel}
           {tab.id === 'journal' && <JournalPanel roomId={room.id} notes={room.notes ?? []} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onCreateNote={onCreateNote} onSave={onSaveNote} onDelete={onDeleteNote} selectedNoteId={selectedNoteId} onSelectNote={onSelectNote} onNotify={onNotify} isGm={room.isGm} members={journalMembers} currentUserId={user.id} onSaveVisibility={onSaveNoteVisibility} />}
           {tab.id === 'card' && <CardPanel key={activeCard?.id ?? 'no-card'} roomId={room.id} card={activeCard} note={cardNote} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onSaveProjection={onSaveNote} onPatchCard={onPatchCard} onDeleteCard={onDeleteCard} onNotify={onNotify} />}
           {tab.id === 'scenes' && <ScenePanel room={room} user={user} presence={visiblePresence} onJoinScene={onJoinScene} onCreateScene={onCreateScene} onEditScene={onEditScene} onActivateScene={onActivateScene} onDeleteScene={onDeleteScene} onSceneSettings={onSceneSettings} />}
           {tab.id === 'players' && <PlayersPanel presence={visiblePresence} self={self} user={user} isGm={room.isGm} onInvite={onInvite} onManageMembers={onManageMembers} onManageTemplates={onManageTemplates} onManageTheme={onManageTheme} onManageDiceSystems={onManageDiceSystems} onDiceColor={onDiceColor} />}
-          {tab.id === 'music' && <MusicPanel room={room} user={user} volume={musicVolume} onVolumeChange={onMusicVolume} audioBlocked={audioBlocked} onEnableAudio={onEnableAudio} onUpload={onUploadMusic} onPlay={onPlayMusic} onStop={onStopMusic} onRename={onRenameMusic} onDelete={onDeleteMusic} onNotify={onNotify} />}
+          {tab.id === 'music' && <MusicPanel room={room} user={user} volume={musicVolume} onVolumeChange={onMusicVolume} audioBlocked={audioBlocked} onEnableAudio={onEnableAudio} onUpload={onUploadMusic} onPlay={onPlayMusic} onStop={onStopMusic} onRename={onRenameMusic} onDelete={onDeleteMusic} onNotify={onNotify} folderActions={musicFolderActions} />}
           {tab.id === 'macro' && <MacroPanel userId={user.id} onRun={onRunMacro} onNotify={onNotify} />}
         </div>
         <div

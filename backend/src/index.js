@@ -8,6 +8,8 @@ import {
   createScene, updateScene, activateScene, deleteScene, flush, setTemplateCatalogProvider, DATA_DIR,
   addMusicTrack, renameMusicTrack, deleteMusicTrack, setMusicPlayback, getMusicTrackAudio, parseMusicDataUrl,
   setRoomTheme, setManualDiceSystems,
+  createCharacterFolder, renameCharacterFolder, deleteCharacterFolder, assignCharacterFolder,
+  createMusicFolder, renameMusicFolder, deleteMusicFolder, assignMusicTrackFolder,
 } from './store.js';
 import { canAccessNote, canAccessScene, canManageScene, getScene, httpError, musicTrackSummary, projectCharacter, projectNote, projectTemplate } from './roomModel.js';
 import { rollFormula } from './dice.js';
@@ -645,6 +647,42 @@ app.delete('/api/rooms/:roomId/characters/:characterId', (req, res, next) => {
     res.json(result);
   } catch (error) { next(error); }
 });
+
+// --- Dossiers de personnages (MJ) --------------------------------------------
+// Données de campagne partagées : toute la campagne voit le rangement, seul le
+// MJ le modifie. L'état plié/déplié reste un réglage local de chaque client.
+
+app.post('/api/rooms/:roomId/character-folders', (req, res, next) => {
+  try {
+    const folder = createCharacterFolder(roomId(req), req.body?.name, { isGm: requestIsGm(req) });
+    broadcastCampaignState(roomId(req));
+    res.status(201).json(folder);
+  } catch (error) { next(error); }
+});
+app.patch('/api/rooms/:roomId/character-folders/:folderId', (req, res, next) => {
+  try {
+    const folder = renameCharacterFolder(roomId(req), req.params.folderId, req.body?.name, { isGm: requestIsGm(req) });
+    broadcastCampaignState(roomId(req));
+    res.json(folder);
+  } catch (error) { next(error); }
+});
+app.delete('/api/rooms/:roomId/character-folders/:folderId', (req, res, next) => {
+  try {
+    const result = deleteCharacterFolder(roomId(req), req.params.folderId, { isGm: requestIsGm(req) });
+    broadcastCampaignState(roomId(req));
+    res.json(result);
+  } catch (error) { next(error); }
+});
+/** Range un personnage dans un dossier (folderId) ou le retire de tout dossier (null). */
+app.patch('/api/rooms/:roomId/characters/:characterId/folder', (req, res, next) => {
+  try {
+    if (!req.body || !Object.prototype.hasOwnProperty.call(req.body, 'folderId')) throw httpError(400, 'folderId est requis (ou null pour « sans dossier »)');
+    const folderId = req.body.folderId === null ? null : String(req.body.folderId || '').trim();
+    const result = assignCharacterFolder(roomId(req), req.params.characterId, folderId, { isGm: requestIsGm(req) });
+    broadcastCampaignState(roomId(req));
+    res.json(result);
+  } catch (error) { next(error); }
+});
 app.post('/api/rooms/:roomId/notes', (req, res, next) => {
   try {
     const room = roomId(req);
@@ -706,6 +744,40 @@ app.delete('/api/rooms/:roomId/music/:trackId', (req, res, next) => {
   try {
     if (!requestIsGm(req)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
     const result = deleteMusicTrack(roomId(req), req.params.trackId);
+    broadcastCampaignState(roomId(req));
+    res.json(result);
+  } catch (error) { next(error); }
+});
+
+// --- Dossiers de musiques (MJ) ------------------------------------------------
+
+app.post('/api/rooms/:roomId/music-folders', (req, res, next) => {
+  try {
+    const folder = createMusicFolder(roomId(req), req.body?.name, { isGm: requestIsGm(req) });
+    broadcastCampaignState(roomId(req));
+    res.status(201).json(folder);
+  } catch (error) { next(error); }
+});
+app.patch('/api/rooms/:roomId/music-folders/:folderId', (req, res, next) => {
+  try {
+    const folder = renameMusicFolder(roomId(req), req.params.folderId, req.body?.name, { isGm: requestIsGm(req) });
+    broadcastCampaignState(roomId(req));
+    res.json(folder);
+  } catch (error) { next(error); }
+});
+app.delete('/api/rooms/:roomId/music-folders/:folderId', (req, res, next) => {
+  try {
+    const result = deleteMusicFolder(roomId(req), req.params.folderId, { isGm: requestIsGm(req) });
+    broadcastCampaignState(roomId(req));
+    res.json(result);
+  } catch (error) { next(error); }
+});
+/** Range une piste dans un dossier (folderId) ou la retire de tout dossier (null). */
+app.patch('/api/rooms/:roomId/music/:trackId/folder', (req, res, next) => {
+  try {
+    if (!req.body || !Object.prototype.hasOwnProperty.call(req.body, 'folderId')) throw httpError(400, 'folderId est requis (ou null pour « sans dossier »)');
+    const folderId = req.body.folderId === null ? null : String(req.body.folderId || '').trim();
+    const result = assignMusicTrackFolder(roomId(req), req.params.trackId, folderId, { isGm: requestIsGm(req) });
     broadcastCampaignState(roomId(req));
     res.json(result);
   } catch (error) { next(error); }
@@ -788,6 +860,12 @@ app.get('/api/openapi.json', (req, res) => res.json({
     '/api/rooms/{roomId}/characters': { post: { summary: 'Créer un personnage depuis un template associé', responses: { 201: { description: 'Personnage créé et associé à son créateur joueur' } } } },
     '/api/rooms/{roomId}/characters/{characterId}': { patch: { summary: 'Modifier une fiche (valeurs, états actifs, avatar, statut) par son propriétaire ou le MJ', responses: { 200: { description: 'Personnage modifié' } } }, delete: { summary: 'Supprimer un personnage (MJ)', responses: { 200: { description: 'Personnage supprimé' } } } },
     '/api/rooms/{roomId}/characters/{characterId}/owner': { patch: { summary: 'Associer ou dissocier un personnage (MJ)', responses: { 200: { description: 'Association ownerId mise à jour' } } } },
+    '/api/rooms/{roomId}/characters/{characterId}/folder': { patch: { summary: 'Ranger un personnage dans un dossier { folderId } ou le retirer de tout dossier { folderId: null } (MJ)', responses: { 200: { description: 'Rangement mis à jour' } } } },
+    '/api/rooms/{roomId}/character-folders': { post: { summary: 'Créer un dossier de personnages { name } (MJ)', responses: { 201: { description: 'Dossier créé' } } } },
+    '/api/rooms/{roomId}/character-folders/{folderId}': { patch: { summary: 'Renommer un dossier de personnages { name } (MJ)', responses: { 200: { description: 'Dossier renommé' } } }, delete: { summary: 'Supprimer un dossier de personnages — ses personnages redeviennent « sans dossier » (MJ)', responses: { 200: { description: 'Dossier supprimé' } } } },
+    '/api/rooms/{roomId}/music-folders': { post: { summary: 'Créer un dossier de musiques { name } (MJ)', responses: { 201: { description: 'Dossier créé' } } } },
+    '/api/rooms/{roomId}/music-folders/{folderId}': { patch: { summary: 'Renommer un dossier de musiques { name } (MJ)', responses: { 200: { description: 'Dossier renommé' } } }, delete: { summary: 'Supprimer un dossier de musiques — ses pistes redeviennent « sans dossier » (MJ)', responses: { 200: { description: 'Dossier supprimé' } } } },
+    '/api/rooms/{roomId}/music/{trackId}/folder': { patch: { summary: 'Ranger une piste dans un dossier { folderId } ou la retirer de tout dossier { folderId: null } (MJ)', responses: { 200: { description: 'Rangement mis à jour' } } } },
     '/api/rooms/{roomId}/notes': { post: { summary: 'Créer un bloc-note collaboratif du journal (visibility « public »/« private » et allowedUserIds : MJ uniquement)', responses: { 201: { description: 'Note créée' } } } },
     '/api/rooms/{roomId}/notes/{noteId}': { patch: { summary: 'Modifier un bloc-note du journal (titre, contenu ; visibilité et joueurs autorisés : MJ) — 404 si le journal privé n’est pas accessible', responses: { 200: { description: 'Note modifiée' } } }, delete: { summary: 'Supprimer un bloc-note du journal — 404 si le journal privé n’est pas accessible', responses: { 200: { description: 'Note supprimée' } } } },
     '/api/rooms/{roomId}/music': { get: { summary: 'Lister les musiques de la campagne (métadonnées) et la lecture en cours', responses: { 200: { description: 'Pistes et lecture courante' } } }, post: { summary: 'Ajouter une musique { name, dataUrl } — data URL audio/* de 10 Mo max (MJ)', responses: { 201: { description: 'Musique ajoutée' } } } },

@@ -90,6 +90,10 @@ export function normalizeRoom(state) {
   // Systèmes de dés déclaratifs de la campagne (saisis par le MJ ou contribués
   // par les templates associés) : les entrées invalides sont ignorées.
   state.diceSystems = sanitizeDiceSystems(state.diceSystems);
+  // Dossiers de campagne rangeant les personnages et les musiques (MJ) :
+  // les anciennes salles n'ont pas ces champs, ils démarrent vides.
+  state.characterFolders = normalizeFolders(state.characterFolders, new Set(state.characters.map((character) => character.id)), now);
+  state.musicFolders = normalizeFolders(state.musicFolders, new Set(state.musicTracks.map((track) => track.id)), now);
 
   if (!Array.isArray(state.scenes) || state.scenes.length === 0) {
     state.scenes = [{
@@ -189,6 +193,44 @@ export function projectNote(note, isGm = false) {
   return publicNote;
 }
 
+/**
+ * Normalise les dossiers de campagne (personnages ou musiques) : entrées
+ * invalides ignorées, identifiants de dossiers dédoublonnés, éléments
+ * inconnus ou déjà rangés ailleurs retirés (un élément n'appartient qu'à un
+ * dossier). Les anciennes salles n'ont pas ces champs : ils démarrent vides.
+ */
+export function normalizeFolders(folders, validItemIds, now) {
+  const usedFolderIds = new Set();
+  const assignedItemIds = new Set();
+  const list = (Array.isArray(folders) ? folders : [])
+    .filter((folder) => folder && typeof folder.id === 'string' && folder.id.trim())
+    .slice(0, 100)
+    .map((folder, index) => {
+      let id = folder.id.trim().slice(0, 64);
+      let suffix = 1;
+      while (usedFolderIds.has(id)) {
+        suffix += 1;
+        id = `${folder.id.trim().slice(0, 55)}-${suffix}`;
+      }
+      usedFolderIds.add(id);
+      const itemIds = [];
+      for (const rawId of Array.isArray(folder.itemIds) ? folder.itemIds : []) {
+        const itemId = String(rawId);
+        if (!validItemIds.has(itemId) || assignedItemIds.has(itemId)) continue;
+        assignedItemIds.add(itemId);
+        itemIds.push(itemId);
+      }
+      return {
+        id,
+        name: cleanText(folder.name, `Dossier ${index + 1}`, 60),
+        itemIds,
+        createdAt: folder.createdAt || now,
+        updatedAt: folder.updatedAt || now,
+      };
+    });
+  return list;
+}
+
 export function sceneSummary(scene) {
   return {
     id: scene.id,
@@ -284,6 +326,10 @@ export function projectRoom(state, user, { sceneId = null, fullAccess = false, a
     themeCustom: state.themeCustom ? clone(state.themeCustom) : null,
     // Systèmes de dés déclaratifs de la campagne, utilisables dans les formules.
     diceSystems: clone(state.diceSystems),
+    // Dossiers de rangement des personnages et des musiques (gérés par le MJ,
+    // visibles par toute la campagne ; l'état plié reste local à chaque client).
+    characterFolders: clone(state.characterFolders),
+    musicFolders: clone(state.musicFolders),
     // Indique au frontend si l'utilisateur courant est le MJ de cette campagne.
     isGm: Boolean(isGm),
   };
