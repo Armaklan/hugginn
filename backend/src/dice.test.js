@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rollDice, MAX_EXPLOSION_ROLLS } from './dice.js';
+import { rollDice, rollFormula, MAX_EXPLOSION_ROLLS } from './dice.js';
 
 /** RNG déterministe : sert les valeurs de la séquence dans l'ordre (en répétant
  *  la dernière si épuisée), comme crypto.randomInt (min inclus, max exclus). */
@@ -217,4 +217,139 @@ test('les opérateurs de conservation et de comptage refusent les paramètres in
   for (const formula of ['0d10', '0d10g1', '3d10g0', '3d10g4', '3d10l0', '3d10l4', '3d10g', '3d10>', '3d10<', '3d10>>7', '3d10g1e']) {
     assert.throws(() => rollDice(formula), /Formule invalide/, formula);
   }
+});
+
+// --- Couleurs imposées (#rrggbb) ---------------------------------------------
+
+test('le suffixe #rrggbb colore un groupe de dés et reste dans la formule canonique', () => {
+  const roll = rollDice('1d10#FF0000', sequence([7]));
+  assert.equal(roll.groups[0].color, '#ff0000', 'la couleur est normalisée en minuscules');
+  assert.equal(roll.formula, '1d10#ff0000');
+  assert.equal(roll.total, 7);
+
+  const mixed = rollDice('1d10#000000+1d10#ffffff+2d6', sequence([1, 2, 3, 4]));
+  assert.deepEqual(mixed.groups.map((group) => group.color), ['#000000', '#ffffff', undefined]);
+  assert.equal(mixed.formula, '1d10#000000+1d10#ffffff+2d6');
+  assert.equal(mixed.total, 10);
+});
+
+test('la couleur se combine aux autres suffixes (explosion, conservation, comptage)', () => {
+  const explosive = rollDice('1d6e#00ff00', sequence([6, 4]));
+  assert.equal(explosive.groups[0].color, '#00ff00');
+  assert.equal(explosive.groups[0].explosive, 'once');
+  assert.equal(explosive.formula, '1d6e#00ff00');
+
+  const kept = rollDice('3d10g1#123456', sequence([4, 9, 7]));
+  assert.equal(kept.groups[0].color, '#123456');
+  assert.equal(kept.groups[0].operator, 'g');
+  assert.deepEqual(kept.groups[0].keptResults, [9]);
+  assert.equal(kept.formula, '3d10g1#123456');
+
+  const counted = rollDice('3d10>7#abcdef', sequence([8, 7, 9]));
+  assert.equal(counted.groups[0].color, '#abcdef');
+  assert.equal(counted.total, 2);
+});
+
+test('les couleurs invalides sont refusées', () => {
+  for (const formula of ['1d10#12345', '1d10#1234567', '1d10#gggggg', '1d10#', '1d10 #ff0000 x', '1d10#ff0000#00ff00']) {
+    assert.throws(() => rollDice(formula), /Formule invalide/, formula);
+  }
+});
+
+// --- Systèmes de dés déclaratifs (rollFormula) --------------------------------
+
+/** Système Qin : 2d10 (Yin noir, Yang blanc) à faces 0..9, différence absolue,
+ *  doubles = critique (sauf double 0 = échec critique). */
+const QIN_SYSTEM = {
+  id: 'dQin',
+  label: 'Qin — Yin/Yang',
+  dice: [
+    { role: 'yin', count: 1, sides: 10, min: 0, color: '#000000', label: 'Yin' },
+    { role: 'yang', count: 1, sides: 10, min: 0, color: '#ffffff', label: 'Yang' },
+  ],
+  result: 'abs(yin - yang)',
+  flags: [
+    { id: 'critique', label: 'Réussite critique', when: '(yin == yang) * (yin > 0)' },
+    { id: 'maladresse', label: 'Échec critique', when: '(yin == yang) * (yin == 0)' },
+  ],
+};
+
+test('rollFormula lance un système déclaratif : faces 0..N-1, rôles, couleurs', () => {
+  const roll = rollFormula('dQin', { systems: [QIN_SYSTEM], random: sequence([7, 3]) });
+  assert.equal(roll.system, 'dQin');
+  assert.equal(roll.formula, 'dQin');
+  assert.equal(roll.total, 4, 'différence absolue |7 - 3|');
+  assert.deepEqual(roll.results, [7, 3]);
+  assert.equal(roll.groups.length, 2);
+  assert.deepEqual(
+    roll.groups.map((group) => [group.role, group.label, group.results, group.zeroBased, group.color]),
+    [['yin', 'Yin', [7], true, '#000000'], ['yang', 'Yang', [3], true, '#ffffff']],
+  );
+  assert.equal(roll.flags, undefined, 'aucun drapeau actif');
+});
+
+test('rollFormula : le 0 vaut 0 (pas 10) et le double 0 est un échec critique', () => {
+  const roll = rollFormula('dQin', { systems: [QIN_SYSTEM], random: sequence([0, 0]) });
+  assert.deepEqual(roll.results, [0, 0]);
+  assert.equal(roll.total, 0);
+  assert.deepEqual(roll.flags, [{ id: 'maladresse', label: 'Échec critique' }]);
+
+  const zeroContreCinq = rollFormula('dQin', { systems: [QIN_SYSTEM], random: sequence([0, 5]) });
+  assert.equal(zeroContreCinq.total, 5, '|0 - 5| = 5');
+  assert.equal(zeroContreCinq.flags, undefined);
+});
+
+test('rollFormula : les doubles (hors 0) sont une réussite critique', () => {
+  const roll = rollFormula('dQin', { systems: [QIN_SYSTEM], random: sequence([5, 5]) });
+  assert.equal(roll.total, 0, 'la différence de deux dés égaux vaut 0');
+  assert.deepEqual(roll.flags, [{ id: 'critique', label: 'Réussite critique' }]);
+});
+
+test('rollFormula accepte un modificateur sur le jeton de système', () => {
+  const bonus = rollFormula('dQin+2', { systems: [QIN_SYSTEM], random: sequence([7, 3]) });
+  assert.equal(bonus.formula, 'dQin+2');
+  assert.equal(bonus.modifier, 2);
+  assert.equal(bonus.total, 6, '4 + 2');
+
+  const malus = rollFormula('dQin - 3', { systems: [QIN_SYSTEM], random: sequence([1, 4]) });
+  assert.equal(malus.formula, 'dQin-3');
+  assert.equal(malus.total, 0, '3 - 3');
+
+  // Modificateurs multiples : le cas des expressions de fiches résolues.
+  const multiple = rollFormula('dQin+2+0-1', { systems: [QIN_SYSTEM], random: sequence([7, 3]) });
+  assert.equal(multiple.modifier, 1);
+  assert.equal(multiple.total, 5, '4 + 2 + 0 - 1');
+  assert.equal(multiple.formula, 'dQin+1', 'formule canonique avec le modificateur somme');
+});
+
+test('rollFormula : jeton inconnu, repli sur le parseur classique', () => {
+  assert.throws(() => rollFormula('dInconnu', { systems: [QIN_SYSTEM] }), /Système de dés « dInconnu » inconnu/);
+  assert.throws(() => rollFormula('dQin', { systems: [] }), /inconnu dans cette campagne/);
+
+  // Les formules classiques ne sont pas confondues avec des jetons de système.
+  const classic = rollFormula('2d6+3', { systems: [QIN_SYSTEM], random: sequence([4, 5]) });
+  assert.equal(classic.formula, '2d6+3');
+  assert.equal(classic.total, 12);
+  assert.equal(classic.system, undefined);
+  const abbreviated = rollFormula('d20', { systems: [QIN_SYSTEM], random: sequence([16]) });
+  assert.equal(abbreviated.formula, '1d20');
+  assert.equal(abbreviated.total, 16);
+  // La reconnaissance du jeton est insensible à la casse.
+  const upper = rollFormula('DQIN', { systems: [QIN_SYSTEM], random: sequence([2, 6]) });
+  assert.equal(upper.system, 'dQin');
+  assert.equal(upper.total, 4);
+});
+
+test('rollFormula : un rôle à plusieurs dés résout vers la somme de ses dés', () => {
+  const system = {
+    id: 'dDouble',
+    label: 'Double',
+    dice: [{ role: 'pool', count: 2, sides: 6, min: 1 }],
+    result: 'pool * 2',
+    flags: [],
+  };
+  const roll = rollFormula('dDouble', { systems: [system], random: sequence([3, 4]) });
+  assert.deepEqual(roll.results, [3, 4]);
+  assert.equal(roll.total, 14, '(3 + 4) * 2');
+  assert.equal(roll.groups[0].zeroBased, undefined, 'min=1 : pas de marquage zeroBased');
 });

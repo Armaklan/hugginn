@@ -24,9 +24,14 @@ export interface ThrowDieSpec {
   sides: number;
   /** Valeur de la face sur laquelle le dé doit s'immobiliser. */
   value: number;
-  /** Texte affiché sur cette face (gère les d100 : dizaines/unités). */
+  /** Texte affiché sur cette face (gère les d100 : dizaines/unités, et les
+   *  dés à faces 0..N-1 : le résultat 0 s'affiche « 0 » sur la face N). */
   label: string;
   sign: number;
+  /** Couleur imposée pour ce dé (#rrggbb) ; absente = couleur du lanceur. */
+  color?: string;
+  /** Dé à faces 0..N-1 : la face N porte le libellé « 0 ». */
+  zeroBased?: boolean;
 }
 
 /** Nombre maximum de dés animés simultanément (un d100 compte pour 2). */
@@ -267,7 +272,14 @@ export function basisQuaternion(fromNormal: Vec3, fromUp: Vec3, toNormal: Vec3, 
 // --- Décomposition d'un jet en dés animables ---------------------------------
 
 export interface RollLike {
-  groups?: { count: number; sides: number; sign: number; results: number[] }[];
+  groups?: {
+    count: number;
+    sides: number;
+    sign: number;
+    results: number[];
+    color?: string;
+    zeroBased?: boolean;
+  }[];
   results?: number[];
 }
 
@@ -289,7 +301,9 @@ function percentileDice(value: number): ThrowDieSpec[] {
 
 /**
  * Transforme un jet (groupes de dés) en liste de dés à animer. Un d100 devient
- * deux d10 (dizaines + unités). La liste est plafonnée à MAX_ANIMATED_DICE,
+ * deux d10 (dizaines + unités). Un dé « zeroBased » (faces 0..N-1, ex. Qin)
+ * anime le résultat 0 sur la face N avec le libellé « 0 ». La couleur imposée
+ * du groupe est propagée à chaque dé. La liste est plafonnée à MAX_ANIMATED_DICE,
  * le reste est compté dans `overflow`.
  */
 export function describeRollDice(roll: RollLike, maxDice = MAX_ANIMATED_DICE): { dice: ThrowDieSpec[]; overflow: number } {
@@ -299,10 +313,19 @@ export function describeRollDice(roll: RollLike, maxDice = MAX_ANIMATED_DICE): {
   // dés lancés sont animés, le détail du panel indique ceux qui comptent.
   for (const group of groups) {
     for (const result of group.results) {
-      if (group.sides === 100) {
-        for (const spec of percentileDice(result)) specs.push({ ...spec, sign: group.sign });
+      if (group.sides === 100 && !group.zeroBased) {
+        for (const spec of percentileDice(result)) specs.push({ ...spec, sign: group.sign, ...(group.color ? { color: group.color } : {}) });
       } else if ([4, 6, 8, 10, 12, 20].includes(group.sides)) {
-        specs.push({ sides: group.sides, value: result, label: String(result), sign: group.sign });
+        // Faces 0..N-1 : le résultat 0 correspond à la face N (libellé « 0 »).
+        const value = group.zeroBased && result === 0 ? group.sides : result;
+        specs.push({
+          sides: group.sides,
+          value,
+          label: String(result),
+          sign: group.sign,
+          ...(group.color ? { color: group.color } : {}),
+          ...(group.zeroBased ? { zeroBased: true } : {}),
+        });
       }
     }
   }

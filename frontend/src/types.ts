@@ -1,4 +1,5 @@
 import type { CharacterSheet, SheetValues } from '../../shared/characterSheet.js';
+import type { DiceSystem } from '../../shared/diceSystems.js';
 import type { ThemeCustom, ThemeId } from '../../shared/themes.js';
 import type { ShapeKind } from './shapes';
 
@@ -7,6 +8,7 @@ export type {
   SheetSelectOption, SheetColumnElement, SheetScalar, SheetRow,
   SheetState, SheetStateModifier, SheetParamElement,
 } from '../../shared/characterSheet.js';
+export type { DiceSystem, DiceSystemDie, DiceSystemFlag } from '../../shared/diceSystems.js';
 export type { ThemeCustom, ThemeId } from '../../shared/themes.js';
 
 export type ElementType = 'token' | 'image' | 'note' | 'shape' | 'text' | 'draw' | 'card' | 'link' | 'gauge';
@@ -156,6 +158,13 @@ export interface DiceRollGroup {
   sign: number;
   /** Tous les résultats bruts, y compris les dés non conservés et les relances. */
   results: number[];
+  /** Couleur 3D imposée par la formule (« #rrggbb ») ou le système de dés. */
+  color?: string;
+  /** Rôle du dé dans un système déclaratif (ex. « yin »), avec son libellé. */
+  role?: string;
+  label?: string;
+  /** Faces 0..N-1 (systèmes type Qin) : le résultat 0 s'anime sur la face N. */
+  zeroBased?: boolean;
   /** Dés explosifs (suffixes « e »/« E ») : 'once' = une relance si maximum,
    *  'repeat' = relance tant que le maximum sort. results contient alors plus
    *  de valeurs que count (relances comprises). */
@@ -172,6 +181,11 @@ export interface DiceRollGroup {
   total?: number;
 }
 
+export interface DiceRollFlag {
+  id: string;
+  label: string;
+}
+
 export interface DiceRoll {
   id: string;
   author: string;
@@ -185,6 +199,10 @@ export interface DiceRoll {
   createdAt: string;
   /** Couleur des dés 3D du lanceur au moment du jet. */
   diceColor?: string;
+  /** Jeton du système de dés déclaratif utilisé (ex. « dQin »). */
+  system?: string;
+  /** Drapeaux actifs du système (critiques, dominance…). */
+  flags?: DiceRollFlag[];
 }
 
 export interface JournalNote {
@@ -262,6 +280,9 @@ export interface RoomState {
   /** Personnalisation des couleurs de base par le MJ (surcharges éparses du
    *  thème courant) ; null = thème pur. */
   themeCustom: ThemeCustom | null;
+  /** Systèmes de dés déclaratifs de la campagne (jetons « d… » utilisables
+   *  dans les formules), saisis par le MJ ou contribués par les templates. */
+  diceSystems: DiceSystem[];
   /** Indique si l'utilisateur courant est le MJ de cette campagne. */
   isGm: boolean;
 }
@@ -298,14 +319,19 @@ export interface ToastMessage {
 }
 
 /** Snackbar éphémère au-dessus de la saisie rapide (jets de dés et messages
- *  reçues quand le panel destination est fermé). */
+ *  reçues quand le panel destination est fermé). Pour les jets, `roll` porte
+ *  le jet complet : la snackbar le présente comme le « dernier jet » du panel
+ *  Dés (résultat en gros à gauche, formule, détail, badges de critique). */
 export interface SnackbarMessage {
   id: number;
   kind: 'roll' | 'message';
   author: string;
-  text: string;
+  /** Texte du message (snackbars de message) ; les jets sont rendus via `roll`. */
+  text?: string;
   avatar?: string;
   color?: string;
+  /** Jet complet à présenter (snackbars de jet). */
+  roll?: DiceRoll;
 }
 
 // --- Authentification et administration ---

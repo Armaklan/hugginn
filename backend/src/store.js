@@ -22,6 +22,7 @@ import {
   normalizeActiveStates, validateSheetSchema, validateSheetValues,
 } from '../../shared/characterSheet.js';
 import { isThemeId, isThemeBaseKey, isHexColor, normalizeThemeId, sanitizeThemeCustom } from '../../shared/themes.js';
+import { validateDiceSystemList } from '../../shared/diceSystems.js';
 
 const DEFAULT_DATA_DIR = fileURLToPath(new URL('../../data/', import.meta.url));
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || DEFAULT_DATA_DIR);
@@ -932,5 +933,55 @@ export function setRoomTheme(roomId, payload = {}) {
     if (hasCustom) state.themeCustom = sanitizeThemeCustom(payload.custom);
     else if (hasTheme) state.themeCustom = null;
     return { theme: state.theme, custom: state.themeCustom };
+  });
+}
+
+// --- Systèmes de dés déclaratifs de la campagne ------------------------------
+// Deux provenances : « manual » (saisis par le MJ via la route dédiée) et
+// « template » (contribués par les templates de fiches associés, synchronisés
+// par auth.js). En cas de collision d'identifiant, le système manuel puis le
+// premier template associé l'emportent.
+
+/** Remplace les systèmes saisis par le MJ, en conservant ceux des templates. */
+export function setManualDiceSystems(roomId, systems) {
+  const normalized = validateDiceSystemList(systems, 'systems');
+  return mutateRoom(roomId, (state) => {
+    const contributed = state.diceSystems.filter((entry) => entry.source === 'template');
+    const collision = normalized.find((entry) =>
+      contributed.some((other) => other.id.toLowerCase() === entry.id.toLowerCase()));
+    if (collision) {
+      throw httpError(400, `L'identifiant « ${collision.id} » est déjà utilisé par un template associé`);
+    }
+    state.diceSystems = [
+      ...normalized.map((entry) => ({ ...entry, source: 'manual' })),
+      ...contributed,
+    ];
+    return clone(state.diceSystems);
+  });
+}
+
+/**
+ * Remplace les systèmes contribués par les templates associés à la campagne.
+ * `contributed` = [{ system, templateId, templateName }]. Appelé par auth.js
+ * lors de l'association, du retrait ou de la mise à jour d'un template.
+ */
+export function syncTemplateDiceSystems(roomId, contributed) {
+  return mutateRoom(roomId, (state) => {
+    const manual = state.diceSystems.filter((entry) => entry.source !== 'template');
+    const taken = new Set(manual.map((entry) => entry.id.toLowerCase()));
+    const systems = [];
+    for (const entry of contributed) {
+      const key = String(entry.system?.id || '').toLowerCase();
+      if (!key || taken.has(key)) continue;
+      taken.add(key);
+      systems.push({
+        ...entry.system,
+        source: 'template',
+        sourceTemplateId: String(entry.templateId || '').slice(0, 80),
+        sourceTemplateName: String(entry.templateName || '').slice(0, 80),
+      });
+    }
+    state.diceSystems = [...manual, ...systems];
+    return clone(state.diceSystems);
   });
 }

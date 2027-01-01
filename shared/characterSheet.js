@@ -1,4 +1,5 @@
 import { evaluateFormula } from './formula.js';
+import { validateDiceSystemList } from './diceSystems.js';
 
 export const SHEET_FORMAT = 'hugginn.character-sheet';
 export const SHEET_VERSION = 1;
@@ -599,6 +600,11 @@ export function validateSheetSchema(input) {
     // Valide l'expression avec une entrée remplie des défauts des paramètres.
     const sampleParams = Object.fromEntries((action.params || []).map((param) => [param.id, param.default]));
     resolveActionRoll(action, sampleParams, schema, initial);
+  }
+  // Systèmes de dés déclaratifs contribués à la campagne quand ce template
+  // y est associé (ex. « dQin ») : validés comme le reste du schéma.
+  if (raw.diceSystems !== undefined) {
+    schema.diceSystems = validateDiceSystemList(raw.diceSystems, 'diceSystems');
   }
   return schema;
 }

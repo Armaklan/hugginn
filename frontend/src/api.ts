@@ -1,4 +1,4 @@
-import type { AdminOverview, BoardElement, Campaign, Character, CharacterTemplate, ElementPatch, JournalNote, MusicPlayback, MusicTrack, RoomState, SceneSummary, SceneVisibility, ThemeCustom, ThemeId, User } from './types';
+import type { AdminOverview, BoardElement, Campaign, Character, CharacterTemplate, DiceSystem, ElementPatch, JournalNote, MusicPlayback, MusicTrack, RoomState, SceneSummary, SceneVisibility, ThemeCustom, ThemeId, User } from './types';
 import { appendQueryParam, isApiResourceUrl } from './fileUrl';
 
 // import.meta.env est absent hors Vite (tests node / esbuild) : accès prudent.
@@ -110,6 +110,10 @@ export const getAvailableTemplates = (roomId: string) =>
 /** MJ : remplace les templates associés à la campagne. */
 export const setRoomTemplates = (roomId: string, templateIds: string[]) =>
   apiRequest<Campaign>(`/api/rooms/${encodeURIComponent(roomId)}/templates`, { method: 'PUT', body: JSON.stringify({ templateIds }) });
+/** MJ : remplace les systèmes de dés saisis manuellement (retourne la liste
+ *  complète de la campagne, systèmes de templates compris). */
+export const setRoomDiceSystems = (roomId: string, systems: unknown[]) =>
+  apiRequest<DiceSystem[]>(`/api/rooms/${encodeURIComponent(roomId)}/dice-systems`, { method: 'PUT', body: JSON.stringify({ systems }) });
 
 // --- Liens d'invitation ---
 

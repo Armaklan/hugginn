@@ -1,3 +1,5 @@
+import type { DiceSystem } from './diceSystems.js';
+
 export const SHEET_FORMAT: 'hugginn.character-sheet';
 export const SHEET_VERSION: 1;
 
@@ -127,6 +129,8 @@ export interface CharacterSheet {
   actions: SheetAction[];
   /** États applicablables sur un personnage (absent des anciens snapshots). */
   states?: SheetState[];
+  /** Systèmes de dés contribués à la campagne quand le template y est associé. */
+  diceSystems?: DiceSystem[];
 }
 
 export type SheetRow = Record<string, SheetScalar>;

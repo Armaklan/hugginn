@@ -89,7 +89,11 @@ function faceExtent(face: DieFace): number {
  */
 export function throwDice(container: HTMLElement, roll: DiceRoll, options: ThrowOptions): ThrowHandle {
   const { dice: specs, overflow } = describeRollDice(roll);
-  const color = /^#[0-9a-fA-F]{6}$/.test(roll.diceColor || '') ? roll.diceColor as string : DEFAULT_DIE_COLOR;
+  // Couleur de repli : celle du lanceur au moment du jet. Chaque dé peut
+  // imposer la sienne (suffixe « #rrggbb » de la formule ou système de dés).
+  const rollColor = /^#[0-9a-fA-F]{6}$/.test(roll.diceColor || '') ? roll.diceColor as string : DEFAULT_DIE_COLOR;
+  const specColor = (spec: ThrowDieSpec): string =>
+    /^#[0-9a-fA-F]{6}$/.test(spec.color || '') ? spec.color as string : rollColor;
   let cancelled = false;
   let done = false;
   let frame = 0;
@@ -141,7 +145,7 @@ export function throwDice(container: HTMLElement, roll: DiceRoll, options: Throw
   scene.add(fillLight);
 
   const textureCache = new Map<string, CanvasTexture>();
-  const labelTexture = (label: string): CanvasTexture => {
+  const labelTexture = (label: string, color: string): CanvasTexture => {
     const key = `${label}|${color}`;
     const cached = textureCache.get(key);
     if (cached) return cached;
@@ -168,6 +172,7 @@ export function throwDice(container: HTMLElement, roll: DiceRoll, options: Throw
   const spread = Math.min(0.725, 4.25 / Math.max(specs.length, 1));
 
   specs.forEach((spec, index) => {
+    const color = specColor(spec);
     const definition = buildDie(spec.sides);
     const scale = DIE_SCALE[spec.sides] || 0.9;
     const face = definition.faces.find((entry) => entry.value === spec.value) || definition.faces[0];
@@ -192,12 +197,17 @@ export function throwDice(container: HTMLElement, roll: DiceRoll, options: Throw
     group.add(new Mesh(geometry, baseMaterial));
     const materials: AnimatedDie['materials'] = [{ material: baseMaterial, baseOpacity: 1 }];
 
-    // Décalques des numéros, posés sur chaque face.
+    // Décalques des numéros, posés sur chaque face. Un dé « zeroBased »
+    // (faces 0..N-1) porte le libellé « 0 » sur sa face N.
+    const faceLabel = (faceValue: number): string => {
+      if (faceValue === spec.value) return spec.label;
+      return spec.zeroBased && faceValue === spec.sides ? '0' : String(faceValue);
+    };
     const decalQuaternions = new Map<number, Quaternion>();
     for (const decalFace of definition.faces) {
       const decalGeometry = new PlaneGeometry(faceExtent(decalFace) * 1.15, faceExtent(decalFace) * 1.15);
       const decalMaterial = new MeshBasicMaterial({
-        map: labelTexture(decalFace.value === spec.value ? spec.label : String(decalFace.value)),
+        map: labelTexture(faceLabel(decalFace.value), color),
         transparent: true, depthWrite: false, toneMapped: false,
         polygonOffset: true, polygonOffsetFactor: -4,
       });

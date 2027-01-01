@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Dices, MessageSquare, X } from 'lucide-react';
 import type { SnackbarMessage } from '../types';
+import RollResult from './RollResult';
 
 interface QuickChatBarProps {
   /** Snackbars à afficher au-dessus du champ de saisie. */
@@ -42,10 +43,16 @@ export default function QuickChatBar({ snackbars, onDismissSnackbar, onSubmit }:
           {snackbar.kind === 'roll' ? <Dices size={13} /> : <MessageSquare size={13} />}
         </span>
         {snackbar.avatar && <img src={snackbar.avatar} alt="" className="quick-chat-snackbar-avatar" />}
-        <span className="quick-chat-snackbar-copy">
-          <strong style={snackbar.color ? { color: snackbar.color } : undefined}>{snackbar.author}</strong>
-          <span>{snackbar.text}</span>
-        </span>
+        {snackbar.roll ? (
+          // Jet : même présentation que le « dernier jet » du panel Dés —
+          // résultat en gros à gauche, formule, détail et badges de critique.
+          <RollResult roll={snackbar.roll} header={<strong style={snackbar.color ? { color: snackbar.color } : undefined}>{snackbar.author}</strong>} />
+        ) : (
+          <span className="quick-chat-snackbar-copy">
+            <strong style={snackbar.color ? { color: snackbar.color } : undefined}>{snackbar.author}</strong>
+            <span>{snackbar.text}</span>
+          </span>
+        )}
         <button type="button" onClick={() => onDismissSnackbar(snackbar.id)} aria-label="Masquer"><X size={12} /></button>
       </div>)}
     </div>}

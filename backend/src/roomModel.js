@@ -1,6 +1,7 @@
 import { expandBoardForElements, normalizeBoard } from './geometry.js';
 import { projectSheetData } from '../../shared/characterSheet.js';
 import { normalizeThemeId, sanitizeThemeCustom } from '../../shared/themes.js';
+import { sanitizeDiceSystems } from '../../shared/diceSystems.js';
 
 export const DEFAULT_SCENE_ID = 'main';
 
@@ -86,6 +87,9 @@ export function normalizeRoom(state) {
   // Personnalisation des couleurs de base par le MJ : les entrées invalides
   // sont silencieusement ignorées à la lecture (migration).
   state.themeCustom = sanitizeThemeCustom(state.themeCustom);
+  // Systèmes de dés déclaratifs de la campagne (saisis par le MJ ou contribués
+  // par les templates associés) : les entrées invalides sont ignorées.
+  state.diceSystems = sanitizeDiceSystems(state.diceSystems);
 
   if (!Array.isArray(state.scenes) || state.scenes.length === 0) {
     state.scenes = [{
@@ -246,6 +250,8 @@ export function projectRoom(state, user, { sceneId = null, fullAccess = false, a
     theme: state.theme,
     // Personnalisation des couleurs de base par le MJ (null si aucune).
     themeCustom: state.themeCustom ? clone(state.themeCustom) : null,
+    // Systèmes de dés déclaratifs de la campagne, utilisables dans les formules.
+    diceSystems: clone(state.diceSystems),
     // Indique au frontend si l'utilisateur courant est le MJ de cette campagne.
     isGm: Boolean(isGm),
   };

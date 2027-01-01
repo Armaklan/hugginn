@@ -1,4 +1,6 @@
 import { randomInt } from 'node:crypto';
+import { evaluateFormula } from '../../shared/formula.js';
+import { SYSTEM_TOKEN_PATTERN } from '../../shared/diceSystems.js';
 
 const MAX_DICE = 50;
 const MIN_SIDES = 2;
@@ -6,7 +8,7 @@ const MAX_SIDES = 1000;
 /** Plafond de sécurité des relances d'un dé explosif à répétition (atteindre
  *  100 maximums d'affilée est négligable, mais la boucle doit rester bornée). */
 export const MAX_EXPLOSION_ROLLS = 100;
-const INVALID_FORMULA = 'Formule invalide. Exemples : 1d20, 2d6+3, 3d10g1, 3d10l2, 3d10>7, 3d10<6, 1d6e (explosif), 1d6E (explosif à répétition)';
+const INVALID_FORMULA = 'Formule invalide. Exemples : 1d20, 2d6+3, 3d10g1, 3d10l2, 3d10>7, 3d10<6, 1d6e (explosif), 1d6E (explosif à répétition), 1d10#ff0000 (couleur imposée)';
 const LIMITS = `Le jet doit contenir au maximum ${MAX_DICE} dés, entre ${MIN_SIDES} et ${MAX_SIDES} faces`;
 
 function formulaError(message) {
@@ -41,15 +43,22 @@ function rollDieResults(sides, explosive, random) {
 
 const sum = (values) => values.reduce((total, value) => total + value, 0);
 
-/** Analyse le suffixe facultatif d'un groupe : explosion, conservation ou comptage. */
+/** Analyse le suffixe facultatif d'un groupe : explosion, conservation,
+ *  comptage et couleur imposée (« #rrggbb », en fin de suffixe). */
 function parseDiceSuffix(suffix, count) {
   let rest = suffix;
+  let color;
+  const colorMatch = /#([0-9a-fA-F]{6})$/.exec(rest);
+  if (colorMatch) {
+    color = `#${colorMatch[1].toLowerCase()}`;
+    rest = rest.slice(0, -7);
+  }
   let explosive = null;
   if (rest[0] === 'e' || rest[0] === 'E') {
     explosive = rest[0] === 'e' ? 'once' : 'repeat';
     rest = rest.slice(1);
   }
-  if (!rest) return { explosive };
+  if (!rest) return { explosive, ...(color ? { color } : {}) };
 
   const keep = /^([gl])(\d{1,2})$/i.exec(rest);
   if (keep) {
@@ -57,10 +66,10 @@ function parseDiceSuffix(suffix, count) {
     if (operand < 1 || operand > count) {
       throw formulaError(`Formule invalide : le nombre de dés conservés doit être entre 1 et ${count}`);
     }
-    return { explosive, operator: keep[1].toLowerCase(), operand };
+    return { explosive, ...(color ? { color } : {}), operator: keep[1].toLowerCase(), operand };
   }
   const comparison = /^([<>])(\d{1,4})$/.exec(rest);
-  if (comparison) return { explosive, operator: comparison[1], operand: Number(comparison[2]) };
+  if (comparison) return { explosive, ...(color ? { color } : {}), operator: comparison[1], operand: Number(comparison[2]) };
   throw formulaError(INVALID_FORMULA);
 }
 
@@ -83,7 +92,7 @@ export function rollDice(formula = '1d20', random = randomInt) {
   // commence exactement où le précédent s'est terminé. Les suffixes « e »/« E »
   // restent sensibles à la casse ; « g »/« l » conservent les plus hauts/bas.
   const terms = [];
-  const termPattern = /([+-]?)(?:(\d{0,2})d(\d{1,4})([eE]?(?:(?:g|l)\d{1,2}|[<>]\d{1,4})?)|(\d{1,4}))/yi;
+  const termPattern = /([+-]?)(?:(\d{0,2})d(\d{1,4})([eE]?(?:(?:g|l)\d{1,2}|[<>]\d{1,4})?(?:#[0-9a-fA-F]{6})?)|(\d{1,4}))/yi;
   let index = 0;
   while (index < normalized.length) {
     termPattern.lastIndex = index;
@@ -95,13 +104,14 @@ export function rollDice(formula = '1d20', random = randomInt) {
     if (match[3] !== undefined) {
       const count = Number(match[2] || 1);
       if (count < 1) throw formulaError('Formule invalide : le nombre de dés doit être au moins 1');
-      const { explosive, operator, operand } = parseDiceSuffix(match[4] || '', count);
+      const { explosive, operator, operand, color } = parseDiceSuffix(match[4] || '', count);
       terms.push({
         kind: 'dice',
         sign,
         count,
         sides: Number(match[3]),
         explosive,
+        ...(color ? { color } : {}),
         ...(operator ? { operator, operand } : {}),
       });
     } else {
@@ -134,6 +144,7 @@ export function rollDice(formula = '1d20', random = randomInt) {
       sign: term.sign,
       results,
       ...(term.explosive ? { explosive: term.explosive } : {}),
+      ...(term.color ? { color: term.color } : {}),
     };
     if (term.operator === 'g' || term.operator === 'l') {
       const kept = keptDice(results, term.operator, term.operand);
@@ -155,7 +166,7 @@ export function rollDice(formula = '1d20', random = randomInt) {
   const canonical = terms
     .map((term, position) => {
       const suffix = term.kind === 'dice'
-        ? `${term.explosive === 'once' ? 'e' : term.explosive === 'repeat' ? 'E' : ''}${term.operator ? `${term.operator}${term.operand}` : ''}`
+        ? `${term.explosive === 'once' ? 'e' : term.explosive === 'repeat' ? 'E' : ''}${term.operator ? `${term.operator}${term.operand}` : ''}${term.color || ''}`
         : '';
       const body = term.kind === 'dice' ? `${term.count}d${term.sides}${suffix}` : term.value;
       return `${term.sign < 0 ? '-' : position > 0 ? '+' : ''}${body}`;
@@ -169,4 +180,95 @@ export function rollDice(formula = '1d20', random = randomInt) {
     modifier,
     total: diceTotal + modifier,
   };
+}
+
+/**
+ * Lance un système de dés déclaratif (validé par shared/diceSystems.js) et
+ * interprète le résultat : chaque rôle résout vers la somme de ses dés dans
+ * les formules `result` et `when` (parseur sans eval de formula.js). Les
+ * groupes portent rôle, couleur et marquage « zeroBased » (faces 0..N-1)
+ * pour le détail et l'animation 3D côté client.
+ */
+function rollSystemDice(system, modifier, random) {
+  const groups = [];
+  const values = new Map();
+  for (const die of system.dice) {
+    const results = [];
+    for (let index = 0; index < die.count; index += 1) {
+      // random suit crypto.randomInt (min inclus, max exclus) : min=1 donne
+      // des faces 1..N, min=0 des faces 0..N-1 (le 0 de Qin vaut bien 0).
+      results.push(random(die.min, die.min + die.sides));
+    }
+    values.set(die.role, (values.get(die.role) || 0) + sum(results));
+    groups.push({
+      count: die.count,
+      sides: die.sides,
+      sign: 1,
+      results,
+      role: die.role,
+      ...(die.min === 0 ? { zeroBased: true } : {}),
+      ...(die.color ? { color: die.color } : {}),
+      ...(die.label ? { label: die.label } : {}),
+    });
+  }
+  const resolve = (name) => {
+    if (!values.has(name)) throw formulaError(`référence inconnue « ${name} »`);
+    return values.get(name);
+  };
+  const evaluate = (source, what) => {
+    try {
+      return evaluateFormula(source, resolve);
+    } catch (error) {
+      throw formulaError(`Système « ${system.id} » (${what}) : ${error.message}`);
+    }
+  };
+  const total = evaluate(system.result, 'résultat');
+  const flags = [];
+  for (const flag of system.flags || []) {
+    if (evaluate(flag.when, `drapeau ${flag.id}`) !== 0) flags.push({ id: flag.id, label: flag.label });
+  }
+  return {
+    formula: `${system.id}${modifier > 0 ? `+${modifier}` : modifier < 0 ? String(modifier) : ''}`,
+    system: system.id,
+    groups,
+    results: groups.flatMap((group) => group.results),
+    modifier,
+    total: total + modifier,
+    ...(flags.length ? { flags } : {}),
+  };
+}
+
+/**
+ * Point d'entrée unique des jets, conscient des systèmes de dés de la
+ * campagne. Une formule qui commence par le jeton d'un système connu suivi
+ * d'un modificateur facultatif (ex. « dQin », « dQin+2 », « dQin-1 ») est
+ * lancée selon sa définition déclarative ; tout le reste suit le parseur
+ * classique. `systems` vient de l'état de la salle, jamais du client : le
+ * serveur reste l'autorité.
+ */
+export function rollFormula(formula, { systems = [], random = randomInt } = {}) {
+  const normalized = String(formula ?? '').trim().replace(/\s+/g, '');
+  // Les identifiants connus sont essayés du plus long au plus court : un id
+  // préfixe d'un autre (« dQin » / « dQinAvance ») ne masque pas le bon système,
+  // et le modificateur n'est pas avalé par l'identifiant (qui peut contenir « - »).
+  const known = systems
+    .filter((entry) => entry && typeof entry.id === 'string' && entry.id)
+    .sort((a, b) => b.id.length - a.id.length);
+  const lower = normalized.toLowerCase();
+  for (const system of known) {
+    if (!lower.startsWith(system.id.toLowerCase())) continue;
+    const rest = normalized.slice(system.id.length);
+    // Modificateurs signés en chaîne (ex. « +2-1 ») : les expressions de
+    // fiches résolues produisent souvent plusieurs termes (« dQin+2+0 »).
+    if (rest && !/^([+-]\d{1,4})+$/.test(rest)) continue;
+    const modifier = rest
+      ? (rest.match(/[+-]\d{1,4}/g) || []).reduce((total, part) => total + Number(part), 0)
+      : 0;
+    return rollSystemDice(system, modifier, random);
+  }
+  // Un jeton en « d » + lettre sans système correspondant : erreur explicite
+  // (une formule classique a toujours des chiffres autour du « d »).
+  const token = SYSTEM_TOKEN_PATTERN.exec(normalized);
+  if (token) throw formulaError(`Système de dés « ${token[1]} » inconnu dans cette campagne`);
+  return rollDice(normalized, random);
 }

@@ -7,12 +7,12 @@ import {
   replaceElements, patchElements, addMessage, addRoll, createCharacter, updateCharacter, assignCharacterOwner, deleteCharacter, upsertNote, deleteNote,
   createScene, updateScene, activateScene, deleteScene, flush, setTemplateCatalogProvider, DATA_DIR,
   addMusicTrack, renameMusicTrack, deleteMusicTrack, setMusicPlayback, getMusicTrackAudio, parseMusicDataUrl,
-  setRoomTheme,
+  setRoomTheme, setManualDiceSystems,
 } from './store.js';
 import { canAccessScene, canManageScene, getScene, httpError, musicTrackSummary, projectCharacter, projectTemplate } from './roomModel.js';
-import { rollDice } from './dice.js';
+import { rollFormula } from './dice.js';
 import { DEFAULT_ROOM_ID, createSeedRoom } from './seed.js';
-import { bootstrapAdmin, registerCampaign, listCampaigns, flushAuth, userCanAccessCampaign, ensureCampaignForAccess, ensureUserCampaignMembership, isCampaignGm, isValidDiceColor, setUserDiceColor, getCampaign, getCampaignTemplate, getCampaignMember, listCampaignMembers, listTemplates, findTemplate, listUsers, setCampaignMembers, setCampaignTemplates, generateCampaignInvite, revokeCampaignInvite, getCampaignInvite, resolveInviteToken, redeemCampaignInvite, createUser, createSession, authenticate } from './auth.js';
+import { bootstrapAdmin, registerCampaign, listCampaigns, flushAuth, userCanAccessCampaign, ensureCampaignForAccess, ensureUserCampaignMembership, isCampaignGm, isValidDiceColor, setUserDiceColor, getCampaign, getCampaignTemplate, getCampaignMember, listCampaignMembers, listTemplates, findTemplate, listUsers, setCampaignMembers, setCampaignTemplates, setCampaignListener, generateCampaignInvite, revokeCampaignInvite, getCampaignInvite, resolveInviteToken, redeemCampaignInvite, createUser, createSession, authenticate } from './auth.js';
 import { authRouter, adminRouter, requireCampaignAccess, requireAuth, userFromToken } from './authRoutes.js';
 import { handleJournalYjsUpgrade, destroyJournalDoc, flushJournalCollab } from './journalCollab.js';
 import { saveRoomUpload, getRoomUpload } from './uploads.js';
@@ -65,6 +65,9 @@ ensureUserCampaignMembership(adminUser.id, DEFAULT_ROOM_ID);
 // Migration des fiches vers la version courante de leur template (à la lecture
 // comme à l'édition) : le catalogue est injecté avant le préchargement des salles.
 setTemplateCatalogProvider(findTemplate);
+// Les associations/mises à jour de templates modifient les systèmes de dés des
+// salles concernées (auth.js) : on diffuse l'état aux clients connectés.
+setCampaignListener((campaignId) => broadcastCampaignState(campaignId));
 for (const campaign of listCampaigns()) getRoom(campaign.id);
 
 if (generatedPassword) {
@@ -449,7 +452,7 @@ app.post('/api/rooms/:roomId/messages', (req, res, next) => {
 });
 app.post('/api/rooms/:roomId/rolls', (req, res, next) => {
   try {
-    const result = rollDice(req.body?.formula);
+    const result = rollFormula(req.body?.formula, { systems: getRoom(roomId(req)).diceSystems });
     const user = req.body || {};
     const diceColor = isValidDiceColor(req.body?.diceColor)
       ? String(req.body.diceColor).toLowerCase()
@@ -500,6 +503,20 @@ app.put('/api/rooms/:roomId/templates', (req, res, next) => {
   try {
     if (!requestIsGm(req)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
     res.json(setCampaignTemplates(roomId(req), req.body?.templateIds));
+  } catch (error) { next(error); }
+});
+
+// --- Systèmes de dés déclaratifs de la campagne (MJ) --------------------------
+// Le MJ définit des systèmes de dés réutilisables (jetons « dQuelqueChose » :
+// dés colorés, faces 0..N-1, formule de résultat et drapeaux sans eval).
+// Les systèmes contribués par les templates associés sont gérés automatiquement.
+
+app.put('/api/rooms/:roomId/dice-systems', (req, res, next) => {
+  try {
+    if (!requestIsGm(req)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
+    const systems = setManualDiceSystems(roomId(req), req.body?.systems);
+    broadcastCampaignState(roomId(req));
+    res.json(systems);
   } catch (error) { next(error); }
 });
 
@@ -707,7 +724,7 @@ app.get('/api/openapi.json', (req, res) => res.json({
     '/api/rooms/{roomId}/board': { put: { summary: 'Modifier le board de la scène', responses: { 200: { description: 'Scène mise à jour' } } } },
     '/api/rooms/{roomId}/uploads': { post: { summary: 'Enregistrer une image sur disque { name, dataUrl } — data URL image/* de 10 Mo max (PNG, JPEG, WebP, GIF, SVG) ; retourne son URL standard à référencer dans un élément', responses: { 201: { description: 'Image enregistrée, URL standard retournée' } } } },
     '/api/rooms/{roomId}/uploads/{fileName}': { get: { summary: 'Servir une image uploadée (binaire, Content-Type image/*) — jeton accepté en query ?token= pour les balises <img>', responses: { 200: { description: 'Fichier image' } } } },
-    '/api/rooms/{roomId}/rolls': { get: { summary: 'Historique des jets', responses: { 200: { description: 'Liste des jets' } } }, post: { summary: 'Lancer les dés { formula } — notation : 1d20, 2d6+3, 1d10+1d8 ; suffixes explosifs : « e » (sur un maximum, UNE relance ajoutée) et « E » (relance tant que le maximum sort, ex. 1d6E) ; conservation : « gN » (N meilleurs dés, ex. 3d10g1) et « lN » (N moins bons, ex. 3d10l2) ; comptage strict : « >N » et « <N » (ex. 3d10>7, 3d10<6)', responses: { 201: { description: 'Résultat du jet' } } } },
+    '/api/rooms/{roomId}/rolls': { get: { summary: 'Historique des jets', responses: { 200: { description: 'Liste des jets' } } }, post: { summary: 'Lancer les dés { formula } — notation : 1d20, 2d6+3, 1d10+1d8 ; suffixes explosifs : « e » (sur un maximum, UNE relance ajoutée) et « E » (relance tant que le maximum sort, ex. 1d6E) ; conservation : « gN » (N meilleurs dés, ex. 3d10g1) et « lN » (N moins bons, ex. 3d10l2) ; comptage strict : « >N » et « <N » (ex. 3d10>7, 3d10<6) ; couleur imposée : « #rrggbb » en fin de groupe (ex. 1d10#ff0000) ; jeton de système de dés de la campagne (ex. dQin, dQin+2)', responses: { 201: { description: 'Résultat du jet' } } } },
     '/api/rooms/{roomId}/messages': { post: { summary: 'Publier un message de chat', responses: { 201: { description: 'Message créé' } } } },
     '/api/admin/campaigns/{campaignId}/templates': { put: { summary: 'Associer des templates à une campagne (administrateur)', responses: { 200: { description: 'Campagne et templateIds mis à jour' } } } },
     '/api/admin/campaigns/{campaignId}/gm': { put: { summary: 'Assigner ou retirer le MJ d\'une campagne { gmId } — null retire le MJ (administrateur)', responses: { 200: { description: 'Campagne avec gmId mis à jour' } } } },
@@ -716,7 +733,8 @@ app.get('/api/openapi.json', (req, res) => res.json({
     '/api/rooms/{roomId}/members': { get: { summary: 'Lister les joueurs de la campagne (MJ)', responses: { 200: { description: 'Membres associables aux personnages' } } }, put: { summary: 'Remplacer les membres de la campagne { userIds } (MJ)', responses: { 200: { description: 'Membres mis à jour' } } } },
     '/api/rooms/{roomId}/available-users': { get: { summary: 'Lister tous les comptes associables à la campagne (MJ)', responses: { 200: { description: 'Utilisateurs hors administrateur global' } } } },
     '/api/rooms/{roomId}/available-templates': { get: { summary: 'Lister tous les templates valides du catalogue (MJ)', responses: { 200: { description: 'Templates valides' } } } },
-    '/api/rooms/{roomId}/templates': { put: { summary: 'Remplacer les templates associés à la campagne { templateIds } (MJ)', responses: { 200: { description: 'Templates mis à jour' } } } },
+    '/api/rooms/{roomId}/templates': { put: { summary: 'Remplacer les templates associés à la campagne { templateIds } (MJ) — les systèmes de dés déclarés par ces templates sont ajoutés/retirés automatiquement', responses: { 200: { description: 'Templates mis à jour' } } } },
+    '/api/rooms/{roomId}/dice-systems': { put: { summary: 'Remplacer les systèmes de dés saisies par le MJ { systems } (MJ) — définition déclarative : id (jeton « d… »), label, dice[{ role, count, sides, min, color, label }], result (formule sans eval sur les rôles), flags[{ id, label, when }]', responses: { 200: { description: 'Liste complète des systèmes de la campagne (manuels + templates)' } } } },
     '/api/rooms/{roomId}/invite': { get: { summary: 'Lire le lien d’invitation courant (MJ)', responses: { 200: { description: 'Lien actif ou null' } } }, post: { summary: 'Générer/régénérer le lien d’invitation { createCharacter, templateId } — invalide l’ancien (MJ)', responses: { 201: { description: 'Jeton secret et URL du lien' } } }, delete: { summary: 'Révoquer le lien d’invitation (MJ)', responses: { 200: { description: 'Lien révoqué' } } } },
     '/api/invite/{token}': { get: { summary: 'Infos publiques d’une invitation (sans auth)', responses: { 200: { description: 'Campagne, création de personnage, template' }, 404: { description: 'Lien invalide ou expiré' } } } },
     '/api/invite/{token}/register': { post: { summary: 'Créer un compte via une invitation et rejoindre la campagne', responses: { 201: { description: 'Session, utilisateur, campagne, personnage éventuel' } } } },
@@ -942,7 +960,7 @@ wss.on('connection', (ws, request) => {
         }
         case 'roll': {
           const author = roomClients.get(room).get(ws);
-          const result = rollDice(message.formula);
+          const result = rollFormula(message.formula, { systems: getRoom(room).diceSystems });
           addRoll(room, { ...result, author: author.name, avatar: author.avatar, color: author.color, diceColor: author.diceColor || author.color });
           broadcastCampaignState(room); break;
         }

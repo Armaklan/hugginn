@@ -16,9 +16,10 @@ import { CharacterModal, ElementModal, InviteModal } from './components/Modals';
 import CharacterCreateModal from './components/CharacterCreateModal';
 import CampaignMembersModal from './components/CampaignMembersModal';
 import CampaignTemplatesModal from './components/CampaignTemplatesModal';
+import DiceSystemsModal from './components/DiceSystemsModal';
 import ThemeModal from './components/ThemeModal';
 import SceneModal from './components/SceneModal';
-import { activateSceneRequest, apiRequest, assignCharacterOwnerRequest, createCharacterRequest, createElement, createSceneRequest, deleteCharacterRequest, deleteElementRequest, deleteMusicTrackRequest, deleteNoteRequest, deleteSceneRequest, fetchMusicAudioUrl, getAvailableTemplates, getAvailableUsers, getCampaignMembers, getCharacterTemplates, getRoom, patchElementsRequest, renameMusicTrackRequest, replaceElementsRequest, rollRequest, saveNoteRequest, setMusicPlaybackRequest, setRoomMembers, setRoomTemplates, setThemeRequest, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateSceneRequest, uploadImageRequest, uploadMusicTrackRequest, type NotePayload } from './api';
+import { activateSceneRequest, apiRequest, assignCharacterOwnerRequest, createCharacterRequest, createElement, createSceneRequest, deleteCharacterRequest, deleteElementRequest, deleteMusicTrackRequest, deleteNoteRequest, deleteSceneRequest, fetchMusicAudioUrl, getAvailableTemplates, getAvailableUsers, getCampaignMembers, getCharacterTemplates, getRoom, patchElementsRequest, renameMusicTrackRequest, replaceElementsRequest, rollRequest, saveNoteRequest, setMusicPlaybackRequest, setRoomDiceSystems, setRoomMembers, setRoomTemplates, setThemeRequest, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateSceneRequest, uploadImageRequest, uploadMusicTrackRequest, type NotePayload } from './api';
 import type { ScenePayload } from './api';
 import { isValidDiceColor } from './diceColors';
 import { clampVolume, loadMusicVolume, saveMusicVolume } from './musicUtils';
@@ -38,7 +39,7 @@ import type { BoardCenterRequest, BoardElement, Camera, Character, CharacterTemp
 import { applyTheme, DEFAULT_THEME, type ThemeCustom } from './themes';
 import './styles.css';
 
-type ModalType = 'invite' | 'character' | 'character-create' | 'element' | 'link' | 'members' | 'templates' | 'theme' | null;
+type ModalType = 'invite' | 'character' | 'character-create' | 'element' | 'link' | 'members' | 'templates' | 'dice-systems' | 'theme' | null;
 type Point = { x: number; y: number };
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const makeId = () => typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'local-' + Date.now() + '-' + Math.random().toString(16).slice(2);
@@ -466,7 +467,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
                 pushSnackbar({
                   kind: 'roll',
                   author: latestRoll.author,
-                  text: `a obtenu ${latestRoll.total} · ${latestRoll.formula}`,
+                  roll: latestRoll,
                   avatar: latestRoll.avatar,
                   color: latestRoll.color,
                 });
@@ -622,6 +623,12 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     await refreshCharacterTemplates();
     notify('Templates de la campagne mis à jour.', 'success');
   }, [roomId, refreshCharacterTemplates, notify]);
+
+  const saveDiceSystems = useCallback(async (systems: unknown[]) => {
+    const updated = await setRoomDiceSystems(roomId, systems);
+    setRoom((current) => current ? { ...current, diceSystems: updated } : current);
+    notify('Systèmes de dés mis à jour.', 'success');
+  }, [roomId, notify]);
 
   const remember = useCallback(() => {
     const current = roomRef.current;
@@ -929,7 +936,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
           pushSnackbar({
             kind: 'roll',
             author: diceRoll.author,
-            text: `a obtenu ${diceRoll.total} · ${diceRoll.formula}`,
+            roll: diceRoll,
             avatar: diceRoll.avatar,
             color: diceRoll.color,
           });
@@ -1420,6 +1427,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         onInvite={() => setModal('invite')}
         onManageMembers={isGm ? openMembersManagement : undefined}
         onManageTemplates={isGm ? openTemplatesManagement : undefined}
+        onManageDiceSystems={isGm ? () => setModal('dice-systems') : undefined}
         onManageTheme={isGm ? () => setModal('theme') : undefined}
         onSaveNote={saveNote} onDeleteNote={deleteNote} onCreateNote={createNote}
         activeCard={activeCard} cardNote={activeCardNote} onPatchCard={patchCardData} onDeleteCard={(id) => deleteElements([id])}
@@ -1465,6 +1473,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       onSave={saveTemplatesManagement}
     />}
     {modal === 'theme' && <ThemeModal room={room} onClose={() => setModal(null)} onSelect={changeTheme} onSaveCustom={saveThemeCustom} />}
+    {modal === 'dice-systems' && <DiceSystemsModal systems={room.diceSystems || []} onClose={() => setModal(null)} onSave={saveDiceSystems} />}
     {modal === 'character-create' && <CharacterCreateModal templates={characterTemplates} loading={characterTemplatesLoading} loadError={characterTemplatesError} onRetry={refreshCharacterTemplates} onClose={() => setModal(null)} onCreate={createCharacter} />}
     {modal === 'character' && activeCharacter && <CharacterModal
       character={activeCharacter}

@@ -9,6 +9,7 @@ import { contrastTextColor, DICE_COLORS, GM_DICE_COLOR } from '../diceColors';
 import { clampPanelRect, loadPanelLayouts, movePanelRect, resizePanelRect, savePanelLayouts, type PanelId, type PanelLayoutMap, type PanelRect } from '../panelLayout';
 import { shortcutForPanel, visiblePanelShortcuts } from '../panelShortcuts';
 import { deduplicatePresence, presenceAccountKey } from '../presence';
+import RollResult from './RollResult';
 import ScenePanel from './ScenePanel';
 import JournalPanel from './JournalPanel';
 import CardPanel from './CardPanel';
@@ -54,6 +55,8 @@ interface GameRailProps {
   onManageTemplates?: () => void;
   /** MJ : ouvre le sélecteur de thème graphique de la campagne. */
   onManageTheme?: () => void;
+  /** MJ : ouvre la gestion des systèmes de dés de la campagne. */
+  onManageDiceSystems?: () => void;
   onSaveNote: (note: NotePayload) => void;
   onDeleteNote: (id: string) => void;
   onCreateNote: () => Promise<JournalNote>;
@@ -91,30 +94,6 @@ interface GameRailProps {
 
 const dice = [4, 6, 8, 10, 12, 20, 100];
 const time = (value: string) => new Date(value).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-
-function rollDetail(roll: DiceRoll): string {
-  if (roll.groups?.length) {
-    const parts = roll.groups.map((group, index) => {
-      const sign = group.sign < 0 ? '− ' : index > 0 ? '+ ' : '';
-      // Suffixes rappelés dans le détail ; les résultats bruts restent tous visibles.
-      const explosive = group.explosive === 'once' ? 'e' : group.explosive === 'repeat' ? 'E' : '';
-      const operation = group.operator && group.operand !== undefined ? `${group.operator}${group.operand}` : '';
-      const base = `${sign}${group.count}d${group.sides}${explosive}${operation} [${group.results.join(', ')}]`;
-      if (group.operator === 'g' || group.operator === 'l') {
-        const kept = group.keptResults ?? [];
-        return `${base} → ${kept.length === 1 ? 'conservé' : 'conservés'} [${kept.join(', ')}]`;
-      }
-      if (group.operator === '>' || group.operator === '<') {
-        const matched = group.matchedResults ?? [];
-        return `${base} → ${matched.length} réussite${matched.length > 1 ? 's' : ''}${matched.length ? ` [${matched.join(', ')}]` : ''}`;
-      }
-      return base;
-    });
-    if (roll.modifier) parts.push(`${roll.modifier > 0 ? '+ ' : '− '}${Math.abs(roll.modifier)}`);
-    return parts.join(' ');
-  }
-  return `[${roll.results.join(', ')}]${roll.modifier ? ` ${roll.modifier > 0 ? '+' : ''}${roll.modifier}` : ''}`;
-}
 
 const tabIcons: Record<RailPanel, LucideIcon> = {
   chat: MessageSquare,
@@ -169,15 +148,25 @@ function DicePanel({ room, onRoll }: { room: RoomState; onRoll: (formula: string
   const lastRoll = recentRolls[0];
   const previousRolls = recentRolls.slice(1, 5);
   const submitRoll = (event?: FormEvent) => { event?.preventDefault(); if (formula.trim()) onRoll(formula.trim()); };
-  const renderRollRow = (roll: DiceRoll) => <div className="roll-history-row" key={roll.id}><img src={roll.avatar} alt="" /><div><strong>{roll.author}</strong><span>{roll.formula}</span></div><b>{roll.total}</b></div>;
+  // Chaque ligne (jets récents comme historique) reprend exactement la
+  // présentation du « dernier jet » : carte avec en-tête (auteur, heure) puis
+  // résultat en gros à gauche, formule, détail et badges de drapeaux.
+  const renderRollRow = (roll: DiceRoll) => <div className="last-roll roll-history-card" key={roll.id}>
+    <div className="last-roll-top">
+      <span className="roll-history-author">{roll.avatar ? <img src={roll.avatar} alt="" /> : null}{roll.author}</span>
+      <span>{time(roll.createdAt)}</span>
+    </div>
+    <RollResult roll={roll} />
+  </div>;
   return <div className="right-panel-scroll">
     <section className="panel-section dice-section">
       <div className="panel-heading"><span><Dices size={14} /> LANCEUR DE DÉS</span><button className={`icon-button tiny ${showHistory ? 'active' : ''}`} title="Historique des jets" onClick={() => setShowHistory(!showHistory)}><History size={15} /></button></div>
       <div className="dice-quick-grid">{dice.map((value) => <button key={value} onClick={() => { setFormula(`1d${value}`); onRoll(`1d${value}`); }} className={value === 20 ? 'd20' : ''}><span className={`die-shape die-${value}`}>{value === 20 ? '⬡' : value === 100 ? '⬢' : '◇'}</span><span>d{value}</span></button>)}</div>
+      {(room.diceSystems?.length ?? 0) > 0 && <div className="dice-form-hint">Systèmes : {room.diceSystems.map((system) => <button key={system.id} type="button" onClick={() => { setFormula(system.id); onRoll(system.id); }} title={system.label}>{system.id}</button>)}</div>}
       <form className="dice-form" onSubmit={submitRoll}><input value={formula} onChange={(event) => setFormula(event.target.value)} aria-label="Formule de dés" spellCheck={false} /><button type="submit" className="roll-button"><Dices size={16} />Lancer</button></form>
       <div className="dice-form-hint">Ex. <button type="button" onClick={() => setFormula('2d6 + 3')}>2d6 + 3</button> · <button type="button" onClick={() => setFormula('1d20 + 5')}>1d20 + 5</button> · <button type="button" onClick={() => setFormula('1d10 + 1d8')}>1d10 + 1d8</button> · <button type="button" onClick={() => setFormula('1d6e')} title="Dé explosif : sur un maximum, une relance ajoutée">1d6e</button> · <button type="button" onClick={() => setFormula('1d6E')} title="Explosif à répétition : relance tant que le maximum sort">1d6E</button></div>
       <div className="dice-form-hint">Conservation / comptage : <button type="button" onClick={() => setFormula('3d10g1')} title="Lancer 3d10 et conserver le meilleur dé">3d10g1</button> · <button type="button" onClick={() => setFormula('3d10l2')} title="Lancer 3d10 et conserver les 2 moins bons dés">3d10l2</button> · <button type="button" onClick={() => setFormula('3d10>7')} title="Compter les dés strictement supérieurs à 7">{'3d10>7'}</button> · <button type="button" onClick={() => setFormula('3d10<6')} title="Compter les dés strictement inférieurs à 6">{'3d10<6'}</button></div>
-      {lastRoll && !showHistory && <div className="last-roll" key={lastRoll.id}><div className="last-roll-top"><span>DERNIER JET</span><span>{lastRoll.author}</span></div><div className="last-roll-result"><strong>{lastRoll.total}</strong><div><span>{lastRoll.formula}</span><small>{rollDetail(lastRoll)}</small></div><Sparkles size={17} /></div></div>}
+      {lastRoll && !showHistory && <div className="last-roll" key={lastRoll.id}><div className="last-roll-top"><span>DERNIER JET</span><span>{lastRoll.author}</span></div><RollResult roll={lastRoll} trailing={<Sparkles size={17} />} /></div>}
       {!showHistory && previousRolls.length > 0 && <div className="roll-history roll-history-recent">{previousRolls.map(renderRollRow)}</div>}
       {showHistory && <div className="roll-history">{recentRolls.slice(0, 12).map(renderRollRow)}{room.rolls.length === 0 && <p className="empty-copy">Aucun jet pour le moment.</p>}</div>}
     </section>
@@ -194,7 +183,7 @@ function CharactersPanel({ room, onOpenCharacter, onCreateCharacter }: { room: R
   </div>;
 }
 
-function PlayersPanel({ presence, self, user, isGm, onInvite, onManageMembers, onManageTemplates, onManageTheme, onDiceColor }: { presence: Presence[]; self: Presence | null; user: User; isGm: boolean; onInvite: () => void; onManageMembers?: () => void; onManageTemplates?: () => void; onManageTheme?: () => void; onDiceColor: (targetUserId: string | null, color: string) => void }) {
+function PlayersPanel({ presence, self, user, isGm, onInvite, onManageMembers, onManageTemplates, onManageTheme, onManageDiceSystems, onDiceColor }: { presence: Presence[]; self: Presence | null; user: User; isGm: boolean; onInvite: () => void; onManageMembers?: () => void; onManageTemplates?: () => void; onManageTheme?: () => void; onManageDiceSystems?: () => void; onDiceColor: (targetUserId: string | null, color: string) => void }) {
   const [pickerId, setPickerId] = useState<string | null>(null);
   return <div className="right-panel-scroll">
     <section className="panel-section">
@@ -234,16 +223,17 @@ function PlayersPanel({ presence, self, user, isGm, onInvite, onManageMembers, o
         {presence.length === 0 && <p className="empty-copy">Personne d'autre n'est connecté pour le moment.</p>}
       </div>
       <button className="primary-button players-invite" onClick={onInvite}><UserPlus size={15} />Inviter des joueurs</button>
-      {isGm && (onManageMembers || onManageTemplates || onManageTheme) && <div className="players-mj-actions">
+      {isGm && (onManageMembers || onManageTemplates || onManageTheme || onManageDiceSystems) && <div className="players-mj-actions">
         {onManageMembers && <button className="secondary-button compact" onClick={onManageMembers}><Users size={14} />Gérer les accès</button>}
         {onManageTemplates && <button className="secondary-button compact" onClick={onManageTemplates}><FileJson size={14} />Gérer les templates</button>}
+        {onManageDiceSystems && <button className="secondary-button compact" onClick={onManageDiceSystems}><Dices size={14} />Systèmes de dés</button>}
         {onManageTheme && <button className="secondary-button compact" onClick={onManageTheme}><Palette size={14} />Thème graphique</button>}
       </div>}
     </section>
   </div>;
 }
 
-export default function GameRail({ room, user, presence, self, unreadRolls, unreadMessages, activePanel, openPanels, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, onInvite, onManageMembers, onManageTemplates, onManageTheme, onSaveNote, onDeleteNote, onCreateNote, activeCard, cardNote, onPatchCard, onDeleteCard, selectedNoteId, onSelectNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onDeleteScene, onSceneSettings, onSearch, onExit, onAdmin, musicVolume, onMusicVolume, audioBlocked, onEnableAudio, onUploadMusic, onPlayMusic, onStopMusic, onRenameMusic, onDeleteMusic, onRunMacro }: GameRailProps) {
+export default function GameRail({ room, user, presence, self, unreadRolls, unreadMessages, activePanel, openPanels, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, onInvite, onManageMembers, onManageTemplates, onManageTheme, onManageDiceSystems, onSaveNote, onDeleteNote, onCreateNote, activeCard, cardNote, onPatchCard, onDeleteCard, selectedNoteId, onSelectNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onDeleteScene, onSceneSettings, onSearch, onExit, onAdmin, musicVolume, onMusicVolume, audioBlocked, onEnableAudio, onUploadMusic, onPlayMusic, onStopMusic, onRenameMusic, onDeleteMusic, onRunMacro }: GameRailProps) {
   // Boutons du rail : uniquement les panels à raccourci visibles pour ce rôle
   // (Macro est réservé au MJ). Le panel Carte n'a pas de bouton — il s'ouvre
   // uniquement en cliquant une carte du tableau.
@@ -410,7 +400,7 @@ export default function GameRail({ room, user, presence, self, unreadRolls, unre
           {tab.id === 'journal' && <JournalPanel roomId={room.id} notes={room.notes ?? []} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onCreateNote={onCreateNote} onSave={onSaveNote} onDelete={onDeleteNote} selectedNoteId={selectedNoteId} onSelectNote={onSelectNote} onNotify={onNotify} />}
           {tab.id === 'card' && <CardPanel key={activeCard?.id ?? 'no-card'} roomId={room.id} card={activeCard} note={cardNote} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onSaveProjection={onSaveNote} onPatchCard={onPatchCard} onDeleteCard={onDeleteCard} onNotify={onNotify} />}
           {tab.id === 'scenes' && <ScenePanel room={room} user={user} presence={visiblePresence} onJoinScene={onJoinScene} onCreateScene={onCreateScene} onEditScene={onEditScene} onActivateScene={onActivateScene} onDeleteScene={onDeleteScene} onSceneSettings={onSceneSettings} />}
-          {tab.id === 'players' && <PlayersPanel presence={visiblePresence} self={self} user={user} isGm={room.isGm} onInvite={onInvite} onManageMembers={onManageMembers} onManageTemplates={onManageTemplates} onManageTheme={onManageTheme} onDiceColor={onDiceColor} />}
+          {tab.id === 'players' && <PlayersPanel presence={visiblePresence} self={self} user={user} isGm={room.isGm} onInvite={onInvite} onManageMembers={onManageMembers} onManageTemplates={onManageTemplates} onManageTheme={onManageTheme} onManageDiceSystems={onManageDiceSystems} onDiceColor={onDiceColor} />}
           {tab.id === 'music' && <MusicPanel room={room} user={user} volume={musicVolume} onVolumeChange={onMusicVolume} audioBlocked={audioBlocked} onEnableAudio={onEnableAudio} onUpload={onUploadMusic} onPlay={onPlayMusic} onStop={onStopMusic} onRename={onRenameMusic} onDelete={onDeleteMusic} onNotify={onNotify} />}
           {tab.id === 'macro' && <MacroPanel userId={user.id} onRun={onRunMacro} onNotify={onNotify} />}
         </div>

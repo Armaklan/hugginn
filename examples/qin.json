@@ -1,0 +1,206 @@
+{
+  "format": "hugginn.character-sheet",
+  "version": 1,
+  "id": "qin",
+  "name": "Qin — Les Royaumes Combattants",
+  "description": "Fiche pour Qin : Les Royaumes Combattants (wu xia pian). Couvre le système complet : les 5 Aspects (Métal, Eau, Terre, Bois, Feu, notés 1 à 5), les caractéristiques dérivées calculées automatiquement (Corps, Esprit, Équilibre, Résistance, Défense passive, Souffle vital selon la table officielle, Chi = base selon l'Équilibre × multiplicateur Chi réglable pour représenter simplement l'influence des talents), les Talents (0 à 6) avec jet de test par ligne, les armes et l'armure, le Chi et le Souffle vital en ressources, et les blessures en états (malus cumulables). Le système de dés « dQin » déclaré ci-dessous rejoint automatiquement la campagne quand ce template y est associé : 2d10 à faces 0-9 (Yin noir, Yang blanc), résultat = différence absolue, doubles = réussite critique, double 0 = maladresse. Un test vaut Aspect + Talent + différence du jet (+ malus), à comparer au seuil de difficulté : 3 immanquable, 5 facile, 7 moyen, 9 difficile, 11 très difficile, 13 héroïque, 15 légendaire.",
+  "authors": ["Communauté Hugginn"],
+  "summary": {
+    "name": "nom",
+    "subtitle": "concept",
+    "hitPoints": "souffle",
+    "resources": ["souffle", "chi"]
+  },
+  "diceSystems": [
+    {
+      "id": "dQin",
+      "label": "Qin — Yin/Yang",
+      "dice": [
+        { "role": "yin", "count": 1, "sides": 10, "min": 0, "color": "#000000", "label": "Yin" },
+        { "role": "yang", "count": 1, "sides": 10, "min": 0, "color": "#ffffff", "label": "Yang" }
+      ],
+      "result": "abs(yin - yang)",
+      "flags": [
+        { "id": "critique", "label": "Réussite critique", "when": "(yin == yang) * (yin > 0)" },
+        { "id": "maladresse", "label": "Maladresse", "when": "(yin == yang) * (yin == 0)" },
+        { "id": "yin-dominant", "label": "Yin dominant", "when": "yin > yang" },
+        { "id": "yang-dominant", "label": "Yang dominant", "when": "yang > yin" }
+      ]
+    }
+  ],
+  "sections": [
+    {
+      "id": "identite",
+      "title": "Identité",
+      "tab": "Personnage",
+      "columns": 2,
+      "elements": [
+        { "id": "nom", "label": "Nom", "type": "text", "default": "" },
+        { "id": "concept", "label": "Concept", "type": "text", "default": "", "description": "Ex. : sabreur errant, magistrate intègre, moine Shaolin…" },
+        { "id": "ecole", "label": "École / Style", "type": "text", "default": "" },
+        { "id": "royaume", "label": "Royaume d'origine", "type": "text", "default": "" },
+        { "id": "renommee", "label": "Renommée", "type": "number", "default": 0, "min": 0, "integer": true }
+      ]
+    },
+    {
+      "id": "aspects",
+      "title": "Aspects (1 à 5)",
+      "tab": "Personnage",
+      "columns": 5,
+      "elements": [
+        { "id": "metal", "label": "Métal (yin)", "type": "number", "default": 2, "min": 1, "max": 5, "integer": true, "description": "Combativité, force physique, constitution.", "roll": "dQin+{metal}+{malus}" },
+        { "id": "eau", "label": "Eau (yin)", "type": "number", "default": 2, "min": 1, "max": 5, "integer": true, "description": "Agilité, rapidité, souplesse.", "roll": "dQin+{eau}+{malus}" },
+        { "id": "terre", "label": "Terre (équilibre)", "type": "number", "default": 2, "min": 1, "max": 5, "integer": true, "description": "Volonté, force intérieure, sixième sens, capacité mystique.", "roll": "dQin+{terre}+{malus}" },
+        { "id": "bois", "label": "Bois (yang)", "type": "number", "default": 2, "min": 1, "max": 5, "integer": true, "description": "Intelligence, astuce, mémoire, concentration.", "roll": "dQin+{bois}+{malus}" },
+        { "id": "feu", "label": "Feu (yang)", "type": "number", "default": 2, "min": 1, "max": 5, "integer": true, "description": "Charisme, intuition, inspiration artistique.", "roll": "dQin+{feu}+{malus}" }
+      ]
+    },
+    {
+      "id": "derivees",
+      "title": "Caractéristiques dérivées",
+      "tab": "Personnage",
+      "columns": 3,
+      "elements": [
+        { "id": "corps", "label": "Corps (Métal + Eau)", "type": "computed", "formula": "metal + eau" },
+        { "id": "esprit", "label": "Esprit (Bois + Feu)", "type": "computed", "formula": "bois + feu" },
+        { "id": "equilibre", "label": "Équilibre |Corps − Esprit|", "type": "computed", "formula": "abs(corps - esprit)", "description": "Plus l'Équilibre est faible, plus le Chi et le Souffle vital sont élevés." },
+        { "id": "resistance", "label": "Résistance (Métal + Terre)", "type": "computed", "formula": "metal + terre" },
+        { "id": "defense", "label": "Défense passive (Eau + Bois + 2)", "type": "computed", "formula": "eau + bois + 2" },
+        { "id": "malus", "label": "Malus général", "type": "number", "default": 0, "integer": true, "description": "Appliqué à tous les tests. Les états Blessure / Épuisé l'alimentent automatiquement ; vous pouvez aussi le saisir à la main." }
+      ]
+    },
+    {
+      "id": "ressources",
+      "title": "Ressources",
+      "tab": "Personnage",
+      "columns": 2,
+      "elements": [
+        { "id": "souffle", "label": "Souffle vital (cases de santé)", "type": "resource", "max": { "formula": "if(equilibre==0,15,if(equilibre<=2,17,if(equilibre<=5,13,11)))+2*if(resistance<=2,0,if(resistance<=4,1,if(resistance<=7,2,if(resistance<=9,3,4))))" }, "starts": "full", "color": "#d47b6d", "description": "Table officielle Équilibre × Résistance. À répartir en 5 niveaux : normal, contusion, blessure légère (−1), grave (−3), fatale (−5) — utilisez les états correspondants." },
+        { "id": "chi", "label": "Chi", "type": "resource", "max": { "formula": "if(equilibre==0,4,if(equilibre<=2,3,if(equilibre<=5,2,1)))*chi_multiplicateur" }, "starts": "full", "color": "#5b8dd9", "description": "Maximum = base selon l'Équilibre (0 → 4, 1-2 → 3, 3-5 → 2, 6-8 → 1) × multiplicateur Chi. Dépensé pour les Taos et manœuvres." },
+        { "id": "chi_multiplicateur", "label": "Multiplicateur Chi", "type": "number", "default": 1, "min": 0, "description": "Influence le maximum de Chi (base × multiplicateur). Règle simplifiée de l'influence des talents : 1 = base seule ; montez-le selon votre plus haut niveau de talent (ex. 1,5 ou 2 pour un grand maître). Décimales acceptées." }
+      ]
+    },
+    {
+      "id": "talents",
+      "title": "Talents (0 à 6)",
+      "tab": "Talents",
+      "columns": 1,
+      "elements": [
+        {
+          "id": "talents",
+          "label": "Talents",
+          "type": "table",
+          "maxRows": 20,
+          "roll": { "label": "Tester", "expression": "dQin+{talent_aspect}+{talent_niveau}+{malus}" },
+          "columns": [
+            { "id": "talent_nom", "label": "Talent", "type": "text" },
+            { "id": "talent_aspect", "label": "Aspect", "type": "select", "optionsFrom": "aspects" },
+            { "id": "talent_niveau", "label": "Niveau (0-6)", "type": "number", "default": 1, "min": 0, "max": 6, "integer": true },
+            { "id": "talent_desc", "label": "Manœuvres / précisions", "type": "text", "detail": true }
+          ],
+          "default": [
+            { "talent_nom": "Daoshù (sabre)", "talent_aspect": "metal", "talent_niveau": 3, "talent_desc": "Manœuvres : feinte, double parade, harcèlement." },
+            { "talent_nom": "Acrobatie", "talent_aspect": "eau", "talent_niveau": 2, "talent_desc": "Toits, perches de bambou, chutes maîtrisées." },
+            { "talent_nom": "Médecine", "talent_aspect": "bois", "talent_niveau": 1, "talent_desc": "Soigner les blessures entre deux combats." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "taos",
+      "title": "Taos & manœuvres",
+      "tab": "Talents",
+      "columns": 1,
+      "elements": [
+        {
+          "id": "taos",
+          "label": "Taos & manœuvres",
+          "type": "table",
+          "maxRows": 20,
+          "columns": [
+            { "id": "tao_nom", "label": "Nom", "type": "text" },
+            { "id": "tao_cout", "label": "Coût en Chi", "type": "number", "default": 1, "min": 0, "integer": true },
+            { "id": "tao_desc", "label": "Effet / conditions", "type": "text", "detail": true }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "armes",
+      "title": "Armes",
+      "tab": "Équipement",
+      "columns": 1,
+      "elements": [
+        {
+          "id": "armes",
+          "label": "Armes",
+          "type": "table",
+          "maxRows": 12,
+          "roll": { "label": "Attaquer", "expression": "dQin+{arme_aspect}+{arme_talent}+{malus}" },
+          "columns": [
+            { "id": "arme_nom", "label": "Arme", "type": "text" },
+            { "id": "arme_aspect", "label": "Aspect", "type": "select", "optionsFrom": "aspects" },
+            { "id": "arme_talent", "label": "Talent (0-6)", "type": "number", "default": 1, "min": 0, "max": 6, "integer": true },
+            { "id": "arme_degats", "label": "Dégâts", "type": "number", "default": 1, "min": 0, "integer": true },
+            { "id": "arme_desc", "label": "Description", "type": "text", "detail": true }
+          ],
+          "default": [
+            { "arme_nom": "Sabre (daoshù)", "arme_aspect": "metal", "arme_talent": 3, "arme_degats": 3, "arme_desc": "Dégâts réduits par la protection de l'armure adverse." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "armure",
+      "title": "Armure",
+      "tab": "Équipement",
+      "columns": 2,
+      "elements": [
+        { "id": "armure_nom", "label": "Armure", "type": "text", "default": "", "description": "Ex. : cuir léger, lamelles…" },
+        { "id": "armure_protection", "label": "Protection", "type": "number", "default": 0, "min": 0, "integer": true, "description": "Réduit les dégâts subis (ex. : cuir léger = 3)." }
+      ]
+    },
+    {
+      "id": "notes",
+      "title": "Notes",
+      "tab": "Notes",
+      "elements": [
+        { "id": "notes", "label": "Notes de jeu", "type": "longtext", "wide": true, "default": "" }
+      ]
+    },
+    {
+      "id": "mj",
+      "title": "Notes MJ",
+      "tab": "Notes",
+      "gmOnly": true,
+      "elements": [
+        { "id": "mj_notes", "label": "Notes réservées au MJ", "type": "longtext", "wide": true, "default": "" }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "id": "jet_yin_yang",
+      "label": "Jet Yin/Yang",
+      "description": "Jet brut dQin : différence absolue entre le Yin (noir) et le Yang (blanc), faces 0-9. Doubles = réussite critique, double 0 = maladresse.",
+      "expression": "dQin"
+    },
+    {
+      "id": "test_talent",
+      "label": "Test de talent",
+      "description": "Aspect + Talent + différence Yin/Yang + malus, à comparer au seuil de difficulté : 3 immanquable, 5 facile, 7 moyen, 9 difficile, 11 très difficile, 13 héroïque, 15 légendaire. En opposition, le total le plus haut l'emporte.",
+      "expression": "dQin+{aspect}+{talent}+{modificateur}+{malus}",
+      "params": [
+        { "id": "aspect", "label": "Aspect", "type": "select", "optionsFrom": "aspects" },
+        { "id": "talent", "label": "Niveau de talent (0-6)", "type": "number", "default": 0, "min": 0, "max": 6, "integer": true },
+        { "id": "modificateur", "label": "Modificateur libre", "type": "number", "default": 0, "integer": true }
+      ]
+    }
+  ],
+  "states": [
+    { "id": "blessure_legere", "label": "Blessure légère", "description": "Malus de −1 à tous les tests.", "modifiers": [{ "target": "malus", "delta": -1 }] },
+    { "id": "blessure_grave", "label": "Blessure grave", "description": "Malus de −3 à tous les tests.", "modifiers": [{ "target": "malus", "delta": -3 }] },
+    { "id": "blessure_fatale", "label": "Blessure fatale", "description": "Malus de −5 à tous les tests.", "modifiers": [{ "target": "malus", "delta": -5 }] },
+    { "id": "epuise", "label": "Épuisé", "description": "Malus de −2 à tous les tests (fatigue, jeûne, manque de sommeil). Cumulable avec les blessures.", "modifiers": [{ "target": "malus", "delta": -2 }] }
+  ]
+}

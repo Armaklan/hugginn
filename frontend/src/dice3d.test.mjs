@@ -180,3 +180,41 @@ test('contrastTextColor choisit un texte lisible selon la luminosité', () => {
   assert.equal(contrastTextColor('#5b8dd9'), '#ffffff');
   assert.equal(contrastTextColor('invalide'), '#ffffff');
 });
+
+test('describeRollDice propage la couleur imposée de chaque groupe à ses dés', () => {
+  const roll = {
+    groups: [
+      { count: 1, sides: 10, sign: 1, results: [7], color: '#000000' },
+      { count: 1, sides: 10, sign: 1, results: [3], color: '#ffffff' },
+      { count: 2, sides: 6, sign: 1, results: [4, 5] },
+    ],
+  };
+  const { dice } = describeRollDice(roll);
+  assert.deepEqual(dice.map((die) => die.color), ['#000000', '#ffffff', undefined, undefined]);
+  // Un d100 coloré propage aussi sa couleur aux deux d10 dérivés.
+  const percentile = describeRollDice({ groups: [{ count: 1, sides: 100, sign: 1, results: [47], color: '#123456' }] });
+  assert.deepEqual(percentile.dice.map((die) => die.color), ['#123456', '#123456']);
+});
+
+test('describeRollDice anime les dés à faces 0..N-1 (zeroBased) : le 0 vaut 0', () => {
+  const roll = (results) => ({
+    groups: [
+      { count: 1, sides: 10, sign: 1, results: [results[0]], zeroBased: true, color: '#000000', role: 'yin' },
+      { count: 1, sides: 10, sign: 1, results: [results[1]], zeroBased: true, color: '#ffffff', role: 'yang' },
+    ],
+  });
+  // Résultat 0 : la face 10 du d10 porte le libellé « 0 ».
+  const doubleZero = describeRollDice(roll([0, 0])).dice;
+  assert.deepEqual(doubleZero.map((die) => [die.value, die.label, die.zeroBased]), [[10, '0', true], [10, '0', true]]);
+  // Résultats 1..9 : la face porte la valeur, le libellé reste la valeur brute.
+  const mixte = describeRollDice(roll([0, 5])).dice;
+  assert.deepEqual(mixte.map((die) => [die.value, die.label]), [[10, '0'], [5, '5']]);
+  // Chaque valeur extraite correspond à une face existante du d10.
+  const die = buildDie(10);
+  for (const spec of [...doubleZero, ...mixte]) {
+    assert.ok(die.faces.some((face) => face.value === spec.value), `face ${spec.value} existe`);
+  }
+  // Sans zeroBased, le comportement historique est préservé.
+  const classique = describeRollDice({ groups: [{ count: 1, sides: 10, sign: 1, results: [10] }] }).dice;
+  assert.deepEqual(classique.map((die) => [die.value, die.label, die.zeroBased]), [[10, '10', undefined]]);
+});

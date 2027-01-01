@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { DATA_DIR } from './store.js';
+import { DATA_DIR, syncTemplateDiceSystems } from './store.js';
 import { validateSheetSchema } from '../../shared/characterSheet.js';
 
 const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
@@ -348,6 +348,46 @@ export function getCampaignMember(campaignId, userId) {
   return listCampaignMembers(campaignId).find((user) => user.id === userId) || null;
 }
 
+// --- Systèmes de dés contribués par les templates associé---------------------
+// Un template de fiche peut déclarer des systèmes de dés (clé `diceSystems`
+// de son schéma) : ils sont copiés dans l'état de la salle de chaque campagne
+// qui lui est associé, et retirés quand l'association disparaît. La diffusion
+// temps réel est injectée par index.js pour éviter un cycle d'import.
+
+let campaignListener = null;
+export function setCampaignListener(listener) {
+  campaignListener = typeof listener === 'function' ? listener : null;
+}
+
+function notifyCampaign(campaignId) {
+  try { campaignListener?.(campaignId); } catch (error) { console.error('Diffusion campagne :', error.message); }
+}
+
+/** Systèmes de dés déclarés par les templates associés à une campagne. */
+function contributedDiceSystems(campaign) {
+  const contributed = [];
+  for (const templateId of campaign.templateIds || []) {
+    const template = state.templates.find((entry) => entry.id === templateId);
+    const systems = template?.schema?.diceSystems;
+    if (!Array.isArray(systems)) continue;
+    for (const system of systems) {
+      contributed.push({ system, templateId, templateName: String(template.name || '') });
+    }
+  }
+  return contributed;
+}
+
+/** Réconcilie les systèmes de dés de la salle avec les templates associés.
+ *  Best-effort : une salle illisible ne doit pas bloquer l'association. */
+function syncCampaignDiceSystems(campaign) {
+  try {
+    syncTemplateDiceSystems(campaign.id, contributedDiceSystems(campaign));
+    notifyCampaign(campaign.id);
+  } catch (error) {
+    console.error(`Synchronisation des systèmes de dés de ${campaign.id} :`, error.message);
+  }
+}
+
 export function setCampaignTemplates(campaignId, templateIds) {
   const campaign = getCampaign(campaignId);
   if (!campaign) { const error = new Error('Campagne introuvable'); error.status = 404; throw error; }
@@ -369,6 +409,7 @@ export function setCampaignTemplates(campaignId, templateIds) {
   }
   campaign.templateIds = ids;
   scheduleSave();
+  syncCampaignDiceSystems(campaign);
   return publicCampaign(campaign);
 }
 
@@ -656,16 +697,22 @@ export function updateTemplate(templateId, { name, schema }) {
   template.schema = normalized;
   template.updatedAt = new Date().toISOString();
   scheduleSave();
+  // Les systèmes de dés déclarés ont pu changer : resynchronise les campagnes.
+  for (const campaign of state.campaigns) {
+    if ((campaign.templateIds || []).includes(templateId)) syncCampaignDiceSystems(campaign);
+  }
   return { ...template, schema: JSON.parse(JSON.stringify(normalized)) };
 }
 
 export function deleteTemplate(templateId) {
   const exists = state.templates.some((t) => t.id === templateId);
   if (!exists) { const error = new Error('Template introuvable'); error.status = 404; throw error; }
+  const affected = state.campaigns.filter((campaign) => (campaign.templateIds || []).includes(templateId));
   state.templates = state.templates.filter((t) => t.id !== templateId);
   for (const campaign of state.campaigns) {
     campaign.templateIds = (campaign.templateIds || []).filter((id) => id !== templateId);
   }
   scheduleSave();
+  for (const campaign of affected) syncCampaignDiceSystems(campaign);
   return { id: templateId };
 }

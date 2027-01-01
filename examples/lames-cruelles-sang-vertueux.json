@@ -3,7 +3,7 @@
   "version": 1,
   "id": "lames-cruelles-sang-vertueux",
   "name": "Lames cruelles, Sang vertueux",
-  "description": "Fiche communautaire non officielle pour Lames cruelles, Sang vertueux (Righteous Blood, Ruthless Blades), d’après l’aperçu officiel Osprey et la présentation francophone de Barbu Inc. Les rangs d’arts martiaux et de compétences indiquent le nombre de d10 à lancer ; à la création, ils sont généralement limités à 3. Les TN de défense sont calculées comme 5 + rang + modificateur. Les blessures restantes ont un maximum de 3 aux niveaux 1–3, 4 au niveau 4 et 5 à partir du niveau 7. Les boutons des arts et compétences utilisent {rang}d10g1 pour les rangs ≥ 1 ; les armes utilisent l’art martial choisi. À rang 0 ou si des malus ramènent le réservoir à 0d10, utiliser l’action « Test à 0 / malus à 0 » (2d10l1) : les réservoirs vides sont refusés. L’action « Réservoir manuel » couvre les bonus et malus. Les techniques, contres, excentricités et équipements sont à recopier depuis le livret.",
+  "description": "Fiche communautaire non officielle pour Lames cruelles, Sang vertueux (Righteous Blood, Ruthless Blades).",
   "authors": ["Communauté Hugginn"],
   "summary": {
     "name": "name",
