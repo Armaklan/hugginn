@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
-    "build": "node --check ../shared/formula.js && node --check ../shared/characterSheet.js && node --check ../shared/linkGeometry.js && node --check src/index.js && node --check src/store.js && node --check src/seed.js && node --check src/geometry.js && node --check src/auth.js && node --check src/authRoutes.js && node --check src/roomModel.js && node --check src/journalCollab.js && node --check src/uploads.js",
+    "build": "node --check ../shared/formula.js && node --check ../shared/characterSheet.js && node --check ../shared/linkGeometry.js && node --check ../shared/themes.js && node --check src/index.js && node --check src/store.js && node --check src/seed.js && node --check src/geometry.js && node --check src/auth.js && node --check src/authRoutes.js && node --check src/roomModel.js && node --check src/journalCollab.js && node --check src/uploads.js",
     "test": "node --test src/*.test.js"
   },
   "dependencies": {

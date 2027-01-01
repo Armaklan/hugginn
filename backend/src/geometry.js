@@ -4,6 +4,16 @@ export const BOARD_PADDING = 80;
 
 const finite = (value, fallback) => typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 
+/** Couleur de fond de scène : '' suit la couleur du thème actif, sinon un hex
+ *  #rgb ou #rrggbb. Retourne null si la valeur fournie est invalide. */
+export function normalizeBackgroundColor(value) {
+  if (value === undefined || value === null || value === '') return '';
+  if (typeof value !== 'string') return null;
+  const cleaned = value.trim().toLowerCase();
+  if (/^#[0-9a-f]{3}$/.test(cleaned) || /^#[0-9a-f]{6}$/.test(cleaned)) return cleaned;
+  return null;
+}
+
 export function normalizeBoard(board = {}) {
   const width = Math.max(1, finite(board.width, 1600));
   const height = Math.max(1, finite(board.height, 1000));
@@ -13,10 +23,14 @@ export function normalizeBoard(board = {}) {
   const minY = finite(stored.minY, fallback.minY);
   const maxX = finite(stored.maxX, fallback.maxX);
   const maxY = finite(stored.maxY, fallback.maxY);
+  // Une couleur de fond absente ou invalide retombe sur le thème (''), comme
+  // les salles historiques qui n'avaient pas ce champ.
+  const backgroundColor = normalizeBackgroundColor(board.backgroundColor) ?? '';
   return {
     ...board,
     width,
     height,
+    backgroundColor,
     bounds: {
       minX: Math.min(minX, maxX - 1),
       minY: Math.min(minY, maxY - 1),

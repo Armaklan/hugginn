@@ -1,0 +1,18 @@
+/* Sélecteur de thème graphique (modale MJ). Les couleurs utilisent les
+   variables du thème actif, comme le reste de l'interface. */
+
+.theme-modal-body{padding:18px 23px 23px}
+.theme-modal-hint{margin:0 0 14px;color:var(--text-faint);font-size:11px;line-height:1.5}
+.theme-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+.theme-card{display:flex;flex-direction:column;gap:9px;padding:10px;text-align:left;background:var(--panel);border:1px solid var(--line-soft);border-radius:10px;transition:.15s ease}
+.theme-card:hover{border-color:var(--line-strong);background:var(--panel-raised)}
+.theme-card.active{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 6px 18px color-mix(in srgb,var(--accent) 18%,transparent)}
+.theme-preview{position:relative;display:block;height:74px;border-radius:7px;border:1px solid var(--line-soft);overflow:hidden}
+.theme-preview-panel{position:absolute;inset:12px 14px;display:flex;flex-direction:column;gap:5px;padding:9px;border:1px solid;border-radius:6px}
+.theme-preview-line{display:block;width:70%;height:5px;border-radius:3px;opacity:.85}
+.theme-preview-line.short{width:45%;opacity:.5}
+.theme-preview-button{display:block;width:34px;height:10px;margin-top:auto;border-radius:3px}
+.theme-preview-check{position:absolute;top:5px;right:5px;display:grid;place-items:center;width:20px;height:20px;color:#fff;background:var(--accent);border-radius:50%}
+.theme-card-copy{display:flex;flex-direction:column;gap:3px}
+.theme-card-copy strong{font-size:12px;font-weight:600}
+.theme-card-copy small{color:var(--text-faint);font-size:10px;line-height:1.45}

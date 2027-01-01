@@ -6,7 +6,7 @@ export function presenceAccountKey(player: Pick<Presence, 'id' | 'userId'>): str
 }
 
 /**
- * Une ligne par compte dans le panel Joueurs. La présence brute reste ailleurs
+ * Une ligne par compte dans le panel Paramètres. La présence brute reste ailleurs
  * par connexion pour conserver les curseurs et les canaux WebSocket distincts.
  * La connexion courante est préférée pour identifier correctement « (vous) ».
  */

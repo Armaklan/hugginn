@@ -1,4 +1,4 @@
-import type { AdminOverview, BoardElement, Campaign, Character, CharacterTemplate, ElementPatch, JournalNote, MusicPlayback, MusicTrack, RoomState, SceneSummary, SceneVisibility, User } from './types';
+import type { AdminOverview, BoardElement, Campaign, Character, CharacterTemplate, ElementPatch, JournalNote, MusicPlayback, MusicTrack, RoomState, SceneSummary, SceneVisibility, ThemeId, User } from './types';
 import { appendQueryParam, isApiResourceUrl } from './fileUrl';
 
 // import.meta.env est absent hors Vite (tests node / esbuild) : accès prudent.
@@ -193,6 +193,8 @@ export interface ScenePayload {
   name: string;
   chapter?: string;
   visibility: SceneVisibility;
+  /** Couleur de fond du tableau (hex #rrggbb) ; '' suit la couleur du thème. */
+  backgroundColor?: string;
 }
 
 export const createSceneRequest = (roomId: string, payload: ScenePayload) =>
@@ -216,6 +218,10 @@ export const deleteMusicTrackRequest = (roomId: string, trackId: string) =>
 /** Repli HTTP du message WebSocket music:playback. */
 export const setMusicPlaybackRequest = (roomId: string, trackId: string | null, playing: boolean) =>
   apiRequest<MusicPlayback>(`/api/rooms/${encodeURIComponent(roomId)}/music/playback`, { method: 'PUT', body: JSON.stringify({ trackId, playing }) });
+
+/** Repli HTTP du message WebSocket theme:set : applique un thème à la campagne (MJ). */
+export const setThemeRequest = (roomId: string, theme: ThemeId) =>
+  apiRequest<{ theme: ThemeId }>(`/api/rooms/${encodeURIComponent(roomId)}/theme`, { method: 'PUT', body: JSON.stringify({ theme }) });
 
 /**
  * Télécharge le contenu audio d'une piste (route binaire authentifiée) et

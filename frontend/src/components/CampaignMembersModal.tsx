@@ -14,7 +14,7 @@ interface CampaignMembersModalProps {
 
 /**
  * Modale de gestion des accès à la campagne, utilisable par le MJ depuis le
- * panel Joueurs. Coche les comptes autorisés à rejoindre la partie.
+ * panel Paramètres. Coche les comptes autorisés à rejoindre la partie.
  * Le serveur garantit que le MJ conserve toujours l'accès.
  */
 export default function CampaignMembersModal({ users, currentMemberIds, loading, onClose, onSave }: CampaignMembersModalProps) {

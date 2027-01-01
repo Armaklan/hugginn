@@ -2,17 +2,17 @@
 .dice-overlay{position:fixed;inset:0;z-index:35;overflow:hidden;pointer-events:none}
 .dice-overlay-above-modal{z-index:120}
 .dice-overlay canvas{display:block;width:100%!important;height:100%!important}
-.dice-overflow-badge{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);padding:4px 11px;color:#e7e3d8;background:#171a22d9;border:1px solid #3a3d49;border-radius:20px;font-size:10px;backdrop-filter:blur(6px);white-space:nowrap}
+.dice-overflow-badge{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);padding:4px 11px;color:#e7e3d8;background:color-mix(in srgb, var(--surface-bar) 85.1%, transparent);border:1px solid #3a3d49;border-radius:20px;font-size:10px;backdrop-filter:blur(6px);white-space:nowrap}
 
 /* --- Couleur de dés dans le panel Joueurs ---------------------------------- */
 .player-entry{display:flex;flex-direction:column;gap:6px}
 .dice-color-swatch{display:grid;place-items:center;flex:0 0 24px;width:24px;height:24px;padding:0;border:2px solid #ffffff2e;border-radius:7px;cursor:pointer;transition:.14s ease}
 .dice-color-swatch:hover:not(:disabled){transform:scale(1.12);border-color:#ffffff59}
 .dice-color-swatch:disabled{cursor:default;opacity:.9}
-.dice-color-options{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px;background:#171a22;border:1px solid #303440;border-radius:7px}
+.dice-color-options{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px;background:var(--surface-bar);border:1px solid var(--line-softer);border-radius:7px}
 .dice-color-option{width:22px;height:22px;padding:0;border:2px solid transparent;border-radius:6px;cursor:pointer;transition:.12s ease}
 .dice-color-option:hover{transform:scale(1.15)}
 .dice-color-option.active{border-color:#fff;box-shadow:0 0 0 2px #ffffff33}
-.dice-color-custom{position:relative;display:grid;place-items:center;width:22px;height:22px;overflow:hidden;border:1px dashed #6f7484;border-radius:6px;cursor:pointer;color:#8d91a0;font-size:13px;line-height:1}
-.dice-color-custom:hover{color:#e6e1f1;border-color:#9b7ed9}
+.dice-color-custom{position:relative;display:grid;place-items:center;width:22px;height:22px;overflow:hidden;border:1px dashed var(--text-dim);border-radius:6px;cursor:pointer;color:var(--text-mute);font-size:13px;line-height:1}
+.dice-color-custom:hover{color:var(--text-hover);border-color:var(--accent)}
 .dice-color-custom input{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;opacity:0;cursor:pointer}

@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
+import { normalizeBoard } from './geometry.js';
 
 const backendRoot = fileURLToPath(new URL('../', import.meta.url));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -181,4 +182,93 @@ test('navigation individuelle, activation collective et confidentialité des sc�
   const fallbackState = await playerFallback;
   assert.ok(!fallbackState.scenes.some((scene) => scene.id === dungeonId));
   assert.equal(fallbackState.activeSceneId, initialSceneId);
+});
+
+test('normalizeBoard normalise la couleur de fond (vide = couleur du thème)', () => {
+  assert.equal(normalizeBoard({}).backgroundColor, '');
+  assert.equal(normalizeBoard({ backgroundColor: '#AABBCC' }).backgroundColor, '#aabbcc');
+  assert.equal(normalizeBoard({ backgroundColor: '#abc' }).backgroundColor, '#abc');
+  assert.equal(normalizeBoard({ backgroundColor: '' }).backgroundColor, '');
+  assert.equal(normalizeBoard({ backgroundColor: 'red' }).backgroundColor, '');
+  assert.equal(normalizeBoard({ backgroundColor: 42 }).backgroundColor, '');
+  // Les autres champs du board sont préservés.
+  const board = normalizeBoard({ width: 800, height: 600, gridSize: 64, backgroundColor: '#123456' });
+  assert.equal(board.width, 800);
+  assert.equal(board.gridSize, 64);
+  assert.equal(board.backgroundColor, '#123456');
+});
+
+test('couleur de fond de scène : réservée au MJ, validée, repli thème', { timeout: 25000 }, async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hugginn-scene-bg-'));
+  const port = 46000 + Math.floor(Math.random() * 1000);
+  const child = spawn(process.execPath, ['src/index.js'], {
+    cwd: backendRoot,
+    env: { ...process.env, PORT: String(port), DATA_DIR: directory, ADMIN_LOGIN: 'admin', ADMIN_PASSWORD: 'secret' },
+    stdio: 'ignore',
+  });
+  let adminConnection;
+  let playerConnection;
+  t.after(async () => {
+    adminConnection?.ws.close(); playerConnection?.ws.close();
+    if (child.exitCode === null) { child.kill('SIGTERM'); await once(child, 'exit').catch(() => undefined); }
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  await waitForHealth(port);
+
+  const adminToken = await login(port, 'admin', 'secret');
+  const adminId = (await api(port, '/api/auth/me', { token: adminToken })).body.user.id;
+  const created = await api(port, '/api/admin/users', { method: 'POST', token: adminToken, body: { displayName: 'Joueur Test' } });
+  const playerToken = await login(port, created.body.user.login, created.body.generatedPassword);
+  await api(port, '/api/admin/campaigns', { method: 'POST', token: adminToken, body: { id: 'bgtest', name: 'Campagne Fond' } });
+  await api(port, '/api/admin/campaigns/bgtest/members', { method: 'PUT', token: adminToken, body: { userIds: [adminId, created.body.user.id] } });
+
+  adminConnection = await connect(port, 'bgtest', 'Admin', adminToken);
+  playerConnection = await connect(port, 'bgtest', 'Joueur', playerToken);
+  const sceneId = adminConnection.initial.state.sceneId;
+
+  // Valeur par défaut du board neuf, projetée aussi dans la liste des scènes.
+  const initial = await api(port, '/api/rooms/bgtest', { token: playerToken });
+  assert.equal(initial.body.board.backgroundColor, '#171b22');
+  assert.equal(initial.body.scenes[0].backgroundColor, '#171b22');
+
+  // Le MJ change la couleur via la configuration de scène (normalisée en minuscules).
+  const patched = await api(port, `/api/rooms/bgtest/scenes/${sceneId}`, { method: 'PATCH', token: adminToken, body: { backgroundColor: '#AABBCC' } });
+  assert.equal(patched.status, 200);
+  assert.equal(patched.body.backgroundColor, '#aabbcc');
+  const afterPatch = await api(port, '/api/rooms/bgtest', { token: playerToken });
+  assert.equal(afterPatch.body.board.backgroundColor, '#aabbcc');
+  assert.equal(afterPatch.body.scenes[0].backgroundColor, '#aabbcc');
+
+  // Couleur invalide refusée.
+  assert.equal((await api(port, `/api/rooms/bgtest/scenes/${sceneId}`, { method: 'PATCH', token: adminToken, body: { backgroundColor: 'rouge' } })).status, 400);
+
+  // Repli thème : '' est accepté et projeté.
+  const themed = await api(port, `/api/rooms/bgtest/scenes/${sceneId}`, { method: 'PATCH', token: adminToken, body: { backgroundColor: '' } });
+  assert.equal(themed.status, 200);
+  assert.equal(themed.body.backgroundColor, '');
+  assert.equal((await api(port, '/api/rooms/bgtest', { token: adminToken })).body.board.backgroundColor, '');
+
+  // Un joueur ne peut pas changer la couleur via la route de scène...
+  assert.equal((await api(port, `/api/rooms/bgtest/scenes/${sceneId}`, { method: 'PATCH', token: playerToken, body: { backgroundColor: '#000000' } })).status, 403);
+  // ...ni via la route board : le champ est ignoré pour les non-MJ, le reste collaboratif.
+  const playerBoard = await api(port, '/api/rooms/bgtest/board', { method: 'PUT', token: playerToken, body: { backgroundColor: '#000000', gridSize: 64 } });
+  assert.equal(playerBoard.status, 200);
+  assert.equal(playerBoard.body.board.backgroundColor, '');
+  assert.equal(playerBoard.body.board.gridSize, 64);
+
+  // ...ni via WebSocket.
+  playerConnection.ws.send(JSON.stringify({ type: 'board:update', patch: { backgroundColor: '#000000' }, sceneId }));
+  await sleep(150);
+  assert.equal((await api(port, '/api/rooms/bgtest', { token: adminToken })).body.board.backgroundColor, '');
+
+  // Le MJ peut aussi passer par la route board.
+  const gmBoard = await api(port, '/api/rooms/bgtest/board', { method: 'PUT', token: adminToken, body: { backgroundColor: '#123456' } });
+  assert.equal(gmBoard.status, 200);
+  assert.equal(gmBoard.body.board.backgroundColor, '#123456');
+
+  // Création de scène avec couleur de fond (validée).
+  const createdScene = await api(port, '/api/rooms/bgtest/scenes', { method: 'POST', token: adminToken, body: { name: 'Aube', visibility: 'public', backgroundColor: '#f4eddb' } });
+  assert.equal(createdScene.status, 201);
+  assert.equal(createdScene.body.backgroundColor, '#f4eddb');
+  assert.equal((await api(port, '/api/rooms/bgtest/scenes', { method: 'POST', token: adminToken, body: { name: 'Nuit', visibility: 'public', backgroundColor: 'pas-une-couleur' } })).status, 400);
 });

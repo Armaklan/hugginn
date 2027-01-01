@@ -6,7 +6,7 @@ export function createDemoRoom(): RoomState {
   return {
     id: 'aldor', name: 'Les Brumes d’Aldor', scene: 'La crypte oubliée', chapter: 'Chapitre 3 · Les profondeurs d’Aldor', revision: 1, createdAt: now, updatedAt: now,
     sceneId: 'main', activeSceneId: 'main', sceneVisibility: 'public',
-    scenes: [{ id: 'main', name: 'La crypte oubliée', chapter: 'Chapitre 3 · Les profondeurs d’Aldor', visibility: 'public', createdAt: now, updatedAt: now }],
+    scenes: [{ id: 'main', name: 'La crypte oubliée', chapter: 'Chapitre 3 · Les profondeurs d’Aldor', visibility: 'public', backgroundColor: '#171b22', createdAt: now, updatedAt: now }],
     board: { width: 1600, height: 1000, bounds: { minX: 0, minY: 0, maxX: 1600, maxY: 1000 }, background: '/map-crypt.svg', gridSize: 50, gridVisible: true, backgroundColor: '#171b22' },
     elements: [
       { id: 'zone-gardiens', type: 'shape', x: 160, y: 160, width: 360, height: 260, rotation: 0, z: 1, data: { shape: 'ellipse', color: '#b99c62', fill: 'rgba(185,156,98,0.035)', strokeWidth: 2, dashed: true, label: 'SALLE DES GARDIENS' } },
@@ -39,6 +39,7 @@ export function createDemoRoom(): RoomState {
     ],
     musicTracks: [],
     musicPlayback: { trackId: null, playing: false, startedAt: null, startedBy: null },
+    theme: 'standard',
     isGm: true,
   };
 }

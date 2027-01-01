@@ -1,0 +1,27 @@
+/* Retouches propres à certains thèmes. Les couleurs et les polices sont
+   pilotées par les variables CSS (--bg, --accent, --font-body…) appliquées
+   par frontend/src/themes.ts ; ce fichier ne contient que des ajustements
+   typographiques impossibles à exprimer en variables. */
+
+/* Cyberpunk : titres en capitales espacées, esprit terminal. */
+[data-theme='cyberpunk'] .game-panel-header strong,
+[data-theme='cyberpunk'] .panel-heading,
+[data-theme='cyberpunk'] .board-heading h1,
+[data-theme='cyberpunk'] .modal-header h2 {
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+/* Science-fiction : titres légèrement espacés, esprit holographique. */
+[data-theme='scifi'] .game-panel-header strong,
+[data-theme='scifi'] .board-heading h1,
+[data-theme='scifi'] .modal-header h2 {
+  letter-spacing: .05em;
+}
+
+/* Fantasy et Belle Époque : les polices serif dédiées portent le thème ;
+   on laisse juste respirer les grands titres. */
+[data-theme='fantasy'] .board-heading h1,
+[data-theme='belle-epoque'] .board-heading h1 {
+  letter-spacing: .02em;
+}

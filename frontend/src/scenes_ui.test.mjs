@@ -155,7 +155,38 @@ test('la modale de scène transmet le nom, le chapitre et la visibilité choisie
   const privateRadio = view.container.querySelector('input[value="private"]');
   await act(async () => { privateRadio.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
   await act(async () => { view.container.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
-  assert.deepEqual(submissions, [{ name: 'Les profondeurs', chapter: 'Chapitre 3', visibility: 'private' }]);
+  // En création, la scène suit la couleur du thème par défaut (backgroundColor: '').
+  assert.deepEqual(submissions, [{ name: 'Les profondeurs', chapter: 'Chapitre 3', visibility: 'private', backgroundColor: '' }]);
+  await view.unmount();
+});
+
+test('la modale de scène transmet la couleur de fond choisie ou le repli thème', async () => {
+  const submissions = [];
+  const scene = { id: 'main', name: 'Crypte', chapter: 'Chapitre 1', visibility: 'public', backgroundColor: '#aabbcc', createdAt: now, updatedAt: now };
+  const view = await render(React.createElement(SceneModal, {
+    scene, onClose: () => undefined,
+    onSubmit: async (payload) => { submissions.push(payload); },
+  }));
+  const colorInput = view.container.querySelector('input[type="color"]');
+  const themeCheckbox = view.container.querySelector('.scene-color-theme input');
+  // En édition, la couleur stockée est proposée et le repli thème est décoché.
+  assert.equal(colorInput.value, '#aabbcc');
+  assert.equal(themeCheckbox.checked, false);
+  const setValue = (input, value) => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, value);
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    input.dispatchEvent(new window.Event('change', { bubbles: true }));
+  };
+  const submit = () => view.container.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  // Choisir une couleur la transmet telle quelle.
+  await act(async () => { setValue(colorInput, '#112233'); });
+  await act(async () => { submit(); });
+  assert.equal(submissions[0].backgroundColor, '#112233');
+  // Cocher « Suivre la couleur du thème » envoie '' (repli thème).
+  await act(async () => { themeCheckbox.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
+  assert.equal(colorInput.disabled, true);
+  await act(async () => { submit(); });
+  assert.equal(submissions[1].backgroundColor, '');
   await view.unmount();
 });
 

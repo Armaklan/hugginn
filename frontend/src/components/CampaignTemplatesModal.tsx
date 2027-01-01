@@ -14,7 +14,7 @@ interface CampaignTemplatesModalProps {
 
 /**
  * Modale de gestion des templates de feuilles de personnage associés à la
- * campagne, utilisable par le MJ depuis le panel Joueurs.
+ * campagne, utilisable par le MJ depuis le panel Paramètres.
  */
 export default function CampaignTemplatesModal({ templates, currentTemplateIds, loading, onClose, onSave }: CampaignTemplatesModalProps) {
   const [selected, setSelected] = useState<Set<string>>(() => new Set(currentTemplateIds));

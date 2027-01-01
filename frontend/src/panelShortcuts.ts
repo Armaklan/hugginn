@@ -14,7 +14,7 @@ export const PANEL_SHORTCUTS: PanelShortcut[] = [
   { panel: 'characters', key: 'F3', label: 'Personnages' },
   { panel: 'journal', key: 'F4', label: 'Journal' },
   { panel: 'scenes', key: 'F5', label: 'Scène' },
-  { panel: 'players', key: 'F6', label: 'Joueurs' },
+  { panel: 'players', key: 'F6', label: 'Paramètres' },
   { panel: 'music', key: 'F7', label: 'Musique' },
   { panel: 'macro', key: 'F8', label: 'Macro', adminOnly: true },
 ];

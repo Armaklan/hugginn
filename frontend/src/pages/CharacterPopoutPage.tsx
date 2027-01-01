@@ -5,6 +5,7 @@ import {
   socketUrl, updateCharacterRequest,
 } from '../api';
 import { navigate } from '../router';
+import { applyTheme, DEFAULT_THEME } from '../themes';
 import type { Character, DiceRoll, Presence, RoomState, ToastMessage, User } from '../types';
 import { CharacterModal } from '../components/Modals';
 import DiceThrowLayer from '../components/DiceThrowLayer';
@@ -127,6 +128,12 @@ export default function CharacterPopoutPage({ roomId, characterId, user }: {
     document.title = character ? `${character.name} · Hugginn` : 'Fiche de personnage · Hugginn';
   }, [character?.name]);
   useEffect(() => () => { document.title = initialTitleRef.current; }, []);
+  // La vue détachée suit le thème graphique de la campagne, comme la table.
+  const roomTheme = room?.theme;
+  useEffect(() => {
+    if (roomTheme) applyTheme(roomTheme);
+  }, [roomTheme]);
+  useEffect(() => () => applyTheme(DEFAULT_THEME), []);
 
   const saveCharacter = useCallback(async (id: string, patch: Partial<Character>) => {
     const previous = roomRef.current?.characters.find((entry) => entry.id === id);

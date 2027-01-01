@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSeedRoom, createEmptyRoom, DEFAULT_ROOM_ID } from './seed.js';
-import { expandBoardForElements, makeEndpointResolver, normalizeBoard } from './geometry.js';
+import { expandBoardForElements, makeEndpointResolver, normalizeBackgroundColor, normalizeBoard } from './geometry.js';
 import {
   collectAttachedLinkIds,
   computeLinkGeometry,
@@ -21,6 +21,7 @@ import {
   createInitialValues, getHiddenElementIds, getSheetSummary, migrateSheetValues,
   normalizeActiveStates, validateSheetSchema, validateSheetValues,
 } from '../../shared/characterSheet.js';
+import { isThemeId, normalizeThemeId } from '../../shared/themes.js';
 
 const DEFAULT_DATA_DIR = fileURLToPath(new URL('../../data/', import.meta.url));
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || DEFAULT_DATA_DIR);
@@ -505,6 +506,11 @@ export function createScene(roomId, payload = {}, ownerId = null) {
   const visibility = payload.visibility || 'public';
   if (!['public', 'private'].includes(visibility)) throw httpError(400, 'Visibilité de scène invalide');
   if (visibility === 'private' && !ownerId) throw httpError(400, 'Une scène privée doit avoir un propriétaire');
+  let backgroundColor;
+  if (payload.backgroundColor !== undefined) {
+    backgroundColor = normalizeBackgroundColor(payload.backgroundColor);
+    if (backgroundColor === null) throw httpError(400, 'Couleur de fond invalide (hex #rgb ou #rrggbb, ou vide pour le thème)');
+  }
   return mutateRoom(roomId, (state) => {
     const scene = normalizeScene({
       id: crypto.randomUUID(),
@@ -512,7 +518,7 @@ export function createScene(roomId, payload = {}, ownerId = null) {
       chapter: String(payload.chapter || '').trim().slice(0, 120),
       visibility,
       ownerId: visibility === 'private' ? ownerId : null,
-      board: createEmptyBoard(),
+      board: { ...createEmptyBoard(), ...(backgroundColor !== undefined ? { backgroundColor } : {}) },
       elements: [],
     }, state.scenes.length);
     state.scenes.push(scene);
@@ -538,6 +544,11 @@ export function updateScene(roomId, sceneId, patch = {}, editorId = null) {
       if (scene.visibility === 'private' && state.activeSceneId === scene.id) {
         state.activeSceneId = state.scenes.find((entry) => entry.id !== scene.id && entry.visibility === 'public')?.id || null;
       }
+    }
+    if (patch.backgroundColor !== undefined) {
+      const backgroundColor = normalizeBackgroundColor(patch.backgroundColor);
+      if (backgroundColor === null) throw httpError(400, 'Couleur de fond invalide (hex #rgb ou #rrggbb, ou vide pour le thème)');
+      scene.board = normalizeBoard({ ...scene.board, backgroundColor });
     }
     scene.updatedAt = new Date().toISOString();
     return sceneSummary(scene);
@@ -893,4 +904,14 @@ export function getMusicTrackAudio(roomId, trackId) {
   const track = state.musicTracks.find((entry) => entry.id === trackId);
   if (!track) throw httpError(404, 'Musique introuvable');
   return track;
+}
+
+/** Thème graphique de la campagne : seul le MJ le change (les routes et le
+ *  canal WebSocket vérifient le rôle), tous les clients l'appliquent. */
+export function setRoomTheme(roomId, themeId) {
+  if (!isThemeId(themeId)) throw httpError(400, 'Thème inconnu');
+  return mutateRoom(roomId, (state) => {
+    state.theme = normalizeThemeId(themeId);
+    return { theme: state.theme };
+  });
 }

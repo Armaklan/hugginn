@@ -36,7 +36,7 @@ export default function BoardLinkView({ element, origin, selected, resolveEndpoi
     style={{ left: bounds.minX - origin.x, top: bounds.minY - origin.y, width, height, zIndex: element.z, pointerEvents: 'none' }}
   >
     <svg width="100%" height="100%" viewBox={viewBox} preserveAspectRatio="none" style={{ overflow: 'visible', pointerEvents: 'none' }}>
-      {selected && <path className="link-halo" d={geometry.path} fill="none" stroke="#b9a0f1" strokeWidth={geometry.strokeWidth + 7} strokeLinecap="round" opacity={0.4} />}
+      {selected && <path className="link-halo" d={geometry.path} fill="none" style={{ stroke: 'var(--accent-bright)' }} strokeWidth={geometry.strokeWidth + 7} strokeLinecap="round" opacity={0.4} />}
       {/* Zone de clic élargie, invisible, au-dessus du trait visible. */}
       <path
         className="link-hit"

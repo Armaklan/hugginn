@@ -1,6 +1,8 @@
 import { AlertCircle, ShieldX } from 'lucide-react';
+import { useEffect } from 'react';
 import { AuthProvider, useAuth } from './auth';
 import { navigate, useRoute } from './router';
+import { applyTheme, DEFAULT_THEME } from './themes';
 import LoginPage from './pages/LoginPage';
 import CampaignSelectPage from './pages/CampaignSelectPage';
 import AdminPage from './pages/AdminPage';
@@ -16,6 +18,12 @@ function LoadingScreen() {
 function Root() {
   const { status, user, campaigns } = useAuth();
   const route = useRoute();
+  // Hors campagne (connexion, choix de campagne, admin, invitation), l'interface
+  // reste au thème standard ; les pages de campagne appliquent le leur.
+  const inCampaign = route.name === 'campaign' || route.name === 'character' || route.name === 'journal';
+  useEffect(() => {
+    if (!inCampaign) applyTheme(DEFAULT_THEME);
+  }, [inCampaign]);
 
   if (status === 'loading') return <LoadingScreen />;
 

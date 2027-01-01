@@ -1,12 +1,12 @@
 /* Panel Macro (MJ) : liste des macros, éditeur de code et modales de saisie. */
-.macro-hint{margin:7px 0 10px;color:#5f6574;font-size:8px;line-height:1.5}
-.macro-hint code{color:#a99dbc;font-size:8px}
+.macro-hint{margin:7px 0 10px;color:var(--text-ghost);font-size:8px;line-height:1.5}
+.macro-hint code{color:var(--accent-softer);font-size:8px}
 .macro-list{display:flex;flex-direction:column;gap:5px}
-.macro-row{display:flex;align-items:center;gap:8px;padding:7px 6px;background:#1d2029;border:1px solid transparent;border-radius:6px}
+.macro-row{display:flex;align-items:center;gap:8px;padding:7px 6px;background:var(--panel-raised);border:1px solid transparent;border-radius:6px}
 .macro-row:hover{border-color:#3d334d}
 .macro-row-main{display:flex;flex:1;flex-direction:column;gap:2px;min-width:0}
-.macro-row-main strong{overflow:hidden;color:#d9d9e2;font-size:10px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}
-.macro-row-main span{overflow:hidden;color:#777d8d;font-size:8px;text-overflow:ellipsis;white-space:nowrap}
+.macro-row-main strong{overflow:hidden;color:var(--text-body);font-size:10px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}
+.macro-row-main span{overflow:hidden;color:var(--text-faint);font-size:8px;text-overflow:ellipsis;white-space:nowrap}
 .macro-row-actions{display:flex;flex:0 0 auto;gap:2px}
 .macro-panel .spin{animation:macro-spin 1s linear infinite}
 @keyframes macro-spin{to{transform:rotate(360deg)}}
@@ -14,28 +14,28 @@
 .macro-empty .secondary-button{font-size:9px}
 .macro-editor{display:flex;flex-direction:column;gap:6px}
 .macro-editor .field-label{margin:4px 0 0}
-.macro-editor-input{width:100%;height:28px;padding:0 8px;box-sizing:border-box;color:#e2d8f3;background:#11141b;border:1px solid #383b48;border-radius:5px;outline:0;font-size:10px}
-.macro-editor-input:focus{border-color:#8b6fc2}
-.macro-editor-code{width:100%;padding:8px;box-sizing:border-box;resize:vertical;color:#d8c9f5;background:#11141b;border:1px solid #383b48;border-radius:5px;outline:0;font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.5;tab-size:2;white-space:pre}
-.macro-editor-code:focus{border-color:#8b6fc2}
+.macro-editor-input{width:100%;height:28px;padding:0 8px;box-sizing:border-box;color:var(--accent-pale-2);background:var(--surface-field);border:1px solid var(--line-strong);border-radius:5px;outline:0;font-size:10px}
+.macro-editor-input:focus{border-color:var(--accent-strong)}
+.macro-editor-code{width:100%;padding:8px;box-sizing:border-box;resize:vertical;color:var(--accent-pale);background:var(--surface-field);border:1px solid var(--line-strong);border-radius:5px;outline:0;font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;line-height:1.5;tab-size:2;white-space:pre}
+.macro-editor-code:focus{border-color:var(--accent-strong)}
 .macro-editor-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
 .macro-editor-actions .primary-button,.macro-editor-actions .secondary-button{display:inline-flex;align-items:center;gap:6px;font-size:10px}
 /* Modales de saisie demandées par une macro en cours d'exécution. */
 .macro-prompt-body{display:flex;flex-direction:column;gap:10px;padding:18px 23px}
-.macro-prompt-message{margin:0;color:#9499a8;font-size:11px;line-height:1.6}
-.macro-prompt-filter{display:flex;align-items:center;gap:7px;padding:5px 5px 5px 10px;background:#11141b;border:1px solid #3b3e4b;border-radius:6px}
-.macro-prompt-filter>svg{flex:0 0 auto;color:#777d8d}
-.macro-prompt-filter input{flex:1;min-width:0;color:#b9bbc7;background:transparent;border:0;outline:0;font-size:10px}
+.macro-prompt-message{margin:0;color:var(--text-copy);font-size:11px;line-height:1.6}
+.macro-prompt-filter{display:flex;align-items:center;gap:7px;padding:5px 5px 5px 10px;background:var(--surface-field);border:1px solid var(--line-stronger);border-radius:6px}
+.macro-prompt-filter>svg{flex:0 0 auto;color:var(--text-faint)}
+.macro-prompt-filter input{flex:1;min-width:0;color:var(--text-secondary);background:transparent;border:0;outline:0;font-size:10px}
 .macro-prompt-filter .text-button{flex:0 0 auto;font-size:9px}
 .macro-prompt-characters{display:flex;flex-direction:column;gap:4px;max-height:300px;overflow-y:auto}
-.macro-prompt-character{display:flex;align-items:center;gap:9px;padding:6px 8px;background:#1d2029;border:1px solid transparent;border-radius:6px;cursor:pointer}
+.macro-prompt-character{display:flex;align-items:center;gap:9px;padding:6px 8px;background:var(--panel-raised);border:1px solid transparent;border-radius:6px;cursor:pointer}
 .macro-prompt-character:hover{border-color:#3d334d}
-.macro-prompt-character.selected{border-color:#6e5a8d;background:#24202e}
-.macro-prompt-character input{accent-color:#9b7ed9;cursor:pointer}
+.macro-prompt-character.selected{border-color:var(--accent-muted);background:var(--surface-3)}
+.macro-prompt-character input{accent-color:var(--accent);cursor:pointer}
 .macro-prompt-character img{width:26px;height:26px;border-radius:50%;object-fit:cover}
 .macro-prompt-character>span{display:flex;flex:1;flex-direction:column;gap:1px;min-width:0}
-.macro-prompt-character strong{overflow:hidden;color:#d9d9e2;font-size:11px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}
-.macro-prompt-character small{overflow:hidden;color:#777d8d;font-size:9px;text-overflow:ellipsis;white-space:nowrap}
-.macro-prompt-input{width:100%;height:32px;padding:0 9px;box-sizing:border-box;color:#e2d8f3;background:#11141b;border:1px solid #383b48;border-radius:6px;outline:0;font-size:12px}
-.macro-prompt-input:focus{border-color:#8b6fc2}
-.macro-prompt-error{margin:0;color:#d47b6d;font-size:10px}
+.macro-prompt-character strong{overflow:hidden;color:var(--text-body);font-size:11px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}
+.macro-prompt-character small{overflow:hidden;color:var(--text-faint);font-size:9px;text-overflow:ellipsis;white-space:nowrap}
+.macro-prompt-input{width:100%;height:32px;padding:0 9px;box-sizing:border-box;color:var(--accent-pale-2);background:var(--surface-field);border:1px solid var(--line-strong);border-radius:6px;outline:0;font-size:12px}
+.macro-prompt-input:focus{border-color:var(--accent-strong)}
+.macro-prompt-error{margin:0;color:var(--danger);font-size:10px}

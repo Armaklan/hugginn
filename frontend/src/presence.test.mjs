@@ -76,7 +76,7 @@ function rail(activePanel, openPanels, roomOverride = room, userOverride = user)
 }
 const fragment = (element) => new JSDOM(renderToStaticMarkup(element)).window.document;
 
-test('la présence du panel Joueurs est dédoublonnée par compte et privilégie soi', () => {
+test('la présence du panel Paramètres est dédoublonnée par compte et privilégie soi', () => {
   const visible = presenceModel.deduplicatePresence(presence, secondTab);
   assert.deepEqual(visible.map((entry) => entry.id), ['tab-2', 'tab-3']);
   assert.equal(visible.length, 2);
@@ -88,7 +88,7 @@ test('la présence du panel Joueurs est dédoublonnée par compte et privilégie
   assert.equal(presenceModel.deduplicatePresence([anonymousA, anonymousB], null).length, 2);
 });
 
-test('le panel Joueurs affiche une seule ligne par joueur même avec deux onglets', () => {
+test('le panel Paramètres affiche une seule ligne par joueur même avec deux onglets', () => {
   const documentFragment = fragment(rail('players'));
   const entries = [...documentFragment.querySelectorAll('.player-entry')];
   assert.equal(entries.length, 2);

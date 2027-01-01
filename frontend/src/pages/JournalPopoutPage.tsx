@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { AlertCircle, BookOpen, Check, ShieldX, X } from 'lucide-react';
 import { deleteNoteRequest, getRoom, saveNoteProjectionRequest, socketUrl } from '../api';
 import { navigate } from '../router';
+import { applyTheme, DEFAULT_THEME } from '../themes';
 import type { JournalNote, RoomState, ToastMessage, User } from '../types';
 
 // Crepe/Milkdown est lourd : l'éditeur n'est chargé qu'à l'ouverture du journal.
@@ -107,6 +108,12 @@ export default function JournalPopoutPage({ roomId, noteId, user }: {
     document.title = note ? `${note.title} · Journal · Hugginn` : 'Journal · Hugginn';
   }, [note?.title]);
   useEffect(() => () => { document.title = initialTitleRef.current; }, []);
+  // La vue détachée suit le thème graphique de la campagne, comme la table.
+  const roomTheme = room?.theme;
+  useEffect(() => {
+    if (roomTheme) applyTheme(roomTheme);
+  }, [roomTheme]);
+  useEffect(() => () => applyTheme(DEFAULT_THEME), []);
 
   const saveProjection = useCallback((payload: { id?: string; title: string; content: string }) => {
     saveNoteProjectionRequest(roomId, payload, user.displayName).catch((error) => {

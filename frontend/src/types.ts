@@ -1,4 +1,5 @@
 import type { CharacterSheet, SheetValues } from '../../shared/characterSheet.js';
+import type { ThemeId } from '../../shared/themes.js';
 import type { ShapeKind } from './shapes';
 
 export type {
@@ -6,6 +7,7 @@ export type {
   SheetSelectOption, SheetColumnElement, SheetScalar, SheetRow,
   SheetState, SheetStateModifier, SheetParamElement,
 } from '../../shared/characterSheet.js';
+export type { ThemeId } from '../../shared/themes.js';
 
 export type ElementType = 'token' | 'image' | 'note' | 'shape' | 'text' | 'draw' | 'card' | 'link' | 'gauge';
 export type Tool = 'select' | 'pan' | 'draw' | 'note' | 'text' | 'shape' | 'card' | 'link' | 'gauge';
@@ -224,6 +226,8 @@ export interface SceneSummary {
   name: string;
   chapter: string;
   visibility: SceneVisibility;
+  /** Couleur de fond du tableau blanc ('' = couleur du thème actif). */
+  backgroundColor: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -253,6 +257,8 @@ export interface RoomState {
   musicTracks: MusicTrack[];
   /** Lecture diffusée à toute la campagne par le MJ. */
   musicPlayback: MusicPlayback;
+  /** Thème graphique de la campagne, appliqué par tous les clients. */
+  theme: ThemeId;
   /** Indique si l'utilisateur courant est le MJ de cette campagne. */
   isGm: boolean;
 }

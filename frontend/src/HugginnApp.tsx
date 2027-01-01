@@ -16,8 +16,9 @@ import { CharacterModal, ElementModal, InviteModal } from './components/Modals';
 import CharacterCreateModal from './components/CharacterCreateModal';
 import CampaignMembersModal from './components/CampaignMembersModal';
 import CampaignTemplatesModal from './components/CampaignTemplatesModal';
+import ThemeModal from './components/ThemeModal';
 import SceneModal from './components/SceneModal';
-import { activateSceneRequest, apiRequest, assignCharacterOwnerRequest, createCharacterRequest, createElement, createSceneRequest, deleteCharacterRequest, deleteElementRequest, deleteMusicTrackRequest, deleteNoteRequest, deleteSceneRequest, fetchMusicAudioUrl, getAvailableTemplates, getAvailableUsers, getCampaignMembers, getCharacterTemplates, getRoom, patchElementsRequest, renameMusicTrackRequest, replaceElementsRequest, rollRequest, saveNoteRequest, setMusicPlaybackRequest, setRoomMembers, setRoomTemplates, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateSceneRequest, uploadImageRequest, uploadMusicTrackRequest, type NotePayload } from './api';
+import { activateSceneRequest, apiRequest, assignCharacterOwnerRequest, createCharacterRequest, createElement, createSceneRequest, deleteCharacterRequest, deleteElementRequest, deleteMusicTrackRequest, deleteNoteRequest, deleteSceneRequest, fetchMusicAudioUrl, getAvailableTemplates, getAvailableUsers, getCampaignMembers, getCharacterTemplates, getRoom, patchElementsRequest, renameMusicTrackRequest, replaceElementsRequest, rollRequest, saveNoteRequest, setMusicPlaybackRequest, setRoomMembers, setRoomTemplates, setThemeRequest, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateSceneRequest, uploadImageRequest, uploadMusicTrackRequest, type NotePayload } from './api';
 import type { ScenePayload } from './api';
 import { isValidDiceColor } from './diceColors';
 import { clampVolume, loadMusicVolume, saveMusicVolume } from './musicUtils';
@@ -33,10 +34,11 @@ import { createLinkElement, planCascadeDelete } from './elementLinks';
 import { buildClipboard, planPaste, type ClipboardContent } from './elementClipboard';
 import { SHAPE_PRESETS } from './shapes';
 import type { LinkTarget } from './linkTarget';
-import type { BoardCenterRequest, BoardElement, Camera, Character, CharacterTemplate, ChatMessage, DiceRoll, ElementPatch, JournalNote, Presence, RoomState, SnackbarMessage, Tool, ToastMessage, User } from './types';
+import type { BoardCenterRequest, BoardElement, Camera, Character, CharacterTemplate, ChatMessage, DiceRoll, ElementPatch, JournalNote, Presence, RoomState, SnackbarMessage, ThemeId, Tool, ToastMessage, User } from './types';
+import { applyTheme, DEFAULT_THEME } from './themes';
 import './styles.css';
 
-type ModalType = 'invite' | 'character' | 'character-create' | 'element' | 'link' | 'members' | 'templates' | null;
+type ModalType = 'invite' | 'character' | 'character-create' | 'element' | 'link' | 'members' | 'templates' | 'theme' | null;
 type Point = { x: number; y: number };
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const makeId = () => typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'local-' + Date.now() + '-' + Math.random().toString(16).slice(2);
@@ -89,7 +91,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const [campaignMembers, setCampaignMembers] = useState<User[]>([]);
   const [campaignMembersLoading, setCampaignMembersLoading] = useState(false);
   const campaignMembersRequestRef = useRef(0);
-  // MJ : gestion des accès et templates depuis le panel Joueurs.
+  // MJ : gestion des accès et templates depuis le panel Paramètres.
   const [availableUsers, setAvailableUsers] = useState<User[]>([]);
   const [availableUsersLoading, setAvailableUsersLoading] = useState(false);
   const [availableTemplates, setAvailableTemplates] = useState<CharacterTemplate[]>([]);
@@ -159,6 +161,16 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     if (socket?.readyState === WebSocket.OPEN) { socket.send(JSON.stringify(payload)); return true; }
     return false;
   }, []);
+
+  // --- Thème graphique de la campagne ---------------------------------------
+  // Donnée de campagne diffusée par le serveur : chaque client l'applique à
+  // son document dès que la projection de salle la porte. En quittant la
+  // campagne, on rend la main au thème standard.
+  const roomTheme = room?.theme;
+  useEffect(() => {
+    if (roomTheme) applyTheme(roomTheme);
+  }, [roomTheme]);
+  useEffect(() => () => applyTheme(DEFAULT_THEME), []);
 
   // --- Lecture musicale diffusée -------------------------------------------
   // Un seul élément audio par client : la piste et la lecture sont décidées par
@@ -265,6 +277,16 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       setMusicPlaybackRequest(roomId, null, false).catch((error) => notify(error.message, 'error'));
     }
   }, [send, roomId, notify]);
+
+  // --- Thème graphique (MJ) ---------------------------------------------------
+  const changeTheme = useCallback((theme: ThemeId) => {
+    if (!isGm) { notify('Seul le MJ peut changer le thème de la campagne.', 'error'); return; }
+    // Optimiste : la diffusion serveur confirmera (ou le repli HTTP préviendra).
+    setRoom((current) => current ? { ...current, theme } : current);
+    if (!send({ type: 'theme:set', theme })) {
+      setThemeRequest(roomId, theme).catch((error) => notify(error.message, 'error'));
+    }
+  }, [send, roomId, notify, isGm]);
 
   const uploadMusic = useCallback(async (files: { file: File; name: string }[]) => {
     let added = 0;
@@ -548,7 +570,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     return () => { campaignMembersRequestRef.current += 1; };
   }, [refreshCampaignMembers]);
 
-  // --- Gestion des accès et templates par le MJ (panel Joueurs) ---
+  // --- Gestion des accès et templates par le MJ (panel Paramètres) ---
 
   const openMembersManagement = useCallback(async () => {
     setModal('members');
@@ -1369,7 +1391,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   return <div className="app-shell game-shell">
     <main className="main-shell game-main">
       <section className="board-column game-board-column">
-        <div className="board-toolbar"><div className="tool-group"><ToolButton icon={MousePointer2} label="Sélection (V)" active={tool === 'select'} onClick={() => setTool('select')} /><ToolButton icon={Hand} label="Déplacer la vue (H)" active={tool === 'pan'} onClick={() => setTool('pan')} /><span className="toolbar-divider" /><ToolButton icon={Pencil} label="Dessiner (D)" active={tool === 'draw'} onClick={() => setTool('draw')} /><ToolButton icon={Square} label="Forme (R)" active={tool === 'shape'} onClick={() => setTool('shape')} /><select className="shape-preset-select" value={shapePresetId} title="Forme à créer" aria-label="Forme à créer" onChange={(event) => { setShapePresetId(event.target.value); setTool('shape'); }}>{SHAPE_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}</select><ToolButton icon={Gauge} label="Cadran (G)" active={tool === 'gauge'} onClick={() => setTool('gauge')} /><ToolButton icon={StickyNote} label="Note (N)" active={tool === 'note'} onClick={() => setTool('note')} /><ToolButton icon={Type} label="Texte (T)" active={tool === 'text'} onClick={() => setTool('text')} /><ToolButton icon={SquareKanban} label="Carte (C)" active={tool === 'card'} onClick={() => setTool('card')} /><ToolButton icon={Spline} label="Lien (L)" active={tool === 'link'} onClick={() => setTool('link')} /><ToolButton icon={Image} label="Importer une image" onClick={() => imageInputRef.current?.click()} /><span className="toolbar-divider" /><div className="toolbar-colors" role="group" aria-label="Couleurs par défaut des nouveaux éléments"><input type="color" className="toolbar-color" value={boardColors.primary} title="Couleur principale : textes, traits et bordures des nouveaux éléments" aria-label="Couleur principale (textes, traits, bordures)" onChange={(event) => setBoardColors((current) => ({ ...current, primary: event.target.value }))} /><input type="color" className="toolbar-color" value={boardColors.secondary} title="Couleur secondaire : fond des nouvelles formes, cadrans et notes" aria-label="Couleur secondaire (fonds)" onChange={(event) => setBoardColors((current) => ({ ...current, secondary: event.target.value }))} /></div><span className="toolbar-divider" /><ToolButton icon={Trash2} label="Supprimer la sélection (Suppr)" disabled={!selectedIds.length} onClick={() => deleteElements(selectedIds)} /></div><div className="tool-group toolbar-right"><ToolButton icon={Undo2} label="Annuler (Ctrl+Z)" onClick={undo} /><ToolButton icon={Redo2} label="Rétablir (Ctrl+Maj+Z)" onClick={redo} /><span className="toolbar-divider" /><ToolButton icon={Grid3X3} label="Afficher ou masquer la grille" active={room.board.gridVisible} onClick={() => updateBoard({ gridVisible: !room.board.gridVisible })} /><ToolButton icon={Maximize2} label="Ajuster la carte à l’écran" onClick={() => setFitSignal((value) => value + 1)} /></div></div>
+        <div className="board-toolbar"><div className="tool-group"><ToolButton icon={MousePointer2} label="Sélection (V)" active={tool === 'select'} onClick={() => setTool('select')} /><ToolButton icon={Hand} label="Déplacer la vue (H)" active={tool === 'pan'} onClick={() => setTool('pan')} /><span className="toolbar-divider" /><ToolButton icon={Pencil} label="Dessiner (D)" active={tool === 'draw'} onClick={() => setTool('draw')} /><ToolButton icon={Square} label="Forme (R)" active={tool === 'shape'} onClick={() => setTool('shape')} /><select className="shape-preset-select" value={shapePresetId} title="Forme à créer" aria-label="Forme à créer" onChange={(event) => { setShapePresetId(event.target.value); setTool('shape'); }}>{SHAPE_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}</select><ToolButton icon={Gauge} label="Cadran (G)" active={tool === 'gauge'} onClick={() => setTool('gauge')} /><ToolButton icon={StickyNote} label="Note (N)" active={tool === 'note'} onClick={() => setTool('note')} /><ToolButton icon={Type} label="Texte (T)" active={tool === 'text'} onClick={() => setTool('text')} /><ToolButton icon={SquareKanban} label="Carte (C)" active={tool === 'card'} onClick={() => setTool('card')} /><ToolButton icon={Spline} label="Lien (L)" active={tool === 'link'} onClick={() => setTool('link')} /><ToolButton icon={Image} label="Importer une image" onClick={() => imageInputRef.current?.click()} /><span className="toolbar-divider" /><div className="toolbar-colors" role="group" aria-label="Couleurs par défaut des nouveaux éléments"><input type="color" className="toolbar-color" value={boardColors.primary} title="Couleur principale : textes, traits et bordures des nouveaux éléments" aria-label="Couleur principale (textes, traits, bordures)" onChange={(event) => setBoardColors((current) => ({ ...current, primary: event.target.value }))} /><input type="color" className="toolbar-color" value={boardColors.secondary} title="Couleur secondaire : fond des nouvelles formes, cadrans et notes" aria-label="Couleur secondaire (fonds)" onChange={(event) => setBoardColors((current) => ({ ...current, secondary: event.target.value }))} /></div><span className="toolbar-divider" /><ToolButton icon={Trash2} label="Supprimer la sélection (Suppr)" disabled={!selectedIds.length} onClick={() => deleteElements(selectedIds)} /></div><div className="tool-group toolbar-right"><ToolButton icon={Undo2} label="Annuler (Ctrl+Z)" onClick={undo} /><ToolButton icon={Redo2} label="Rétablir (Ctrl+Maj+Z)" onClick={redo} /><span className="toolbar-divider" /><ToolButton icon={Grid3X3} label="Afficher ou masquer la grille" active={room.board.gridVisible} onClick={() => updateBoard({ gridVisible: !room.board.gridVisible })} /></div></div>
         <input ref={imageInputRef} type="file" accept="image/*" multiple hidden onChange={(event) => { const files = Array.from(event.target.files || []); if (files.length) void handleFiles(files); event.target.value = ''; }} />
         <Board key={room.sceneId || 'no-scene'} room={room} tool={tool} onToolChange={setTool} shapePresetId={shapePresetId} boardColors={boardColors} selectedIds={selectedIds} onSelect={setSelectedIds} camera={camera} onCameraChange={setCamera} fitSignal={fitSignal} centerRequest={centerRequest} presence={presence} self={self} onAddElement={addElement} onUpdateElement={updateElement} onPatchElements={patchElements} onEditElement={openElement} onOpenCard={openCard} onDropFiles={handleFiles} onCursor={handleCursor} onToggleLockSelection={toggleLockSelection} onArrangeSelection={arrangeSelection} onGroupSelection={groupSelection} onUngroupSelection={ungroupSelection} onCreateLinkBetween={createLinkBetween} onDeleteSelection={() => deleteElements(selectedIds)} onOpenLinkTarget={openLinkTarget} />
         <div className="board-statusbar"><div><span>{room.scene}</span></div><div className="zoom-controls"><button onClick={() => zoomBy(0.85)} title="Zoom arrière"><Minus size={14} /></button><button className="zoom-value" onClick={() => setFitSignal((value) => value + 1)}>{Math.round(camera.scale * 100)}%</button><button onClick={() => zoomBy(1.18)} title="Zoom avant"><Plus size={14} /></button><span className="toolbar-divider" /><button onClick={() => setFitSignal((value) => value + 1)} title="Ajuster"><Maximize2 size={14} /></button></div></div>
@@ -1385,6 +1407,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         onInvite={() => setModal('invite')}
         onManageMembers={isGm ? openMembersManagement : undefined}
         onManageTemplates={isGm ? openTemplatesManagement : undefined}
+        onManageTheme={isGm ? () => setModal('theme') : undefined}
         onSaveNote={saveNote} onDeleteNote={deleteNote} onCreateNote={createNote}
         activeCard={activeCard} cardNote={activeCardNote} onPatchCard={patchCardData} onDeleteCard={(id) => deleteElements([id])}
         onNotify={(message) => notify(message, 'error')}
@@ -1428,6 +1451,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       onClose={() => setModal(null)}
       onSave={saveTemplatesManagement}
     />}
+    {modal === 'theme' && <ThemeModal room={room} onClose={() => setModal(null)} onSelect={changeTheme} />}
     {modal === 'character-create' && <CharacterCreateModal templates={characterTemplates} loading={characterTemplatesLoading} loadError={characterTemplatesError} onRetry={refreshCharacterTemplates} onClose={() => setModal(null)} onCreate={createCharacter} />}
     {modal === 'character' && activeCharacter && <CharacterModal
       character={activeCharacter}

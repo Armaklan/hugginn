@@ -534,7 +534,7 @@ export default function Board({ room, tool, onToolChange, shapePresetId, boardCo
   } : null;
 
   return <div ref={viewportRef} tabIndex={0} aria-label="Tableau blanc" className={'board-viewport tool-' + tool + (spacePressed ? ' space-pressed' : '') + (dropActive ? ' is-dragging-file' : '')} onPointerDownCapture={(event) => event.currentTarget.focus()} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerUp} onPointerLeave={() => onCursor(null)} onWheel={handleWheel} onContextMenu={(event) => event.preventDefault()} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropActive(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropActive(false); }} onDrop={handleDrop}>
-    <div className="board-world" style={{ width: size.width, height: size.height, background: room.board.backgroundColor, transform: worldTransform }}>
+    <div className="board-world" style={{ width: size.width, height: size.height, background: room.board.backgroundColor || 'var(--bg-board)', transform: worldTransform }}>
       {room.board.background && <img className="board-background" src={authenticatedFileUrl(room.board.background)} alt={`Carte de ${room.scene}`} draggable={false} style={{ left: -origin.x, top: -origin.y, width: room.board.width, height: room.board.height }} />}
       {room.board.gridVisible && <div className="board-grid" style={{ backgroundSize: room.board.gridSize + 'px ' + room.board.gridSize + 'px', backgroundPosition: (-origin.x) + 'px ' + (-origin.y) + 'px' }} />}
       {sortedElements.map((element) => element.type === 'link'

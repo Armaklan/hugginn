@@ -1,5 +1,6 @@
 import { expandBoardForElements, normalizeBoard } from './geometry.js';
 import { projectSheetData } from '../../shared/characterSheet.js';
+import { normalizeThemeId } from '../../shared/themes.js';
 
 export const DEFAULT_SCENE_ID = 'main';
 
@@ -79,6 +80,9 @@ export function normalizeRoom(state) {
   if (state.musicPlayback.playing && !state.musicTracks.some((track) => track.id === state.musicPlayback.trackId)) {
     state.musicPlayback = { trackId: null, playing: false, startedAt: null, startedBy: null };
   }
+  // Thème graphique de la campagne : les anciennes salles n'ont pas ce champ,
+  // une valeur inconnue (ou absente) retombe sur le thème standard.
+  state.theme = normalizeThemeId(state.theme);
 
   if (!Array.isArray(state.scenes) || state.scenes.length === 0) {
     state.scenes = [{
@@ -152,6 +156,8 @@ export function sceneSummary(scene) {
     name: scene.name,
     chapter: scene.chapter,
     visibility: scene.visibility,
+    // Couleur de fond du tableau blanc ('' = couleur du thème actif).
+    backgroundColor: scene.board?.backgroundColor ?? '',
     createdAt: scene.createdAt,
     updatedAt: scene.updatedAt,
   };
@@ -233,6 +239,8 @@ export function projectRoom(state, user, { sceneId = null, fullAccess = false, a
     // partagée par toute la campagne comme les messages et les jets.
     musicTracks: state.musicTracks.map(musicTrackSummary),
     musicPlayback: clone(state.musicPlayback),
+    // Thème graphique appliqué par tous les clients de la campagne.
+    theme: state.theme,
     // Indique au frontend si l'utilisateur courant est le MJ de cette campagne.
     isGm: Boolean(isGm),
   };
