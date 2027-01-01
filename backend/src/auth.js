@@ -26,6 +26,11 @@ function load() {
       ...campaign,
       templateIds: Array.isArray(campaign.templateIds) ? campaign.templateIds : [],
       gmId: typeof campaign.gmId === 'string' ? campaign.gmId : null,
+      inviteToken: typeof campaign.inviteToken === 'string' ? campaign.inviteToken : null,
+      inviteConfig: campaign.inviteConfig && typeof campaign.inviteConfig === 'object' ? {
+        createCharacter: campaign.inviteConfig.createCharacter === true,
+        templateId: typeof campaign.inviteConfig.templateId === 'string' ? campaign.inviteConfig.templateId : null,
+      } : null,
     })) : [];
     state.templates = Array.isArray(saved.templates) ? saved.templates : [];
   } catch (error) {
@@ -238,8 +243,14 @@ export function setUserDiceColor(userId, color) {
 // Campagnes
 // ---------------------------------------------------------------------------
 
+/** Projection publique d'une campagne : le jeton d'invitation (secret) est retiré. */
+function publicCampaign(campaign) {
+  const { inviteToken, inviteConfig, ...rest } = campaign;
+  return { ...rest, templateIds: [...(campaign.templateIds || [])], hasInvite: Boolean(inviteToken) };
+}
+
 export function listCampaigns() {
-  return state.campaigns.map((campaign) => ({ ...campaign, templateIds: [...(campaign.templateIds || [])] }));
+  return state.campaigns.map(publicCampaign);
 }
 
 export function getCampaign(campaignId) {
@@ -252,13 +263,15 @@ export function registerCampaign({ id, name }) {
     existing.name = name || existing.name;
     existing.templateIds = Array.isArray(existing.templateIds) ? existing.templateIds : [];
     if (existing.gmId === undefined) existing.gmId = null;
+    if (existing.inviteToken === undefined) existing.inviteToken = null;
+    if (existing.inviteConfig === undefined) existing.inviteConfig = null;
     scheduleSave();
-    return { ...existing };
+    return publicCampaign(existing);
   }
-  const campaign = { id, name: name || id, templateIds: [], gmId: null, createdAt: new Date().toISOString() };
+  const campaign = { id, name: name || id, templateIds: [], gmId: null, inviteToken: null, inviteConfig: null, createdAt: new Date().toISOString() };
   state.campaigns.push(campaign);
   scheduleSave();
-  return { ...campaign };
+  return publicCampaign(campaign);
 }
 
 export function createCampaign({ id, name }) {
@@ -277,7 +290,7 @@ export function updateCampaign(campaignId, patch) {
   if (!campaign) { const error = new Error('Campagne introuvable'); error.status = 404; throw error; }
   if (patch.name) campaign.name = String(patch.name).trim().slice(0, 80);
   scheduleSave();
-  return { ...campaign };
+  return publicCampaign(campaign);
 }
 
 export function deleteCampaign(campaignId) {
@@ -356,7 +369,7 @@ export function setCampaignTemplates(campaignId, templateIds) {
   }
   campaign.templateIds = ids;
   scheduleSave();
-  return { ...campaign, templateIds: [...ids] };
+  return publicCampaign(campaign);
 }
 
 export function campaignsForUser(user) {
@@ -450,7 +463,95 @@ export function setCampaignGm(campaignId, gmId) {
     }
   }
   scheduleSave();
-  return { ...campaign, templateIds: [...(campaign.templateIds || [])] };
+  return publicCampaign(campaign);
+}
+
+// ---------------------------------------------------------------------------
+// Liens d'invitation de campagne
+// ---------------------------------------------------------------------------
+// Le MJ génère un jeton aléatoire (48 caractères hex, non prédictible) associé
+// à sa campagne. Régénérer un lien invalide immédiatement l'ancien. Le jeton
+// ne doit jamais apparaître dans les projections publiques de campagne.
+
+/**
+ * Génère (ou régénère) le lien d'invitation d'une campagne.
+ * L'ancien jeton est remplacé : les anciens liens cessent de fonctionner.
+ * `config.createCharacter` + `config.templateId` : le nouvel arrivant reçoit
+ * automatiquement un personnage basé sur ce template (s'il n'en a pas déjà un).
+ */
+export function generateCampaignInvite(campaignId, { createCharacter = false, templateId = null } = {}) {
+  const campaign = getCampaign(campaignId);
+  if (!campaign) { const error = new Error('Campagne introuvable'); error.status = 404; throw error; }
+  const normalizedTemplateId = templateId ? String(templateId) : null;
+  if (normalizedTemplateId) {
+    const template = state.templates.find((t) => t.id === normalizedTemplateId);
+    if (!template) { const error = new Error('Template introuvable'); error.status = 404; throw error; }
+    if (!(campaign.templateIds || []).includes(normalizedTemplateId)) {
+      const error = new Error('Le template doit être associé à la campagne pour être proposé à l’invitation');
+      error.status = 400;
+      throw error;
+    }
+  }
+  campaign.inviteToken = crypto.randomBytes(24).toString('hex');
+  campaign.inviteConfig = { createCharacter: Boolean(createCharacter), templateId: normalizedTemplateId };
+  scheduleSave();
+  return { token: campaign.inviteToken, config: { ...campaign.inviteConfig } };
+}
+
+/** Révoque le lien d'invitation courant : l'ancien jeton ne fonctionne plus. */
+export function revokeCampaignInvite(campaignId) {
+  const campaign = getCampaign(campaignId);
+  if (!campaign) { const error = new Error('Campagne introuvable'); error.status = 404; throw error; }
+  campaign.inviteToken = null;
+  campaign.inviteConfig = null;
+  scheduleSave();
+}
+
+/** Retourne le lien d'invitation courant d'une campagne (pour le MJ), ou null. */
+export function getCampaignInvite(campaignId) {
+  const campaign = getCampaign(campaignId);
+  if (!campaign) { const error = new Error('Campagne introuvable'); error.status = 404; throw error; }
+  if (!campaign.inviteToken) return null;
+  return { token: campaign.inviteToken, config: { ...campaign.inviteConfig } };
+}
+
+/**
+ * Résout un jeton d'invitation vers les infos publiques de la campagne.
+ * Retourne null si le jeton est invalide, révoqué ou régénéré.
+ */
+export function resolveInviteToken(token) {
+  if (!token || typeof token !== 'string' || token.length > 128) return null;
+  const campaign = state.campaigns.find((c) => c.inviteToken && c.inviteToken === token);
+  if (!campaign) return null;
+  const templateId = campaign.inviteConfig?.templateId ?? null;
+  const template = templateId ? state.templates.find((t) => t.id === templateId) : null;
+  return {
+    campaignId: campaign.id,
+    campaignName: campaign.name,
+    createCharacter: Boolean(campaign.inviteConfig?.createCharacter) && Boolean(template),
+    templateId: template ? template.id : null,
+    templateName: template ? template.name : null,
+  };
+}
+
+/**
+ * Associe un utilisateur à la campagne cible d'une invitation.
+ * Retourne les infos de l'invitation + `alreadyMember` (l'utilisateur était-il
+ * déjà dans la campagne avant cet appel ? — utilisé pour ne pas recréer un
+ * personnage à quelqu'un qui joue déjà).
+ */
+export function redeemCampaignInvite(token, userId) {
+  const invite = resolveInviteToken(token);
+  if (!invite) { const error = new Error('Lien d’invitation invalide ou expiré'); error.status = 404; throw error; }
+  const user = state.users.find((u) => u.id === userId);
+  if (!user) { const error = new Error('Utilisateur introuvable'); error.status = 404; throw error; }
+  const campaign = getCampaign(invite.campaignId);
+  const alreadyMember = (user.campaignIds || []).includes(campaign.id) || campaign.gmId === user.id;
+  if (!alreadyMember) {
+    user.campaignIds = [...(user.campaignIds || []), campaign.id];
+    scheduleSave();
+  }
+  return { ...invite, alreadyMember };
 }
 
 // ---------------------------------------------------------------------------

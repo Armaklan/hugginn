@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Copy, Dices, ExternalLink, Link, UserPlus, X } from 'lucide-react';
+import { Check, Copy, Dices, ExternalLink, Link, RefreshCw, Trash2, UserPlus, X } from 'lucide-react';
 import type { BoardElement, Character, RoomState, User } from '../types';
+import { generateRoomInvite, getCharacterTemplates, getRoomInvite, revokeRoomInvite, type CampaignInvite } from '../api';
 import { getMinimumElementSize } from '../elementInteractions';
 import { GAUGE_MAX_SEGMENTS, gaugeFilledCount, gaugeHexColor, gaugeSegmentCount, gaugeShape, type GaugeShape } from '../gauge';
 import { SHAPE_DEFAULT_COLOR, SHAPE_KINDS, SHAPE_LABELS, shapeFillTransparent, shapeHexColor, shapeKind, type ShapeKind } from '../shapes';
@@ -17,11 +18,115 @@ export { ModalShell } from './ModalShell';
 export function InviteModal({ room, onClose, onNotify }: { room: RoomState; onClose: () => void; onNotify: (text: string) => void }) {
   const [copied, setCopied] = useState(false);
   const link = `${window.location.origin}/campaign/${encodeURIComponent(room.id)}`;
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(link); } catch { const input = document.createElement('textarea'); input.value = link; document.body.appendChild(input); input.select(); document.execCommand('copy'); input.remove(); }
-    setCopied(true); onNotify('Lien d’invitation copié.'); window.setTimeout(() => setCopied(false), 1800);
+  const copy = async (text: string, message: string) => {
+    try { await navigator.clipboard.writeText(text); } catch { const input = document.createElement('textarea'); input.value = text; document.body.appendChild(input); input.select(); document.execCommand('copy'); input.remove(); }
+    setCopied(true); onNotify(message); window.setTimeout(() => setCopied(false), 1800);
   };
-  return <ModalShell title="Réunir la compagnie" eyebrow="INVITER À LA TABLE" onClose={onClose}><div className="invite-modal-body"><div className="invite-illustration"><UserPlus size={30} /><span className="invite-spark spark-one">✦</span><span className="invite-spark spark-two">✧</span></div><p>Partagez ce lien avec vos joueurs. Après connexion avec le compte qui leur a été associé à cette campagne, ils rejoindront <strong>{room.scene}</strong> et verront chaque modification en temps réel.</p><label className="field-label">LIEN FIXE DE LA CAMPAGNE</label><div className="copy-field"><Link size={16} /><input readOnly value={link} onFocus={(event) => event.target.select()} /><button onClick={copy}>{copied ? <Check size={16} /> : <Copy size={16} />}{copied ? 'Copié' : 'Copier'}</button></div><div className="room-code-row"><span>Code de la salle</span><code>{room.id}</code></div><div className="api-invite-note"><span>UNE API POUR VOS PROPRES OUTILS</span><p>Les éléments et les jets sont aussi accessibles via l’API REST.</p><a href="/api/docs" target="_blank" rel="noreferrer">Voir la documentation <ExternalLink size={13} /></a></div></div><footer className="modal-footer"><span><i className="status-dot online" /> Salle active et sauvegardée</span><button className="primary-button" onClick={onClose}>Retour à la table</button></footer></ModalShell>;
+  return <ModalShell title="Réunir la compagnie" eyebrow="INVITER À LA TABLE" onClose={onClose}><div className="invite-modal-body"><div className="invite-illustration"><UserPlus size={30} /><span className="invite-spark spark-one">✦</span><span className="invite-spark spark-two">✧</span></div>
+    {room.isGm && <InviteLinkSection room={room} onNotify={onNotify} copy={copy} copied={copied} />}
+    <p>Partagez ce lien avec vos joueurs. Après connexion avec le compte qui leur a été associé à cette campagne, ils rejoindront <strong>{room.scene}</strong> et verront chaque modification en temps réel.</p><label className="field-label">LIEN FIXE DE LA CAMPAGNE</label><div className="copy-field"><Link size={16} /><input readOnly value={link} onFocus={(event) => event.target.select()} /><button onClick={() => void copy(link, 'Lien d’invitation copié.')}>{copied ? <Check size={16} /> : <Copy size={16} />}{copied ? 'Copié' : 'Copier'}</button></div><div className="room-code-row"><span>Code de la salle</span><code>{room.id}</code></div><div className="api-invite-note"><span>UNE API POUR VOS PROPRES OUTILS</span><p>Les éléments et les jets sont aussi accessibles via l’API REST.</p><a href="/api/docs" target="_blank" rel="noreferrer">Voir la documentation <ExternalLink size={13} /></a></div></div><footer className="modal-footer"><span><i className="status-dot online" /> Salle active et sauvegardée</span><button className="primary-button" onClick={onClose}>Retour à la table</button></footer></ModalShell>;
+}
+
+/**
+ * Section réservée au MJ : génération d'un lien d'invitation secret.
+ * Le nouvel arrivant crée un compte ou se connecte depuis le lien, puis est
+ * associé automatiquement à la campagne. Le MJ peut optionnellement provoquer
+ * la création automatique d'un personnage basé sur un template choisi.
+ * Régénérer le lien invalide l'ancien jeton.
+ */
+function InviteLinkSection({ room, onNotify, copy, copied }: { room: RoomState; onNotify: (text: string) => void; copy: (text: string, message: string) => Promise<void>; copied: boolean }) {
+  const [invite, setInvite] = useState<CampaignInvite | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [createCharacter, setCreateCharacter] = useState(false);
+  const [templateId, setTemplateId] = useState<string>('');
+
+  useEffect(() => {
+    let disposed = false;
+    getRoomInvite(room.id)
+      .then((current) => {
+        if (disposed) return;
+        setInvite(current);
+        if (current) {
+          setCreateCharacter(current.config.createCharacter);
+          setTemplateId(current.config.templateId ?? '');
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => { if (!disposed) setLoading(false); });
+    return () => { disposed = true; };
+  }, [room.id]);
+
+  const generate = async () => {
+    setBusy(true);
+    try {
+      const next = await generateRoomInvite(room.id, {
+        createCharacter,
+        templateId: createCharacter && templateId ? templateId : null,
+      });
+      setInvite(next);
+      onNotify(invite ? 'Nouveau lien généré : l’ancien est invalidé.' : 'Lien d’invitation généré.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Génération impossible.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revoke = async () => {
+    setBusy(true);
+    try {
+      await revokeRoomInvite(room.id);
+      setInvite(null);
+      onNotify('Lien d’invitation révoqué.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Révocation impossible.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const fullUrl = invite ? `${window.location.origin}${invite.url}` : '';
+
+  return <section className="invite-link-section">
+    <label className="field-label">LIEN D’INVITATION AUTOMATIQUE (MJ)</label>
+    <p className="admin-form-hint">Le nouvel arrivant crée un compte ou se connecte depuis ce lien, puis rejoint automatiquement la campagne. Régénérer le lien invalide l’ancien.</p>
+    <label className="admin-member-row invite-create-character">
+      <input type="checkbox" checked={createCharacter} onChange={(e) => setCreateCharacter(e.target.checked)} />
+      <span>Créer automatiquement un personnage à l’arrivée <em>(uniquement s’il n’en a pas déjà un)</em></span>
+    </label>
+    {createCharacter && <InviteTemplatePicker roomId={room.id} value={templateId} onChange={setTemplateId} />}
+    <div className="invite-link-actions">
+      <button className="secondary-button compact" onClick={() => void generate()} disabled={busy || loading}>
+        <RefreshCw size={14} />{invite ? 'Régénérer le lien' : 'Générer le lien'}
+      </button>
+      {invite && <button className="icon-button danger" title="Révoquer le lien" onClick={() => void revoke()} disabled={busy}><Trash2 size={14} /></button>}
+    </div>
+    {loading ? <p className="admin-form-hint">Chargement…</p> : invite ? <div className="copy-field">
+      <Link size={16} />
+      <input readOnly value={fullUrl} onFocus={(event) => event.target.select()} />
+      <button onClick={() => void copy(fullUrl, 'Lien d’invitation copié.')}>{copied ? <Check size={16} /> : <Copy size={16} />}{copied ? 'Copié' : 'Copier'}</button>
+    </div> : <p className="admin-form-hint">Aucun lien actif. Générez-en un pour inviter de nouveaux joueurs.</p>}
+  </section>;
+}
+
+/** Sélecteur de template pour la création automatique de personnage. */
+function InviteTemplatePicker({ roomId, value, onChange }: { roomId: string; value: string; onChange: (id: string) => void }) {
+  const [templates, setTemplates] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => {
+    let disposed = false;
+    getCharacterTemplates(roomId)
+      .then((list) => { if (!disposed) setTemplates(list.map((t) => ({ id: t.id, name: t.name }))); })
+      .catch(() => undefined);
+    return () => { disposed = true; };
+  }, [roomId]);
+  return <label className="invite-template-picker">
+    <span>Template du personnage</span>
+    <select value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">— Choisir un template —</option>
+      {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+    </select>
+  </label>;
 }
 
 interface CharacterModalProps {

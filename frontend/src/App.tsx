@@ -4,6 +4,7 @@ import { navigate, useRoute } from './router';
 import LoginPage from './pages/LoginPage';
 import CampaignSelectPage from './pages/CampaignSelectPage';
 import AdminPage from './pages/AdminPage';
+import InvitePage from './pages/InvitePage';
 import HugginnApp from './HugginnApp';
 import CharacterPopoutPage from './pages/CharacterPopoutPage';
 import JournalPopoutPage from './pages/JournalPopoutPage';
@@ -17,6 +18,10 @@ function Root() {
   const route = useRoute();
 
   if (status === 'loading') return <LoadingScreen />;
+
+  // Page d'invitation : accessible à tous, connectés ou non.
+  if (route.name === 'invite') return <InvitePage token={route.token} />;
+
   if (status === 'anonymous' || !user) return <LoginPage />;
 
   if (route.name === 'admin') {

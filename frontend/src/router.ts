@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
  * Routage minimal par History API :
  *   /              → accueil (connexion ou choix de campagne)
  *   /admin         → interface d'administration
+ *   /invite/:token → page publique d'invitation (création de compte / connexion)
  *   /campaign/:id  → lien fixe vers le cœur d'une campagne
  *   /campaign/:id/characters/:characterId → fiche autonome détachable
  *   /campaign/:id/journal/:noteId         → journal autonome détachable
@@ -12,6 +13,7 @@ import { useCallback, useEffect, useState } from 'react';
 export type Route =
   | { name: 'home' }
   | { name: 'admin' }
+  | { name: 'invite'; token: string }
   | { name: 'campaign'; campaignId: string }
   | { name: 'character'; campaignId: string; characterId: string }
   | { name: 'journal'; campaignId: string; noteId: string }
@@ -21,6 +23,8 @@ export function parseRoute(path: string): Route {
   const cleaned = path.replace(/\/+$/, '') || '/';
   if (cleaned === '/') return { name: 'home' };
   if (cleaned === '/admin') return { name: 'admin' };
+  const inviteMatch = cleaned.match(/^\/invite\/([a-f0-9]{16,128})$/);
+  if (inviteMatch) return { name: 'invite', token: inviteMatch[1] };
   const characterMatch = cleaned.match(/^\/campaign\/([a-zA-Z0-9_-]{1,64})\/characters\/([a-zA-Z0-9_-]{1,64})$/);
   if (characterMatch) return { name: 'character', campaignId: characterMatch[1], characterId: characterMatch[2] };
   const journalMatch = cleaned.match(/^\/campaign\/([a-zA-Z0-9_-]{1,64})\/journal\/([a-zA-Z0-9_-]{1,64})$/);

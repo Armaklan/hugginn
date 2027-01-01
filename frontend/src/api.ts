@@ -110,6 +110,53 @@ export const getAvailableTemplates = (roomId: string) =>
 /** MJ : remplace les templates associés à la campagne. */
 export const setRoomTemplates = (roomId: string, templateIds: string[]) =>
   apiRequest<Campaign>(`/api/rooms/${encodeURIComponent(roomId)}/templates`, { method: 'PUT', body: JSON.stringify({ templateIds }) });
+
+// --- Liens d'invitation ---
+
+export interface InviteInfo {
+  campaignId: string;
+  campaignName: string;
+  createCharacter: boolean;
+  templateId: string | null;
+  templateName: string | null;
+}
+
+export interface CampaignInvite {
+  token: string;
+  url: string;
+  config: { createCharacter: boolean; templateId: string | null };
+}
+
+export interface InviteRedeemResult {
+  token?: string;
+  user?: User;
+  generatedPassword?: string | null;
+  campaignId: string;
+  campaignName: string;
+  characterId: string | null;
+}
+
+/** Public : infos sur une invitation (sans authentification). */
+export const getInviteInfo = (token: string) =>
+  apiRequest<InviteInfo>(`/api/invite/${encodeURIComponent(token)}`);
+/** Public : crée un compte via une invitation et rejoint la campagne. */
+export const registerWithInvite = (token: string, payload: { displayName: string; login?: string; password?: string }) =>
+  apiRequest<InviteRedeemResult>(`/api/invite/${encodeURIComponent(token)}/register`, { method: 'POST', body: JSON.stringify(payload) });
+/** Public : connecte un compte existant via une invitation et rejoint la campagne. */
+export const loginWithInvite = (token: string, payload: { login: string; password: string }) =>
+  apiRequest<InviteRedeemResult>(`/api/invite/${encodeURIComponent(token)}/login`, { method: 'POST', body: JSON.stringify(payload) });
+/** Authentifié : rejoint la campagne via une invitation. */
+export const redeemInvite = (token: string) =>
+  apiRequest<InviteRedeemResult>(`/api/invite/${encodeURIComponent(token)}/redeem`, { method: 'POST' });
+/** MJ : lit le lien d'invitation courant (null si aucun). */
+export const getRoomInvite = (roomId: string) =>
+  apiRequest<CampaignInvite | null>(`/api/rooms/${encodeURIComponent(roomId)}/invite`);
+/** MJ : génère ou régénère le lien d'invitation (invalide l'ancien). */
+export const generateRoomInvite = (roomId: string, config: { createCharacter: boolean; templateId: string | null }) =>
+  apiRequest<CampaignInvite>(`/api/rooms/${encodeURIComponent(roomId)}/invite`, { method: 'POST', body: JSON.stringify(config) });
+/** MJ : révoque le lien d'invitation courant. */
+export const revokeRoomInvite = (roomId: string) =>
+  apiRequest<{ ok: boolean }>(`/api/rooms/${encodeURIComponent(roomId)}/invite`, { method: 'DELETE' });
 export const assignCharacterOwnerRequest = (roomId: string, id: string, ownerId: string | null) =>
   apiRequest<Character>(`/api/rooms/${encodeURIComponent(roomId)}/characters/${encodeURIComponent(id)}/owner`, { method: 'PATCH', body: JSON.stringify({ ownerId }) });
 

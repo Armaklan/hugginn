@@ -11,8 +11,8 @@ import {
 import { canAccessScene, canManageScene, getScene, httpError, musicTrackSummary, projectCharacter, projectTemplate } from './roomModel.js';
 import { rollDice } from './dice.js';
 import { DEFAULT_ROOM_ID, createSeedRoom } from './seed.js';
-import { bootstrapAdmin, registerCampaign, listCampaigns, flushAuth, userCanAccessCampaign, ensureCampaignForAccess, ensureUserCampaignMembership, isCampaignGm, isValidDiceColor, setUserDiceColor, getCampaign, getCampaignTemplate, getCampaignMember, listCampaignMembers, listTemplates, findTemplate, listUsers, setCampaignMembers, setCampaignTemplates } from './auth.js';
-import { authRouter, adminRouter, requireCampaignAccess, userFromToken } from './authRoutes.js';
+import { bootstrapAdmin, registerCampaign, listCampaigns, flushAuth, userCanAccessCampaign, ensureCampaignForAccess, ensureUserCampaignMembership, isCampaignGm, isValidDiceColor, setUserDiceColor, getCampaign, getCampaignTemplate, getCampaignMember, listCampaignMembers, listTemplates, findTemplate, listUsers, setCampaignMembers, setCampaignTemplates, generateCampaignInvite, revokeCampaignInvite, getCampaignInvite, resolveInviteToken, redeemCampaignInvite, createUser, createSession, authenticate } from './auth.js';
+import { authRouter, adminRouter, requireCampaignAccess, requireAuth, userFromToken } from './authRoutes.js';
 import { handleJournalYjsUpgrade, destroyJournalDoc, flushJournalCollab } from './journalCollab.js';
 import { saveRoomUpload, getRoomUpload } from './uploads.js';
 
@@ -202,6 +202,93 @@ function sceneForSocket(ws, sceneId) {
   if (!canAccessScene(ws.user, scene, Boolean(ws.fullAccess), isCampaignGm(ws.user, ws.room))) throw httpError(404, 'Scène introuvable');
   return scene;
 }
+
+// --- Liens d'invitation publics ---------------------------------------------
+// Ces routes sont volontairement hors du middleware requireCampaignAccess :
+// le jeton d'invitation EST l'autorisation. Toute personne possédant le lien
+// peut consulter les infos publiques, créer un compte ou se connecter, puis
+// être associée automatiquement à la campagne cible.
+
+/** Crée le personnage configuré par l'invitation si le nouvel arrivant n'en a pas déjà un. */
+function maybeCreateInviteCharacter(redeemed, user) {
+  if (!redeemed.createCharacter || !redeemed.templateId || redeemed.alreadyMember) return null;
+  const room = getRoom(redeemed.campaignId);
+  if (room.characters.some((c) => c.ownerId === user.id)) return null;
+  try {
+    const template = getCampaignTemplate(redeemed.campaignId, redeemed.templateId);
+    const character = createCharacter(redeemed.campaignId, template, {
+      name: user.displayName,
+      player: user.displayName,
+      ownerId: user.id,
+    });
+    broadcastCampaignState(redeemed.campaignId);
+    return character;
+  } catch {
+    return null; // template retiré ou invalide entre-temps : on ignore la création
+  }
+}
+
+app.get('/api/invite/:token', (req, res, next) => {
+  try {
+    const invite = resolveInviteToken(req.params.token);
+    if (!invite) throw httpError(404, 'Lien d’invitation invalide ou expiré');
+    res.json(invite);
+  } catch (error) { next(error); }
+});
+
+app.post('/api/invite/:token/register', (req, res, next) => {
+  try {
+    if (!resolveInviteToken(req.params.token)) throw httpError(404, 'Lien d’invitation invalide ou expiré');
+    const created = createUser({
+      displayName: req.body?.displayName,
+      login: req.body?.login,
+      password: req.body?.password,
+      role: 'user',
+    });
+    const session = createSession(created.user.id);
+    const redeemed = redeemCampaignInvite(req.params.token, created.user.id);
+    const character = maybeCreateInviteCharacter(redeemed, created.user);
+    res.status(201).json({
+      token: session.token,
+      user: created.user,
+      generatedPassword: created.generatedPassword,
+      campaignId: redeemed.campaignId,
+      campaignName: redeemed.campaignName,
+      characterId: character?.id ?? null,
+    });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/invite/:token/login', (req, res, next) => {
+  try {
+    if (!resolveInviteToken(req.params.token)) throw httpError(404, 'Lien d’invitation invalide ou expiré');
+    const user = authenticate(req.body?.login, req.body?.password);
+    if (!user) throw httpError(401, 'Login ou mot de passe incorrect');
+    const session = createSession(user.id);
+    const redeemed = redeemCampaignInvite(req.params.token, user.id);
+    const character = maybeCreateInviteCharacter(redeemed, user);
+    res.json({
+      token: session.token,
+      user,
+      campaignId: redeemed.campaignId,
+      campaignName: redeemed.campaignName,
+      characterId: character?.id ?? null,
+    });
+  } catch (error) { next(error); }
+});
+
+// Utilisateur déjà connecté qui ouvre le lien : simple association à la campagne.
+app.post('/api/invite/:token/redeem', requireAuth, (req, res, next) => {
+  try {
+    const redeemed = redeemCampaignInvite(req.params.token, req.user.id);
+    const character = maybeCreateInviteCharacter(redeemed, req.user);
+    res.json({
+      campaignId: redeemed.campaignId,
+      campaignName: redeemed.campaignName,
+      characterId: character?.id ?? null,
+    });
+  } catch (error) { next(error); }
+});
 
 // --- Salles : authentification + accès à la campagne requis -----------------
 
@@ -395,6 +482,39 @@ app.put('/api/rooms/:roomId/templates', (req, res, next) => {
     res.json(setCampaignTemplates(roomId(req), req.body?.templateIds));
   } catch (error) { next(error); }
 });
+
+// --- Lien d'invitation de la campagne (MJ) -----------------------------------
+// Le MJ génère un lien secret que les nouveaux joueurs peuvent utiliser pour
+// créer un compte ou se connecter, puis rejoindre automatiquement la campagne.
+// Régénérer le lien invalide l'ancien jeton.
+
+app.get('/api/rooms/:roomId/invite', (req, res, next) => {
+  try {
+    if (!requestIsGm(req)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
+    const invite = getCampaignInvite(roomId(req));
+    res.json(invite ? { ...invite, url: `/invite/${invite.token}` } : null);
+  } catch (error) { next(error); }
+});
+
+app.post('/api/rooms/:roomId/invite', (req, res, next) => {
+  try {
+    if (!requestIsGm(req)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
+    const invite = generateCampaignInvite(roomId(req), {
+      createCharacter: req.body?.createCharacter === true,
+      templateId: req.body?.templateId ? String(req.body.templateId) : null,
+    });
+    res.status(201).json({ ...invite, url: `/invite/${invite.token}` });
+  } catch (error) { next(error); }
+});
+
+app.delete('/api/rooms/:roomId/invite', (req, res, next) => {
+  try {
+    if (!requestIsGm(req)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
+    revokeCampaignInvite(roomId(req));
+    res.json({ ok: true });
+  } catch (error) { next(error); }
+});
+
 app.get('/api/rooms/:roomId/character-templates', (req, res, next) => {
   try {
     const campaign = getCampaign(roomId(req));
@@ -556,6 +676,11 @@ app.get('/api/openapi.json', (req, res) => res.json({
     '/api/rooms/{roomId}/available-users': { get: { summary: 'Lister tous les comptes associables à la campagne (MJ)', responses: { 200: { description: 'Utilisateurs hors administrateur global' } } } },
     '/api/rooms/{roomId}/available-templates': { get: { summary: 'Lister tous les templates valides du catalogue (MJ)', responses: { 200: { description: 'Templates valides' } } } },
     '/api/rooms/{roomId}/templates': { put: { summary: 'Remplacer les templates associés à la campagne { templateIds } (MJ)', responses: { 200: { description: 'Templates mis à jour' } } } },
+    '/api/rooms/{roomId}/invite': { get: { summary: 'Lire le lien d’invitation courant (MJ)', responses: { 200: { description: 'Lien actif ou null' } } }, post: { summary: 'Générer/régénérer le lien d’invitation { createCharacter, templateId } — invalide l’ancien (MJ)', responses: { 201: { description: 'Jeton secret et URL du lien' } } }, delete: { summary: 'Révoquer le lien d’invitation (MJ)', responses: { 200: { description: 'Lien révoqué' } } } },
+    '/api/invite/{token}': { get: { summary: 'Infos publiques d’une invitation (sans auth)', responses: { 200: { description: 'Campagne, création de personnage, template' }, 404: { description: 'Lien invalide ou expiré' } } } },
+    '/api/invite/{token}/register': { post: { summary: 'Créer un compte via une invitation et rejoindre la campagne', responses: { 201: { description: 'Session, utilisateur, campagne, personnage éventuel' } } } },
+    '/api/invite/{token}/login': { post: { summary: 'Se connecter via une invitation et rejoindre la campagne', responses: { 200: { description: 'Session, campagne, personnage éventuel' } } } },
+    '/api/invite/{token}/redeem': { post: { summary: 'Rejoindre la campagne via une invitation (utilisateur déjà connecté)', responses: { 200: { description: 'Campagne rejointe, personnage éventuel' } } } },
     '/api/rooms/{roomId}/character-templates': { get: { summary: 'Lister les templates associés à la campagne', responses: { 200: { description: 'Templates associés avec leur schéma projeté selon les droits' } } } },
     '/api/rooms/{roomId}/characters': { post: { summary: 'Créer un personnage depuis un template associé', responses: { 201: { description: 'Personnage créé et associé à son créateur joueur' } } } },
     '/api/rooms/{roomId}/characters/{characterId}': { patch: { summary: 'Modifier une fiche (valeurs, états actifs, avatar, statut) par son propriétaire ou le MJ', responses: { 200: { description: 'Personnage modifié' } } } },

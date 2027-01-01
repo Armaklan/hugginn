@@ -4,3 +4,26 @@
 .toast-stack{position:fixed;z-index:150;right:22px;bottom:20px;display:flex;align-items:flex-end;flex-direction:column;gap:8px;pointer-events:none}.toast{display:flex;align-items:center;gap:9px;max-width:370px;padding:11px 12px;color:#d9d9e2;background:#252833;border:1px solid #444753;border-radius:7px;box-shadow:0 8px 25px #0006;font-size:11px;pointer-events:auto;animation:toast-in .2s ease}@keyframes toast-in{from{opacity:0;transform:translateX(15px)}to{opacity:1;transform:translateX(0)}}.toast>svg{flex:0 0 auto;color:#b9a0f1}.toast-success>svg{color:#75bd9b}.toast-error>svg{color:#d47b6d}.toast span{line-height:1.4}.toast button{display:grid;place-items:center;margin-left:5px;padding:2px;color:#777d8d;background:transparent;border:0}
 .element-edit-body select{width:100%;padding:8px 9px;color:#e7e7ed;background:#11141b;border:1px solid #3b3e4b;border-radius:5px;outline:0;font-size:12px;cursor:pointer}
 .element-edit-body select:focus{border-color:#8b6fc2}
+
+/* --- Lien d'invitation automatique (MJ) et page publique /invite --- */
+.invite-link-section{margin-bottom:20px;padding:14px;text-align:left;background:#20232e;border:1px solid #4a3f63;border-radius:8px}
+.invite-link-section .field-label{color:#c0a7ef}
+.invite-link-section .admin-form-hint{margin:6px 0 10px}
+.invite-create-character{display:flex;align-items:flex-start;gap:8px;margin:8px 0;padding:8px;background:#11141b;border:1px solid #3b3e4b;border-radius:6px;cursor:pointer;font-size:11px;text-align:left}
+.invite-create-character input{margin-top:2px}
+.invite-create-character em{color:#777d8d;font-size:9px}
+.invite-template-picker{display:block;margin:8px 0;text-align:left}
+.invite-template-picker>span{display:block;margin-bottom:5px;color:#7f8494;font-size:9px;font-weight:600}
+.invite-template-picker select{width:100%;padding:8px 9px;color:#e7e7ed;background:#11141b;border:1px solid #3b3e4b;border-radius:5px;outline:0;font-size:12px;cursor:pointer}
+.invite-template-picker select:focus{border-color:#8b6fc2}
+.invite-link-actions{display:flex;align-items:center;gap:8px;margin:10px 0}
+.invite-campaign-banner{display:flex;align-items:center;gap:12px;margin:0 0 20px;padding:14px;text-align:left;background:#20232e;border:1px solid #4a3f63;border-radius:8px}
+.invite-campaign-banner>svg{flex:0 0 auto;color:#d7b46a}
+.invite-campaign-banner>div{display:flex;flex-direction:column;gap:2px}
+.invite-campaign-banner span{color:#9499a8;font-size:10px}
+.invite-campaign-banner strong{color:#d8c9f5;font-size:15px}
+.invite-campaign-banner small{color:#a99dbc;font-size:10px;line-height:1.4}
+.invite-join-current{display:flex;flex-direction:column;gap:12px}
+.invite-join-current p{margin:0;color:#9499a8;font-size:12px}
+.invite-join-current .text-button{align-self:center}
+.invite-mode-tabs{margin-bottom:16px}
