@@ -88,7 +88,9 @@ function rollDetail(roll: DiceRoll): string {
   if (roll.groups?.length) {
     const parts = roll.groups.map((group, index) => {
       const sign = group.sign < 0 ? '− ' : index > 0 ? '+ ' : '';
-      return `${sign}${group.count}d${group.sides} [${group.results.join(', ')}]`;
+      // Suffixe explosif rappelé dans le détail (les relances apparaissent dans les résultats).
+      const suffix = group.explosive === 'once' ? 'e' : group.explosive === 'repeat' ? 'E' : '';
+      return `${sign}${group.count}d${group.sides}${suffix} [${group.results.join(', ')}]`;
     });
     if (roll.modifier) parts.push(`${roll.modifier > 0 ? '+ ' : '− '}${Math.abs(roll.modifier)}`);
     return parts.join(' ');
@@ -155,7 +157,7 @@ function DicePanel({ room, onRoll }: { room: RoomState; onRoll: (formula: string
       <div className="panel-heading"><span><Dices size={14} /> LANCEUR DE DÉS</span><button className={`icon-button tiny ${showHistory ? 'active' : ''}`} title="Historique des jets" onClick={() => setShowHistory(!showHistory)}><History size={15} /></button></div>
       <div className="dice-quick-grid">{dice.map((value) => <button key={value} onClick={() => { setFormula(`1d${value}`); onRoll(`1d${value}`); }} className={value === 20 ? 'd20' : ''}><span className={`die-shape die-${value}`}>{value === 20 ? '⬡' : value === 100 ? '⬢' : '◇'}</span><span>d{value}</span></button>)}</div>
       <form className="dice-form" onSubmit={submitRoll}><input value={formula} onChange={(event) => setFormula(event.target.value)} aria-label="Formule de dés" spellCheck={false} /><button type="submit" className="roll-button"><Dices size={16} />Lancer</button></form>
-      <div className="dice-form-hint">Ex. <button type="button" onClick={() => setFormula('2d6 + 3')}>2d6 + 3</button> · <button type="button" onClick={() => setFormula('1d20 + 5')}>1d20 + 5</button> · <button type="button" onClick={() => setFormula('1d10 + 1d8')}>1d10 + 1d8</button></div>
+      <div className="dice-form-hint">Ex. <button type="button" onClick={() => setFormula('2d6 + 3')}>2d6 + 3</button> · <button type="button" onClick={() => setFormula('1d20 + 5')}>1d20 + 5</button> · <button type="button" onClick={() => setFormula('1d10 + 1d8')}>1d10 + 1d8</button> · <button type="button" onClick={() => setFormula('1d6e')} title="Dé explosif : sur un maximum, une relance ajoutée">1d6e</button> · <button type="button" onClick={() => setFormula('1d6E')} title="Explosif à répétition : relance tant que le maximum sort">1d6E</button></div>
       {lastRoll && !showHistory && <div className="last-roll" key={lastRoll.id}><div className="last-roll-top"><span>DERNIER JET</span><span>{lastRoll.author}</span></div><div className="last-roll-result"><strong>{lastRoll.total}</strong><div><span>{lastRoll.formula}</span><small>{rollDetail(lastRoll)}</small></div><Sparkles size={17} /></div></div>}
       {!showHistory && previousRolls.length > 0 && <div className="roll-history roll-history-recent">{previousRolls.map(renderRollRow)}</div>}
       {showHistory && <div className="roll-history">{recentRolls.slice(0, 12).map(renderRollRow)}{room.rolls.length === 0 && <p className="empty-copy">Aucun jet pour le moment.</p>}</div>}

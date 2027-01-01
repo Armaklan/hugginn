@@ -151,6 +151,10 @@ export interface DiceRollGroup {
   sides: number;
   sign: number;
   results: number[];
+  /** Dés explosifs (suffixes « e »/« E ») : 'once' = une relance si maximum,
+   *  'repeat' = relance tant que le maximum sort. results contient alors plus
+   *  de valeurs que count (relances comprises). */
+  explosive?: 'once' | 'repeat';
 }
 
 export interface DiceRoll {
