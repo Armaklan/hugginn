@@ -3,18 +3,18 @@ import express from 'express';
 import cors from 'cors';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
-  getRoom, getRoomForUser, addElement, updateElement, deleteElement, updateBoard,
+  getRoom, getRoomForUser, getNote, addElement, updateElement, deleteElement, updateBoard,
   replaceElements, patchElements, addMessage, addRoll, createCharacter, updateCharacter, assignCharacterOwner, deleteCharacter, upsertNote, deleteNote,
   createScene, updateScene, activateScene, deleteScene, flush, setTemplateCatalogProvider, DATA_DIR,
   addMusicTrack, renameMusicTrack, deleteMusicTrack, setMusicPlayback, getMusicTrackAudio, parseMusicDataUrl,
   setRoomTheme, setManualDiceSystems,
 } from './store.js';
-import { canAccessScene, canManageScene, getScene, httpError, musicTrackSummary, projectCharacter, projectTemplate } from './roomModel.js';
+import { canAccessNote, canAccessScene, canManageScene, getScene, httpError, musicTrackSummary, projectCharacter, projectNote, projectTemplate } from './roomModel.js';
 import { rollFormula } from './dice.js';
 import { DEFAULT_ROOM_ID, createSeedRoom } from './seed.js';
 import { bootstrapAdmin, registerCampaign, listCampaigns, flushAuth, userCanAccessCampaign, ensureCampaignForAccess, ensureUserCampaignMembership, isCampaignGm, isValidDiceColor, setUserDiceColor, getCampaign, getCampaignTemplate, getCampaignMember, listCampaignMembers, listTemplates, findTemplate, listUsers, setCampaignMembers, setCampaignTemplates, setCampaignListener, generateCampaignInvite, revokeCampaignInvite, getCampaignInvite, resolveInviteToken, redeemCampaignInvite, createUser, createSession, authenticate } from './auth.js';
 import { authRouter, adminRouter, requireCampaignAccess, requireAuth, userFromToken } from './authRoutes.js';
-import { handleJournalYjsUpgrade, destroyJournalDoc, flushJournalCollab } from './journalCollab.js';
+import { handleJournalYjsUpgrade, destroyJournalDoc, flushJournalCollab, revokeUnauthorizedJournalClients } from './journalCollab.js';
 import { saveRoomUpload, getRoomUpload } from './uploads.js';
 
 const app = express();
@@ -114,6 +114,43 @@ function sceneForRequest(req, sceneId = requestedSceneId(req)) {
 function requireSceneManager(req, scene) {
   if (!requestIsGm(req)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
   if (!canManageScene(req.user, scene, false, true)) throw httpError(404, 'Scène introuvable');
+}
+
+/** Champs de visibilité d'un journal (réservés au MJ) : valide le payload et
+ * retourne un patch prêt à fusionner. Les joueurs autorisés doivent être
+ * membres de la campagne. */
+function noteVisibilityFields(room, isGm, body) {
+  const source = body && typeof body === 'object' ? body : {};
+  const hasVisibility = Object.prototype.hasOwnProperty.call(source, 'visibility');
+  const hasAllowed = Object.prototype.hasOwnProperty.call(source, 'allowedUserIds');
+  if (!hasVisibility && !hasAllowed) return {};
+  if (!isGm) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
+  const patch = {};
+  if (hasVisibility) {
+    if (source.visibility !== 'public' && source.visibility !== 'private') {
+      throw httpError(400, 'Visibilité invalide : « public » ou « private » attendu');
+    }
+    patch.visibility = source.visibility;
+  }
+  if (hasAllowed) {
+    if (!Array.isArray(source.allowedUserIds)) throw httpError(400, 'allowedUserIds doit être une liste d’identifiants de joueurs');
+    const memberIds = new Set(listCampaignMembers(room).map((member) => member.id));
+    const ids = [...new Set(source.allowedUserIds.map((id) => String(id).trim()).filter(Boolean))];
+    for (const id of ids) {
+      if (!memberIds.has(id)) throw httpError(400, 'Ce joueur n’est pas membre de la campagne');
+    }
+    patch.allowedUserIds = ids;
+  }
+  return patch;
+}
+
+/** Ferme les canaux Yjs d'un journal dont l'accès vient d'être retiré. */
+function revokeNoteJournalAccess(room, noteId) {
+  revokeUnauthorizedJournalClients(room, noteId, (access) => {
+    let note;
+    try { note = getNote(room, noteId); } catch { return false; }
+    return canAccessNote(access.user || null, note, Boolean(access.fullAccess), isCampaignGm(access.user, room));
+  });
 }
 
 // --- Présence et diffusion temps réel, propres à chaque scène ---------------
@@ -610,19 +647,26 @@ app.delete('/api/rooms/:roomId/characters/:characterId', (req, res, next) => {
 });
 app.post('/api/rooms/:roomId/notes', (req, res, next) => {
   try {
-    const note = upsertNote(roomId(req), req.body || {}, req.user?.displayName);
-    broadcastCampaignState(roomId(req)); res.status(201).json(note);
+    const room = roomId(req);
+    const isGm = requestIsGm(req);
+    const note = upsertNote(room, { ...(req.body || {}), ...noteVisibilityFields(room, isGm, req.body) }, req.user?.displayName, { user: req.user, isGm, fullAccess: Boolean(req.apiKeyAccess) });
+    revokeNoteJournalAccess(room, note.id);
+    broadcastCampaignState(room); res.status(201).json(projectNote(note, isGm));
   } catch (error) { next(error); }
 });
 app.patch('/api/rooms/:roomId/notes/:noteId', (req, res, next) => {
   try {
-    const note = upsertNote(roomId(req), { ...(req.body || {}), id: req.params.noteId }, req.user?.displayName);
-    broadcastCampaignState(roomId(req)); res.json(note);
+    const room = roomId(req);
+    const isGm = requestIsGm(req);
+    const note = upsertNote(room, { ...(req.body || {}), id: req.params.noteId, ...noteVisibilityFields(room, isGm, req.body) }, req.user?.displayName, { user: req.user, isGm, fullAccess: Boolean(req.apiKeyAccess) });
+    revokeNoteJournalAccess(room, note.id);
+    broadcastCampaignState(room); res.json(projectNote(note, isGm));
   } catch (error) { next(error); }
 });
 app.delete('/api/rooms/:roomId/notes/:noteId', (req, res, next) => {
   try {
-    const result = deleteNote(roomId(req), req.params.noteId);
+    const isGm = requestIsGm(req);
+    const result = deleteNote(roomId(req), req.params.noteId, { user: req.user, isGm, fullAccess: Boolean(req.apiKeyAccess) });
     destroyJournalDoc(roomId(req), req.params.noteId);
     broadcastCampaignState(roomId(req)); res.json(result);
   } catch (error) { next(error); }
@@ -744,8 +788,8 @@ app.get('/api/openapi.json', (req, res) => res.json({
     '/api/rooms/{roomId}/characters': { post: { summary: 'Créer un personnage depuis un template associé', responses: { 201: { description: 'Personnage créé et associé à son créateur joueur' } } } },
     '/api/rooms/{roomId}/characters/{characterId}': { patch: { summary: 'Modifier une fiche (valeurs, états actifs, avatar, statut) par son propriétaire ou le MJ', responses: { 200: { description: 'Personnage modifié' } } }, delete: { summary: 'Supprimer un personnage (MJ)', responses: { 200: { description: 'Personnage supprimé' } } } },
     '/api/rooms/{roomId}/characters/{characterId}/owner': { patch: { summary: 'Associer ou dissocier un personnage (MJ)', responses: { 200: { description: 'Association ownerId mise à jour' } } } },
-    '/api/rooms/{roomId}/notes': { post: { summary: 'Créer un bloc-note collaboratif du journal', responses: { 201: { description: 'Note créée' } } } },
-    '/api/rooms/{roomId}/notes/{noteId}': { patch: { summary: 'Modifier un bloc-note du journal', responses: { 200: { description: 'Note modifiée' } } }, delete: { summary: 'Supprimer un bloc-note du journal', responses: { 200: { description: 'Note supprimée' } } } },
+    '/api/rooms/{roomId}/notes': { post: { summary: 'Créer un bloc-note collaboratif du journal (visibility « public »/« private » et allowedUserIds : MJ uniquement)', responses: { 201: { description: 'Note créée' } } } },
+    '/api/rooms/{roomId}/notes/{noteId}': { patch: { summary: 'Modifier un bloc-note du journal (titre, contenu ; visibilité et joueurs autorisés : MJ) — 404 si le journal privé n’est pas accessible', responses: { 200: { description: 'Note modifiée' } } }, delete: { summary: 'Supprimer un bloc-note du journal — 404 si le journal privé n’est pas accessible', responses: { 200: { description: 'Note supprimée' } } } },
     '/api/rooms/{roomId}/music': { get: { summary: 'Lister les musiques de la campagne (métadonnées) et la lecture en cours', responses: { 200: { description: 'Pistes et lecture courante' } } }, post: { summary: 'Ajouter une musique { name, dataUrl } — data URL audio/* de 10 Mo max (MJ)', responses: { 201: { description: 'Musique ajoutée' } } } },
     '/api/rooms/{roomId}/music/{trackId}': { patch: { summary: 'Renommer une musique (MJ)', responses: { 200: { description: 'Musique renommée' } } }, delete: { summary: 'Supprimer une musique (MJ) — arrête la lecture si la piste était diffusée', responses: { 200: { description: 'Musique supprimée' } } } },
     '/api/rooms/{roomId}/music/{trackId}/audio': { get: { summary: 'Streamer le contenu audio d\'une piste (binaire, Content-Type audio/*)', responses: { 200: { description: 'Fichier audio' } } } },
@@ -782,17 +826,20 @@ server.on('upgrade', (request, socket, head) => {
   }
 
   // Canal collaboratif Yjs d'un journal : même authentification que /ws,
-  // plus l'existence de la note dans la campagne.
+  // plus l'existence de la note dans la campagne et le droit de la voir.
+  // Un journal privé n'ouvre son canal qu'au MJ et aux joueurs autorisés ;
+  // les autres reçoivent un 404 qui ne révèle pas son existence.
   if (journalYjsMatch) {
     const noteId = journalYjsMatch[1];
-    let noteExists = false;
-    try { noteExists = getRoom(room).notes.some((note) => note.id === noteId); } catch { noteExists = false; }
-    if (!noteExists) {
+    let note = null;
+    try { note = getNote(room, noteId); } catch { note = null; }
+    const isGm = isCampaignGm(user, room);
+    if (!note || !canAccessNote(user, note, apiKeyOk, isGm)) {
       socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
       socket.destroy();
       return;
     }
-    handleJournalYjsUpgrade(request, socket, head, { roomId: room, noteId });
+    handleJournalYjsUpgrade(request, socket, head, { roomId: room, noteId, access: { user, fullAccess: apiKeyOk, isGm } });
     return;
   }
 
@@ -971,14 +1018,18 @@ wss.on('connection', (ws, request) => {
           break;
         case 'note:upsert': {
           const author = roomClients.get(room).get(ws);
-          upsertNote(room, message.note || {}, author?.name);
+          const isGm = isCampaignGm(ws.user, room);
+          const note = upsertNote(room, { ...(message.note || {}), ...noteVisibilityFields(room, isGm, message.note) }, author?.name, { user: ws.user, isGm, fullAccess: Boolean(ws.fullAccess) });
+          revokeNoteJournalAccess(room, note.id);
           broadcastCampaignState(room); break;
         }
-        case 'note:delete':
-          deleteNote(room, message.id);
+        case 'note:delete': {
+          const isGm = isCampaignGm(ws.user, room);
+          deleteNote(room, message.id, { user: ws.user, isGm, fullAccess: Boolean(ws.fullAccess) });
           destroyJournalDoc(room, message.id);
           broadcastCampaignState(room);
           break;
+        }
         case 'music:playback': {
           if (!isCampaignGm(ws.user, room)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
           const author = roomClients.get(room).get(ws);

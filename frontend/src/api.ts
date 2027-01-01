@@ -177,19 +177,34 @@ export interface NotePayload {
   id?: string;
   title: string;
   content: string;
+  /** MJ uniquement : visibilité du journal et joueurs autorisés. */
+  visibility?: 'public' | 'private';
+  allowedUserIds?: string[];
 }
 
+const noteBody = (note: NotePayload, author: string) => JSON.stringify({
+  title: note.title,
+  content: note.content,
+  author,
+  ...(note.visibility ? { visibility: note.visibility } : {}),
+  ...(note.allowedUserIds ? { allowedUserIds: note.allowedUserIds } : {}),
+});
+
 export const saveNoteRequest = (roomId: string, note: NotePayload, author: string) => note.id
-  ? apiRequest<JournalNote>(`/api/rooms/${roomId}/notes/${encodeURIComponent(note.id)}`, { method: 'PATCH', body: JSON.stringify({ title: note.title, content: note.content, author }) })
-  : apiRequest<JournalNote>(`/api/rooms/${roomId}/notes`, { method: 'POST', body: JSON.stringify({ title: note.title, content: note.content, author }) });
+  ? apiRequest<JournalNote>(`/api/rooms/${roomId}/notes/${encodeURIComponent(note.id)}`, { method: 'PATCH', body: noteBody(note, author) })
+  : apiRequest<JournalNote>(`/api/rooms/${roomId}/notes`, { method: 'POST', body: noteBody(note, author) });
 export const deleteNoteRequest = (roomId: string, id: string) => apiRequest<{ id: string }>(`/api/rooms/${roomId}/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+/** MJ : change la visibilité d'un journal (public, ou privé + joueurs autorisés). */
+export const updateNoteVisibilityRequest = (roomId: string, id: string, patch: { visibility: 'public' | 'private'; allowedUserIds: string[] }) =>
+  apiRequest<JournalNote>(`/api/rooms/${encodeURIComponent(roomId)}/notes/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
 
 /** Projection markdown d'un journal édité en collaboratif ; `keepalive` survit
  *  à la fermeture de l'onglet ou de la fenêtre détachée. */
 export const saveNoteProjectionRequest = (roomId: string, note: NotePayload, author: string) =>
   apiRequest<JournalNote>(`/api/rooms/${roomId}/notes/${encodeURIComponent(note.id ?? '')}`, {
     method: 'PATCH',
-    body: JSON.stringify({ title: note.title, content: note.content, author }),
+    body: noteBody(note, author),
     keepalive: true,
   });
 

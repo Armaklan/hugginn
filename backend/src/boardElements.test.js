@@ -9,6 +9,9 @@ process.env.DATA_DIR = directory;
 const store = await import('./store.js');
 
 const ADMIN = { id: 'admin-1', role: 'admin' };
+// Appels store directs (hors routes HTTP) : contexte utilisateur explicite,
+// le contrôle d'accès des notes étant couvert par noteVisibility.test.js.
+const AS_ADMIN = { user: ADMIN, isGm: true };
 
 function setupRoom(roomId) {
   store.ensureRoom(roomId, `Campagne ${roomId}`);
@@ -392,15 +395,15 @@ test('cartes : deleteNote refuse de supprimer une note liée à une carte', () =
   const card = store.addElement(roomId, { type: 'card', x: 0, y: 0, width: 100, height: 100, rotation: 0, data: { label: 'Carte' } }, sceneId);
 
   assert.throws(
-    () => store.deleteNote(roomId, card.data.noteId),
+    () => store.deleteNote(roomId, card.data.noteId, AS_ADMIN),
     (error) => error.status === 400 && error.message === 'Cette note est liée à une carte : supprimez la carte depuis le tableau',
   );
   assert.ok(getNote(roomId, card.data.noteId));
 
   // Une note de journal reste supprimable normalement.
   const journalNote = store.upsertNote(roomId, { title: 'Journal', content: 'Texte' });
-  assert.deepEqual(store.deleteNote(roomId, journalNote.id), { id: journalNote.id });
-  assert.throws(() => store.deleteNote(roomId, journalNote.id), /introuvable/);
+  assert.deepEqual(store.deleteNote(roomId, journalNote.id, AS_ADMIN), { id: journalNote.id });
+  assert.throws(() => store.deleteNote(roomId, journalNote.id, AS_ADMIN), /introuvable/);
 });
 
 test('cartes : replaceElements ramasse les notes carte orphelines et retourne deletedNoteIds', () => {
@@ -446,7 +449,7 @@ test('cartes : la projection reflète le titre actuel de la note liée', () => {
   assert.equal(view.elements.find((entry) => entry.id === card.id).data.label, 'Titre initial');
 
   // Le titre change via le journal : upsertNote préserve le kind de la note.
-  store.upsertNote(roomId, { id: noteId, title: 'Titre modifié', content: 'Contenu riche' }, 'Alice');
+  store.upsertNote(roomId, { id: noteId, title: 'Titre modifié', content: 'Contenu riche' }, 'Alice', AS_ADMIN);
   assert.equal(getNote(roomId, noteId).kind, 'card');
   // L'élément stocké garde son ancien label...
   assert.equal(getElement(roomId, card.id, sceneId).data.label, 'Titre initial');
@@ -496,7 +499,7 @@ test('collage : une carte collée avec un noteId neuf crée sa note puis accepte
   assert.equal(created.title, 'Carte source');
   // Le PATCH de contenu arrive après la création de la note : il la met à
   // jour sans changer son kind.
-  store.upsertNote(roomId, { id: 'paste-note-1', title: 'Carte source', content: 'Contenu copié' }, 'Alice');
+  store.upsertNote(roomId, { id: 'paste-note-1', title: 'Carte source', content: 'Contenu copié' }, 'Alice', AS_ADMIN);
   const updated = getNote(roomId, 'paste-note-1');
   assert.equal(updated.content, 'Contenu copié');
   assert.equal(updated.kind, 'card');

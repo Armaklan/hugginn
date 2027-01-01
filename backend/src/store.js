@@ -14,7 +14,7 @@ import {
 } from '../../shared/linkGeometry.js';
 import {
   clone, createEmptyBoard, getScene, httpError, musicTrackSummary, normalizeRoom, normalizeScene,
-  projectRoom, sceneSummary,
+  projectRoom, sceneSummary, canAccessNote,
 } from './roomModel.js';
 import { migrateImageDataUrls } from './uploads.js';
 import {
@@ -770,19 +770,35 @@ export function setNoteYjsState(roomId, noteId, yjsState) {
   });
 }
 
-export function upsertNote(roomId, payload = {}, author = 'Aventurier') {
+/**
+ * Crée ou met à jour un bloc-note du journal. La visibilité (public/privé) et
+ * la liste des joueurs autorisés sont réservées au MJ ; écrire dans un journal
+ * privé sans y avoir accès répond 404, comme une note inexistante, pour ne pas
+ * révéler son existence. La validation des membres de `allowedUserIds` est
+ * faite côté routes (elles connaissent la campagne).
+ */
+export function upsertNote(roomId, payload = {}, author = 'Aventurier', { user = null, isGm = false, fullAccess = false } = {}) {
+  const hasVisibility = hasOwn(payload, 'visibility') || hasOwn(payload, 'allowedUserIds');
+  if (hasVisibility && !isGm) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
+  // Un patch de visibilité seul (sans titre ni contenu) conserve les valeurs
+  // existantes ; dès que titre ou contenu est fourni, la note ne peut pas
+  // être entièrement vide.
+  const providesContent = hasOwn(payload, 'title') || hasOwn(payload, 'content');
   const title = String(payload.title || '').trim().slice(0, 120);
   const content = String(payload.content || '').slice(0, 100000);
-  if (!title && !content.trim()) throw httpError(400, 'La note ne peut pas être vide');
+  if (providesContent && !title && !content.trim()) throw httpError(400, 'La note ne peut pas être vide');
   return mutateRoom(roomId, (state) => {
     const now = new Date().toISOString();
     const index = payload.id ? state.notes.findIndex((entry) => entry.id === payload.id) : -1;
     if (index === -1) {
+      if (!title && !content.trim()) throw httpError(400, 'La note ne peut pas être vide');
       const item = {
         id: crypto.randomUUID(),
         title: title || 'Sans titre',
         content,
         author: String(payload.author || author).trim().slice(0, 60) || 'Aventurier',
+        visibility: payload.visibility === 'private' ? 'private' : 'public',
+        allowedUserIds: Array.isArray(payload.allowedUserIds) ? payload.allowedUserIds.map((id) => String(id)) : [],
         createdAt: now,
         updatedAt: now,
       };
@@ -790,16 +806,27 @@ export function upsertNote(roomId, payload = {}, author = 'Aventurier') {
       return clone(item);
     }
     const previous = state.notes[index];
-    const item = { ...previous, title: title || 'Sans titre', content, updatedAt: now };
+    if (!canAccessNote(user, previous, fullAccess, isGm)) throw httpError(404, 'Note introuvable');
+    const item = { ...previous, updatedAt: now };
+    if (providesContent) {
+      item.title = title || 'Sans titre';
+      item.content = content;
+    }
+    if (hasOwn(payload, 'visibility')) item.visibility = payload.visibility === 'private' ? 'private' : 'public';
+    if (hasOwn(payload, 'allowedUserIds')) {
+      item.allowedUserIds = Array.isArray(payload.allowedUserIds) ? payload.allowedUserIds.map((id) => String(id)) : [];
+    }
     state.notes[index] = item;
     return clone(item);
   });
 }
 
-export function deleteNote(roomId, noteId) {
+export function deleteNote(roomId, noteId, { user = null, isGm = false, fullAccess = false } = {}) {
   return mutateRoom(roomId, (state) => {
     const note = state.notes.find((entry) => entry.id === noteId);
-    if (!note) throw httpError(404, 'Note introuvable');
+    // 404 également quand la note existe mais n'est pas accessible : on ne
+    // révèle pas l'existence d'un journal privé à un joueur non autorisé.
+    if (!note || !canAccessNote(user, note, fullAccess, isGm)) throw httpError(404, 'Note introuvable');
     if (note.kind === 'card') {
       throw httpError(400, 'Cette note est liée à une carte : supprimez la carte depuis le tableau');
     }

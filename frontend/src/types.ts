@@ -214,6 +214,10 @@ export interface JournalNote {
   updatedAt: string;
   /** 'card' pour les notes dont le contenu appartient à une carte du tableau. */
   kind?: string;
+  /** Visibilité du journal : 'private' = MJ + joueurs autorisés uniquement. */
+  visibility?: 'public' | 'private';
+  /** Joueurs autorisés à ouvrir un journal privé (projection MJ seulement). */
+  allowedUserIds?: string[];
 }
 
 /** Piste musicale de la campagne. La data URL audio reste côté serveur :

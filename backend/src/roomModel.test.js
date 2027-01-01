@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeRoom, normalizeScene, projectRoom } from './roomModel.js';
+import { canAccessNote, normalizeRoom, normalizeScene, projectRoom } from './roomModel.js';
 
 const admin = { id: 'admin-1', role: 'admin' };
 const otherAdmin = { id: 'admin-2', role: 'admin' };
@@ -65,4 +65,56 @@ test('un joueur sans scène publique reçoit une vue vide, jamais un board priv�
   assert.deepEqual(view.scenes, []);
   assert.deepEqual(view.elements, []);
   assert.equal(view.scene, 'Aucune scène visible');
+});
+
+test('canAccessNote : un journal privé est réservé au MJ et aux joueurs autorisés', () => {
+  const privateNote = { id: 'n1', visibility: 'private', allowedUserIds: [player.id] };
+  assert.equal(canAccessNote(player, privateNote), true, 'joueur autorisé');
+  assert.equal(canAccessNote(otherAdmin, privateNote), false, 'autre membre non autorisé');
+  assert.equal(canAccessNote(admin, privateNote, false, true), true, 'MJ de la campagne');
+  assert.equal(canAccessNote(admin, privateNote, false, false), false, 'admin global sans droit MJ ici');
+  assert.equal(canAccessNote(null, privateNote, true, false), false, 'clé API : jamais de privé');
+  assert.equal(canAccessNote(null, privateNote), false, 'anonyme');
+  assert.equal(canAccessNote(player, null), false);
+
+  // Public : tout membre (et la clé API, comme les scènes publiques).
+  const publicNote = { id: 'n2', visibility: 'public', allowedUserIds: [] };
+  assert.equal(canAccessNote(player, publicNote), true);
+  assert.equal(canAccessNote(null, publicNote, true), true);
+  assert.equal(canAccessNote(null, publicNote), false);
+
+  // Les notes de contenu des cartes ne sont pas des journals : règles inchangées.
+  assert.equal(canAccessNote(otherAdmin, { id: 'n3', kind: 'card', visibility: 'private', allowedUserIds: [] }), true);
+});
+
+test('un journal privé n’est projeté que pour le MJ et les joueurs autorisés', () => {
+  const state = normalizeRoom({
+    ...legacyRoom(),
+    notes: [
+      { id: 'pub', title: 'Public', content: 'pour tous', author: 'MJ', createdAt: '', updatedAt: '' },
+      { id: 'priv', title: 'Privé', content: 'secret', author: 'MJ', visibility: 'private', allowedUserIds: [player.id], yjsState: 'AA==', createdAt: '', updatedAt: '' },
+      { id: 'priv-mj', title: 'Privé MJ', content: 'secret MJ', author: 'MJ', visibility: 'private', allowedUserIds: [], createdAt: '', updatedAt: '' },
+    ],
+  });
+
+  // Migration : les anciennes notes sans visibilité sont publiques.
+  assert.equal(state.notes.find((note) => note.id === 'pub').visibility, 'public');
+  assert.deepEqual(state.notes.find((note) => note.id === 'pub').allowedUserIds, []);
+
+  const gmView = projectRoom(state, admin, { isGm: true });
+  assert.deepEqual(gmView.notes.map((note) => note.id).sort(), ['priv', 'priv-mj', 'pub']);
+  assert.deepEqual(gmView.notes.find((note) => note.id === 'priv').allowedUserIds, [player.id], 'le MJ voit la liste des autorisés');
+  assert.equal(gmView.notes.find((note) => note.id === 'priv').yjsState, undefined, 'yjsState reste interne');
+
+  const playerView = projectRoom(state, player);
+  assert.deepEqual(playerView.notes.map((note) => note.id).sort(), ['priv', 'pub']);
+  assert.equal(playerView.notes.find((note) => note.id === 'priv').allowedUserIds, undefined, 'liste réservée au MJ');
+  assert.equal(playerView.notes.find((note) => note.id === 'priv').visibility, 'private', 'le joueur autorisé sait que la note est privée');
+
+  const otherView = projectRoom(state, otherAdmin);
+  assert.deepEqual(otherView.notes.map((note) => note.id), ['pub'], 'ni le contenu ni l’existence du privé ne fuient');
+
+  // Clé API externe : uniquement le public, comme pour les scènes.
+  const externalView = projectRoom(state, null, { fullAccess: true });
+  assert.deepEqual(externalView.notes.map((note) => note.id), ['pub']);
 });

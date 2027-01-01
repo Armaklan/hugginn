@@ -33,6 +33,21 @@
 .journal-note-row .journal-popout-link{color:var(--text-faint)}
 .journal-note-row .journal-popout-link:hover{color:var(--accent-soft)}
 
+/* Visibilité des journals : bouton MJ (globe/cadenas) et badge « privé ». */
+.journal-visibility-button{flex:0 0 auto;color:var(--text-faint)}
+.journal-visibility-button:hover{color:var(--accent-soft)}
+.journal-visibility-badge{flex:0 0 auto;color:var(--text-ghost)}
+
+/* Modale de visibilité d'un journal (MJ). */
+.note-visibility-modal{max-width:460px}
+.note-visibility-options{display:flex;flex-direction:column;gap:8px;margin:12px 0}
+.note-visibility-option{display:flex;align-items:flex-start;gap:8px;padding:8px 10px;background:var(--surface-row);border:1px solid var(--line-softer);border-radius:8px;cursor:pointer}
+.note-visibility-option:has(input:checked){background:var(--surface-2);border-color:var(--accent-muted)}
+.note-visibility-option input{margin-top:2px}
+.note-visibility-option span{display:flex;flex-direction:column;gap:2px}
+.note-visibility-option small{color:var(--text-ghost);font-size:11px;line-height:1.4}
+.note-visibility-members{max-height:220px;margin-bottom:12px;overflow-y:auto}
+
 /* --- Journal détaché (popout) --- */
 .journal-popout-page{display:flex;flex-direction:column;width:100%;height:100vh;background:var(--bg)}
 .journal-popout-page .journal-editor{flex:1;min-height:0;width:100%;max-width:920px;margin:0 auto;padding:16px 22px 22px}

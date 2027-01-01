@@ -19,7 +19,7 @@ import CampaignTemplatesModal from './components/CampaignTemplatesModal';
 import DiceSystemsModal from './components/DiceSystemsModal';
 import ThemeModal from './components/ThemeModal';
 import SceneModal from './components/SceneModal';
-import { activateSceneRequest, apiRequest, assignCharacterOwnerRequest, createCharacterRequest, createElement, createSceneRequest, deleteCharacterRequest, deleteElementRequest, deleteMusicTrackRequest, deleteNoteRequest, deleteSceneRequest, fetchMusicAudioUrl, getAvailableTemplates, getAvailableUsers, getCampaignMembers, getCharacterTemplates, getRoom, patchElementsRequest, renameMusicTrackRequest, replaceElementsRequest, rollRequest, saveNoteRequest, setMusicPlaybackRequest, setRoomDiceSystems, setRoomMembers, setRoomTemplates, setThemeRequest, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateSceneRequest, uploadImageRequest, uploadMusicTrackRequest, type NotePayload } from './api';
+import { activateSceneRequest, apiRequest, assignCharacterOwnerRequest, createCharacterRequest, createElement, createSceneRequest, deleteCharacterRequest, deleteElementRequest, deleteMusicTrackRequest, deleteNoteRequest, deleteSceneRequest, fetchMusicAudioUrl, getAvailableTemplates, getAvailableUsers, getCampaignMembers, getCharacterTemplates, getRoom, patchElementsRequest, renameMusicTrackRequest, replaceElementsRequest, rollRequest, saveNoteRequest, setMusicPlaybackRequest, setRoomDiceSystems, setRoomMembers, setRoomTemplates, setThemeRequest, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateNoteVisibilityRequest, updateSceneRequest, uploadImageRequest, uploadMusicTrackRequest, type NotePayload } from './api';
 import type { ScenePayload } from './api';
 import { isValidDiceColor } from './diceColors';
 import { clampVolume, loadMusicVolume, saveMusicVolume } from './musicUtils';
@@ -1152,6 +1152,19 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     if (!send({ type: 'note:delete', id })) deleteNoteRequest(roomId, id).catch((error) => notify(error.message, 'error'));
   }, [send, roomId, notify]);
 
+  // MJ : visibilité d'un journal (public, ou privé + joueurs autorisés).
+  // Route REST dédiée : action rare du MJ, diffusée ensuite à toute la campagne.
+  const saveNoteVisibility = useCallback(async (id: string, patch: { visibility: 'public' | 'private'; allowedUserIds: string[] }) => {
+    if (!isGm) throw new Error('Seul le MJ peut changer la visibilité d’un journal.');
+    const saved = await updateNoteVisibilityRequest(roomId, id, patch);
+    setRoom((current) => current
+      ? { ...current, notes: (current.notes || []).map((note) => note.id === id ? { ...note, ...saved } : note) }
+      : current);
+    notify(patch.visibility === 'private'
+      ? 'Journal privé : seuls le MJ et les joueurs cochés y ont accès.'
+      : 'Journal public : visible par toute la campagne.', 'success');
+  }, [isGm, roomId, notify]);
+
   // Création immédiate : l'éditeur collaboratif a besoin de l'identifiant
   // serveur de la note pour ouvrir son canal Yjs.
   const createNote = useCallback(async (): Promise<JournalNote> => {
@@ -1469,6 +1482,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         onManageDiceSystems={isGm ? () => setModal('dice-systems') : undefined}
         onManageTheme={isGm ? () => setModal('theme') : undefined}
         onSaveNote={saveNote} onDeleteNote={deleteNote} onCreateNote={createNote}
+        journalMembers={campaignMembers} onSaveNoteVisibility={saveNoteVisibility}
         activeCard={activeCard} cardNote={activeCardNote} onPatchCard={patchCardData} onDeleteCard={(id) => deleteElements([id])}
         onNotify={(message) => notify(message, 'error')}
         onJoinScene={joinScene}

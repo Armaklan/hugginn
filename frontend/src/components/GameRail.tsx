@@ -3,6 +3,7 @@ import type { LucideIcon } from 'lucide-react';
 import { BookOpen, Dices, FileJson, History, LogOut, Map as MapIcon, MessageSquare, Music, Palette, RotateCcw, Search, Send, Settings, Shield, Sparkles, SquareKanban, SquareTerminal, UserPlus, Users, X, ChevronRight } from 'lucide-react';
 import type { BoardElement, Character, DiceRoll, JournalNote, Presence, RoomState, User } from '../types';
 import type { NotePayload } from '../api';
+import type { NoteVisibilityPatch } from './NoteVisibilityModal';
 import type { MacroDefinition } from '../macroStorage';
 import { getCharacterResources, shortResourceLabel } from '../characterResources';
 import { contrastTextColor, DICE_COLORS, GM_DICE_COLOR } from '../diceColors';
@@ -63,6 +64,10 @@ interface GameRailProps {
   onSaveNote: (note: NotePayload) => void;
   onDeleteNote: (id: string) => void;
   onCreateNote: () => Promise<JournalNote>;
+  /** MJ : membres sélectionnables pour les journals privés. */
+  journalMembers?: User[];
+  /** MJ : change la visibilité d'un journal (public/privé + joueurs autorisés). */
+  onSaveNoteVisibility?: (id: string, patch: NoteVisibilityPatch) => Promise<void>;
   /** Carte active du panel Carte (null si aucune). */
   activeCard: BoardElement | null;
   cardNote: JournalNote | undefined;
@@ -237,7 +242,7 @@ function PlayersPanel({ presence, self, user, isGm, onInvite, onManageMembers, o
   </div>;
 }
 
-export default function GameRail({ room, user, presence, self, unreadRolls, unreadMessages, activePanel, openPanels, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, characterPanel, characterPanelTitle, onInvite, onManageMembers, onManageTemplates, onManageTheme, onManageDiceSystems, onSaveNote, onDeleteNote, onCreateNote, activeCard, cardNote, onPatchCard, onDeleteCard, selectedNoteId, onSelectNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onDeleteScene, onSceneSettings, onSearch, onExit, onAdmin, musicVolume, onMusicVolume, audioBlocked, onEnableAudio, onUploadMusic, onPlayMusic, onStopMusic, onRenameMusic, onDeleteMusic, onRunMacro }: GameRailProps) {
+export default function GameRail({ room, user, presence, self, unreadRolls, unreadMessages, activePanel, openPanels, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, characterPanel, characterPanelTitle, onInvite, onManageMembers, onManageTemplates, onManageTheme, onManageDiceSystems, onSaveNote, onDeleteNote, onCreateNote, journalMembers, onSaveNoteVisibility, activeCard, cardNote, onPatchCard, onDeleteCard, selectedNoteId, onSelectNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onDeleteScene, onSceneSettings, onSearch, onExit, onAdmin, musicVolume, onMusicVolume, audioBlocked, onEnableAudio, onUploadMusic, onPlayMusic, onStopMusic, onRenameMusic, onDeleteMusic, onRunMacro }: GameRailProps) {
   // Boutons du rail : uniquement les panels à raccourci visibles pour ce rôle
   // (Macro est réservé au MJ). Les panels Carte et Fiche n'ont pas de bouton —
   // ils s'ouvrent depuis une carte du tableau ou un personnage.
@@ -414,7 +419,7 @@ export default function GameRail({ room, user, presence, self, unreadRolls, unre
           {tab.id === 'dice' && <DicePanel room={room} onRoll={onRoll} />}
           {tab.id === 'characters' && <CharactersPanel room={room} onOpenCharacter={onOpenCharacter} onCreateCharacter={onCreateCharacter} />}
           {tab.id === 'character' && characterPanel}
-          {tab.id === 'journal' && <JournalPanel roomId={room.id} notes={room.notes ?? []} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onCreateNote={onCreateNote} onSave={onSaveNote} onDelete={onDeleteNote} selectedNoteId={selectedNoteId} onSelectNote={onSelectNote} onNotify={onNotify} />}
+          {tab.id === 'journal' && <JournalPanel roomId={room.id} notes={room.notes ?? []} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onCreateNote={onCreateNote} onSave={onSaveNote} onDelete={onDeleteNote} selectedNoteId={selectedNoteId} onSelectNote={onSelectNote} onNotify={onNotify} isGm={room.isGm} members={journalMembers} currentUserId={user.id} onSaveVisibility={onSaveNoteVisibility} />}
           {tab.id === 'card' && <CardPanel key={activeCard?.id ?? 'no-card'} roomId={room.id} card={activeCard} note={cardNote} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onSaveProjection={onSaveNote} onPatchCard={onPatchCard} onDeleteCard={onDeleteCard} onNotify={onNotify} />}
           {tab.id === 'scenes' && <ScenePanel room={room} user={user} presence={visiblePresence} onJoinScene={onJoinScene} onCreateScene={onCreateScene} onEditScene={onEditScene} onActivateScene={onActivateScene} onDeleteScene={onDeleteScene} onSceneSettings={onSceneSettings} />}
           {tab.id === 'players' && <PlayersPanel presence={visiblePresence} self={self} user={user} isGm={room.isGm} onInvite={onInvite} onManageMembers={onManageMembers} onManageTemplates={onManageTemplates} onManageTheme={onManageTheme} onManageDiceSystems={onManageDiceSystems} onDiceColor={onDiceColor} />}

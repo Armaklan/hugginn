@@ -103,8 +103,11 @@ function getEntry(roomId, noteId) {
 }
 
 yjsWss.on('connection', (ws, request) => {
-  const { roomId, noteId } = request.yjsContext || {};
+  const { roomId, noteId, access } = request.yjsContext || {};
   const key = `${roomId}/${noteId}`;
+  // Identité de la connexion, pour pouvoir révoquer l'accès si la visibilité
+  // du journal change pendant l'édition (voir revokeUnauthorizedJournalClients).
+  ws.yjsAccess = access || {};
   let entry;
   try {
     entry = getEntry(roomId, noteId);
@@ -175,11 +178,27 @@ yjsWss.on('connection', (ws, request) => {
 });
 
 /** Point d'entrée appelé par le serveur HTTP après authentification. */
-export function handleJournalYjsUpgrade(request, socket, head, { roomId, noteId }) {
-  request.yjsContext = { roomId, noteId };
+export function handleJournalYjsUpgrade(request, socket, head, { roomId, noteId, access }) {
+  request.yjsContext = { roomId, noteId, access };
   yjsWss.handleUpgrade(request, socket, head, (ws) => {
     yjsWss.emit('connection', ws, request);
   });
+}
+
+/**
+ * Ferme les connexions d'un journal dont l'accès vient d'être retiré (passage
+ * en privé, joueur retiré de la liste des autorisés). `canAccess` reçoit le
+ * contexte d'accès de chaque connexion ({ user, fullAccess, isGm }).
+ * 4403 : code applicatif permanent — les providers y-websocket ne retentent
+ * pas la connexion (plage 4400-4499).
+ */
+export function revokeUnauthorizedJournalClients(roomId, noteId, canAccess) {
+  const entry = docs.get(`${roomId}/${noteId}`);
+  if (!entry) return;
+  for (const client of entry.clients.keys()) {
+    if (canAccess(client.yjsAccess || {})) continue;
+    try { client.close(4403, 'Accès refusé'); } catch { /* déjà fermée */ }
+  }
 }
 
 /** Supprime le document collaboratif d'une note (suppression de la note). */

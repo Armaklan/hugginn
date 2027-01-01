@@ -65,7 +65,7 @@ export function normalizeRoom(state) {
   state.characters = Array.isArray(state.characters) ? state.characters : [];
   state.messages = Array.isArray(state.messages) ? state.messages : [];
   state.rolls = Array.isArray(state.rolls) ? state.rolls : [];
-  state.notes = Array.isArray(state.notes) ? state.notes : [];
+  state.notes = (Array.isArray(state.notes) ? state.notes : []).map((note) => normalizeNote(note));
   // Musiques de campagne : bibliothèque partagée et lecture en cours. Les
   // anciennes salles n'ont pas ces champs : ils sont initialisés vides.
   state.musicTracks = (Array.isArray(state.musicTracks) ? state.musicTracks : [])
@@ -157,6 +157,38 @@ export function canManageScene(user, scene, fullAccess = false, isGm = false) {
   return Boolean(isGm) && canAccessScene(user, scene, fullAccess, isGm);
 }
 
+/** Normalise la visibilité d'un journal (migration : les anciennes notes sont
+ * publiques). `allowedUserIds` liste les joueurs autorisés quand la note est
+ * privée ; le MJ de la campagne a toujours accès, sans y être listé. */
+export function normalizeNote(note) {
+  const allowedUserIds = Array.isArray(note.allowedUserIds)
+    ? [...new Set(note.allowedUserIds.map((id) => String(id).trim()).filter(Boolean))].slice(0, 200)
+    : [];
+  return { ...note, visibility: note.visibility === 'private' ? 'private' : 'public', allowedUserIds };
+}
+
+/** Un journal public est visible par tout membre de la campagne (et par une
+ * clé API, comme les scènes publiques). Un journal privé n'est accessible
+ * qu'au MJ de la campagne et aux joueurs listés dans `allowedUserIds` ; les
+ * autres ne doivent pas en révéler l'existence (404). Les notes de contenu
+ * des cartes du tableau (`kind: 'card'`) ne sont pas des journals : elles
+ * suivent les règles de la salle, comme avant. */
+export function canAccessNote(user, note, fullAccess = false, isGm = false) {
+  if (!note) return false;
+  if (note.kind === 'card' || note.visibility !== 'private') return Boolean(user) || fullAccess;
+  if (!user) return false;
+  if (isGm) return true;
+  return Array.isArray(note.allowedUserIds) && note.allowedUserIds.includes(user.id);
+}
+
+/** Projection d'un journal : `yjsState` (binaire) reste interne au serveur et
+ * la liste des joueurs autorisés n'est exposée qu'au MJ. */
+export function projectNote(note, isGm = false) {
+  const { yjsState, ...publicNote } = clone(note);
+  if (!isGm) delete publicNote.allowedUserIds;
+  return publicNote;
+}
+
 export function sceneSummary(scene) {
   return {
     id: scene.id,
@@ -225,6 +257,11 @@ export function projectRoom(state, user, { sceneId = null, fullAccess = false, a
 
   const active = findScene(state, state.activeSceneId);
   const activeSceneId = active && canAccessScene(user, active, fullAccess, isGm) ? active.id : null;
+  // Journals visibles par ce lecteur : les privés ne sont projetés que pour le
+  // MJ et les joueurs autorisés (yjsState reste interne, la liste des autorisés
+  // n'est exposée qu'au MJ). La même liste alimente les titres des cartes :
+  // une carte liée à un journal invisible ne doit pas en révéler le titre.
+  const visibleNotes = state.notes.filter((note) => canAccessNote(user, note, fullAccess, isGm));
   const base = {
     id: state.id,
     name: state.name,
@@ -236,12 +273,7 @@ export function projectRoom(state, user, { sceneId = null, fullAccess = false, a
     characters: state.characters.map((character) => projectCharacter(character, user, isGm)),
     messages: clone(state.messages),
     rolls: clone(state.rolls),
-    // yjsState (état binaire de l'édition collaborative) reste interne au
-    // serveur : il peut être volumineux et n'est utile qu'au canal /yjs.
-    notes: clone(state.notes).map((note) => {
-      const { yjsState, ...publicNote } = note;
-      return publicNote;
-    }),
+    notes: visibleNotes.map((note) => projectNote(note, isGm)),
     // Musiques : métadonnées seulement (pas de data URL) + lecture en cours,
     // partagée par toute la campagne comme les messages et les jets.
     musicTracks: state.musicTracks.map(musicTrackSummary),
@@ -269,8 +301,8 @@ export function projectRoom(state, user, { sceneId = null, fullAccess = false, a
   }
 
   // Les cartes affichent le titre actuel de leur note liée ; le label stocké
-  // sert de repli lorsque la note est introuvable.
-  const noteTitles = new Map(state.notes.map((note) => [note.id, note.title]));
+  // sert de repli lorsque la note est introuvable (ou invisible pour ce lecteur).
+  const noteTitles = new Map(visibleNotes.map((note) => [note.id, note.title]));
 
   return {
     ...base,
