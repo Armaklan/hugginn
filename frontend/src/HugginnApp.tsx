@@ -185,6 +185,14 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   }, [roomTheme, roomThemeCustomKey]);
   useEffect(() => () => applyTheme(DEFAULT_THEME), []);
 
+  // Titre de l'onglet : « Hugginn » seul hors campagne, « Hugginn - <nom> »
+  // dans une campagne. On rend la main au titre simple en quittant la salle.
+  const roomName = room?.name ?? '';
+  useEffect(() => {
+    document.title = roomName ? `Hugginn - ${roomName}` : 'Hugginn';
+    return () => { document.title = 'Hugginn'; };
+  }, [roomName]);
+
   // --- Lecture musicale diffusée -------------------------------------------
   // Un seul élément audio par client : la piste et la lecture sont décidées par
   // l'administrateur (état de la campagne), le volume reste local à chacun.
