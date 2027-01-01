@@ -150,3 +150,37 @@ test('les dossiers de campagne se normalisent (orphelins, doublons) et se projet
   assert.deepEqual(view.characterFolders[0].itemIds, ['c1']);
   assert.deepEqual(view.musicFolders, []);
 });
+
+test('les dossiers de journal excluent les notes de cartes et ne fuient pas les journals privés', () => {
+  const state = normalizeRoom({
+    ...legacyRoom(),
+    notes: [
+      { id: 'n1', title: 'Public', content: '', author: 'MJ', createdAt: '', updatedAt: '' },
+      { id: 'n2', title: 'Privé', content: '', author: 'MJ', visibility: 'private', allowedUserIds: [player.id], createdAt: '', updatedAt: '' },
+      { id: 'n3', title: 'Carte', content: '', author: 'MJ', kind: 'card', createdAt: '', updatedAt: '' },
+    ],
+    journalFolders: [
+      { id: 'f1', name: 'Session', itemIds: ['n1', 'n3', 'inconnu'] },
+      { id: 'f2', name: 'Secrets', itemIds: ['n2'] },
+    ],
+  });
+
+  // Normalisation : note de carte et identifiant inconnu retirés.
+  assert.deepEqual(state.journalFolders[0].itemIds, ['n1']);
+  assert.deepEqual(state.journalFolders[1].itemIds, ['n2']);
+
+  // MJ : tout est visible.
+  const gmView = projectRoom(state, admin, { isGm: true });
+  assert.deepEqual(gmView.journalFolders.map((folder) => folder.id), ['f1', 'f2']);
+
+  // Joueur autorisé sur le journal privé : les deux dossiers sont visibles.
+  const playerView = projectRoom(state, player);
+  assert.deepEqual(playerView.journalFolders.map((folder) => folder.id), ['f1', 'f2']);
+  assert.deepEqual(playerView.journalFolders[1].itemIds, ['n2']);
+
+  // Autre membre : le dossier ne contenant que le journal privé n'est pas
+  // projeté (cela révèlerait son existence) ; l'autre reste, filtré.
+  const otherView = projectRoom(state, otherAdmin);
+  assert.deepEqual(otherView.journalFolders.map((folder) => folder.id), ['f1']);
+  assert.deepEqual(otherView.journalFolders[0].itemIds, ['n1']);
+});

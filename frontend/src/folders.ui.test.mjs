@@ -14,6 +14,25 @@ for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputE
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 window.confirm = () => true;
 
+// L'éditeur Crepe/Milkdown est stubbé : ces tests vérifient la liste du
+// journal et ses dossiers, pas le moteur d'édition riche.
+const journalEditorStubPlugin = {
+  name: 'journal-editor-stub',
+  setup(build) {
+    build.onResolve({ filter: /^\.\/JournalEditor$/ }, () => ({ path: 'JournalEditor', namespace: 'journal-editor-stub' }));
+    build.onLoad({ filter: /.*/, namespace: 'journal-editor-stub' }, () => ({
+      resolveDir: fileURLToPath(new URL('.', import.meta.url)),
+      loader: 'js',
+      contents: `
+        import React from 'react';
+        export default function JournalEditorStub(props) {
+          return React.createElement('div', { 'data-testid': 'journal-editor' }, props.initialTitle);
+        }
+      `,
+    }));
+  },
+};
+
 const cacheDirectory = fileURLToPath(new URL('../node_modules/.cache/hugginn-folders-ui-tests/', import.meta.url));
 fs.mkdirSync(cacheDirectory, { recursive: true });
 async function loadComponent(name, relativePath) {
@@ -25,13 +44,15 @@ async function loadComponent(name, relativePath) {
     platform: 'node',
     format: 'esm',
     jsx: 'automatic',
+    plugins: [journalEditorStubPlugin],
     external: ['react', 'react-dom', 'react/jsx-runtime', 'lucide-react'],
   });
   return import(pathToFileURL(outfile).href);
 }
-const [{ default: CharactersPanel }, { default: MusicPanel }, React, { createRoot }] = await Promise.all([
+const [{ default: CharactersPanel }, { default: MusicPanel }, { default: JournalPanel }, React, { createRoot }] = await Promise.all([
   loadComponent('characters-panel', './components/CharactersPanel.tsx'),
   loadComponent('music-panel', './components/MusicPanel.tsx'),
+  loadComponent('journal-panel', './components/JournalPanel.tsx'),
   import('react'),
   import('react-dom/client'),
 ]);
@@ -379,5 +400,117 @@ test('musiques : le MJ glisse une piste dans un dossier (drag\'n\'drop)', async 
   assert.ok(target.classList.contains('drag-over'), 'cible surlignée');
   await fireDrag(target, 'drop', dataTransfer);
   assert.deepEqual(assignments, [['t2', 'm1']], 'dépôt = rangement de la piste');
+  await view.unmount();
+});
+
+// --- Panel Journal -------------------------------------------------------------
+
+const makeNote = (id, title, updatedAt) => ({
+  id, title, content: `Contenu de ${title}`, author: 'MJ',
+  createdAt: '2024-01-01', updatedAt, visibility: 'public',
+});
+const journalNotes = [
+  makeNote('n1', 'Compte rendu', '2024-01-03'),
+  makeNote('n2', 'Secrets', '2024-01-02'),
+  makeNote('n3', 'Brouillon', '2024-01-01'),
+];
+const journalFolders = [
+  { id: 'j1', name: 'Session', itemIds: ['n1'], createdAt: '', updatedAt: '' },
+  { id: 'j2', name: 'Archives', itemIds: ['n2'], createdAt: '', updatedAt: '' },
+];
+
+const journalProps = (overrides = {}) => ({
+  roomId: 'room1',
+  notes: journalNotes,
+  userName: 'MJ',
+  userColor: '#d7b46a',
+  isGm: true,
+  onCreateNote: async () => journalNotes[0],
+  onSave: () => {},
+  onDelete: () => {},
+  folders: journalFolders,
+  folderActions: noopActions(),
+  ...overrides,
+});
+
+test('journal : les dossiers groupent les notes avec un groupe « Sans dossier »', async () => {
+  const view = await render(React.createElement(JournalPanel, journalProps()));
+  const sections = [...view.container.querySelectorAll('.folder-section')];
+  assert.deepEqual(sections.map((section) => section.getAttribute('data-folder-id')), ['j1', 'j2', '__unfiled__']);
+  assert.ok(folderSection(view.container, 'j1').textContent.includes('Compte rendu'));
+  assert.ok(folderSection(view.container, 'j2').textContent.includes('Secrets'));
+  assert.ok(folderSection(view.container, '__unfiled__').textContent.includes('Brouillon'), 'note non rangée');
+  await view.unmount();
+});
+
+test('journal : sans dossier, la liste simple historique s’affiche', async () => {
+  const view = await render(React.createElement(JournalPanel, journalProps({ folders: [] })));
+  assert.equal(view.container.querySelectorAll('.folder-section').length, 0);
+  assert.ok(view.container.textContent.includes('Compte rendu'));
+  assert.ok(view.container.textContent.includes('Brouillon'));
+  await view.unmount();
+});
+
+test('journal : plier un dossier persiste le réglage local de la collection journal', async () => {
+  const view = await render(React.createElement(JournalPanel, journalProps()));
+  await click(byLabel(view.container, 'Plier le dossier Session'));
+  assert.equal(folderSection(view.container, 'j1').querySelector('.folder-body'), null, 'contenu masqué');
+  assert.deepEqual(JSON.parse(window.localStorage.getItem('hugginn:folders-collapsed:room1:journal')), ['j1']);
+  assert.equal(window.localStorage.getItem('hugginn:folders-collapsed:room1:characters'), null, 'collections indépendantes');
+  await click(byLabel(view.container, 'Déplier le dossier Session'));
+  assert.ok(folderSection(view.container, 'j1').querySelector('.folder-body'), 'contenu réaffiché');
+  await view.unmount();
+});
+
+test('journal : le MJ crée un dossier, range une note au menu et par glisser-déposer', async () => {
+  const calls = { create: [], assign: [] };
+  const folderActions = {
+    ...noopActions(),
+    onCreate: async (name) => { calls.create.push(name); },
+    onAssign: async (itemId, folderId) => { calls.assign.push([itemId, folderId]); },
+  };
+  const view = await render(React.createElement(JournalPanel, journalProps({ folderActions })));
+
+  // Création de dossier.
+  await click(byLabel(view.container, 'Nouveau dossier de journal'));
+  const input = byLabel(view.container, 'Nom du nouveau dossier de journal');
+  assert.ok(input, 'saisie de création ouverte');
+  await setInputValue(input, 'Lore');
+  await act(async () => {
+    input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  assert.deepEqual(calls.create, ['Lore']);
+
+  // Rangement via le menu de la ligne.
+  await click(byLabel(view.container, 'Ranger Brouillon dans un dossier'));
+  const menu = view.container.querySelector('[role="menu"]');
+  assert.ok(menu, 'menu de rangement ouvert');
+  const items = [...menu.querySelectorAll('[role="menuitem"]')];
+  assert.deepEqual(items.map((item) => item.textContent.trim()), ['Aucun dossier', 'Session', 'Archives']);
+  await click(items.find((item) => item.textContent.includes('Session')));
+  assert.deepEqual(calls.assign, [['n3', 'j1']]);
+
+  // Rangement par glisser-déposer sur un autre dossier.
+  const dataTransfer = makeDataTransfer();
+  const row = view.container.querySelector('[data-item-id="n3"]');
+  assert.equal(row.getAttribute('draggable'), 'true', 'ligne draggable pour le MJ');
+  await fireDrag(row, 'dragstart', dataTransfer);
+  const target = folderSection(view.container, 'j2');
+  await fireDrag(target, 'dragover', dataTransfer);
+  assert.ok(target.classList.contains('drag-over'), 'cible surlignée');
+  await fireDrag(target, 'drop', dataTransfer);
+  assert.deepEqual(calls.assign, [['n3', 'j1'], ['n3', 'j2']]);
+  await view.unmount();
+});
+
+test('journal : un joueur voit les dossiers sans les contrôles MJ', async () => {
+  const view = await render(React.createElement(JournalPanel, journalProps({ isGm: false })));
+  assert.equal(view.container.querySelectorAll('.folder-section').length, 3, 'le rangement reste visible');
+  assert.equal(byLabel(view.container, 'Nouveau dossier de journal'), null);
+  assert.equal(byLabel(view.container, 'Renommer le dossier Session'), null);
+  assert.equal(byLabel(view.container, 'Ranger Compte rendu dans un dossier'), null);
+  assert.notEqual(view.container.querySelector('[data-item-id="n1"]').getAttribute('draggable'), 'true', 'ligne non draggable');
+  assert.ok(byLabel(view.container, 'Plier le dossier Session'), 'pliage accessible à tous');
   await view.unmount();
 });

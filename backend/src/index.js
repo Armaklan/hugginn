@@ -10,6 +10,7 @@ import {
   setRoomTheme, setManualDiceSystems,
   createCharacterFolder, renameCharacterFolder, deleteCharacterFolder, assignCharacterFolder,
   createMusicFolder, renameMusicFolder, deleteMusicFolder, assignMusicTrackFolder,
+  createJournalFolder, renameJournalFolder, deleteJournalFolder, assignJournalNoteFolder,
 } from './store.js';
 import { canAccessNote, canAccessScene, canManageScene, getScene, httpError, musicTrackSummary, projectCharacter, projectNote, projectTemplate } from './roomModel.js';
 import { rollFormula } from './dice.js';
@@ -710,6 +711,42 @@ app.delete('/api/rooms/:roomId/notes/:noteId', (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+// --- Dossiers de journal (MJ) -------------------------------------------------
+// Même modèle que les dossiers de personnages et de musiques : données de
+// campagne partagées, gestion réservée au MJ, état plié local à chaque client.
+
+app.post('/api/rooms/:roomId/journal-folders', (req, res, next) => {
+  try {
+    const folder = createJournalFolder(roomId(req), req.body?.name, { isGm: requestIsGm(req) });
+    broadcastCampaignState(roomId(req));
+    res.status(201).json(folder);
+  } catch (error) { next(error); }
+});
+app.patch('/api/rooms/:roomId/journal-folders/:folderId', (req, res, next) => {
+  try {
+    const folder = renameJournalFolder(roomId(req), req.params.folderId, req.body?.name, { isGm: requestIsGm(req) });
+    broadcastCampaignState(roomId(req));
+    res.json(folder);
+  } catch (error) { next(error); }
+});
+app.delete('/api/rooms/:roomId/journal-folders/:folderId', (req, res, next) => {
+  try {
+    const result = deleteJournalFolder(roomId(req), req.params.folderId, { isGm: requestIsGm(req) });
+    broadcastCampaignState(roomId(req));
+    res.json(result);
+  } catch (error) { next(error); }
+});
+/** Range un bloc-note dans un dossier (folderId) ou le retire de tout dossier (null). */
+app.patch('/api/rooms/:roomId/notes/:noteId/folder', (req, res, next) => {
+  try {
+    if (!req.body || !Object.prototype.hasOwnProperty.call(req.body, 'folderId')) throw httpError(400, 'folderId est requis (ou null pour « sans dossier »)');
+    const folderId = req.body.folderId === null ? null : String(req.body.folderId || '').trim();
+    const result = assignJournalNoteFolder(roomId(req), req.params.noteId, folderId, { isGm: requestIsGm(req) });
+    broadcastCampaignState(roomId(req));
+    res.json(result);
+  } catch (error) { next(error); }
+});
+
 // --- Musiques de campagne ----------------------------------------------------
 // La bibliothèque et la lecture sont propres à la campagne (pas à la scène) :
 // tout membre peut lister les pistes et écouter ; seul l'administrateur ajoute,
@@ -868,6 +905,9 @@ app.get('/api/openapi.json', (req, res) => res.json({
     '/api/rooms/{roomId}/music/{trackId}/folder': { patch: { summary: 'Ranger une piste dans un dossier { folderId } ou la retirer de tout dossier { folderId: null } (MJ)', responses: { 200: { description: 'Rangement mis à jour' } } } },
     '/api/rooms/{roomId}/notes': { post: { summary: 'Créer un bloc-note collaboratif du journal (visibility « public »/« private » et allowedUserIds : MJ uniquement)', responses: { 201: { description: 'Note créée' } } } },
     '/api/rooms/{roomId}/notes/{noteId}': { patch: { summary: 'Modifier un bloc-note du journal (titre, contenu ; visibilité et joueurs autorisés : MJ) — 404 si le journal privé n’est pas accessible', responses: { 200: { description: 'Note modifiée' } } }, delete: { summary: 'Supprimer un bloc-note du journal — 404 si le journal privé n’est pas accessible', responses: { 200: { description: 'Note supprimée' } } } },
+    '/api/rooms/{roomId}/notes/{noteId}/folder': { patch: { summary: 'Ranger un bloc-note dans un dossier de journal { folderId } ou le retirer de tout dossier { folderId: null } (MJ) — refusé pour les notes de cartes', responses: { 200: { description: 'Rangement mis à jour' } } } },
+    '/api/rooms/{roomId}/journal-folders': { post: { summary: 'Créer un dossier de journal { name } (MJ)', responses: { 201: { description: 'Dossier créé' } } } },
+    '/api/rooms/{roomId}/journal-folders/{folderId}': { patch: { summary: 'Renommer un dossier de journal { name } (MJ)', responses: { 200: { description: 'Dossier renommé' } } }, delete: { summary: 'Supprimer un dossier de journal — ses notes redeviennent « sans dossier » (MJ)', responses: { 200: { description: 'Dossier supprimé' } } } },
     '/api/rooms/{roomId}/music': { get: { summary: 'Lister les musiques de la campagne (métadonnées) et la lecture en cours', responses: { 200: { description: 'Pistes et lecture courante' } } }, post: { summary: 'Ajouter une musique { name, dataUrl } — data URL audio/* de 10 Mo max (MJ)', responses: { 201: { description: 'Musique ajoutée' } } } },
     '/api/rooms/{roomId}/music/{trackId}': { patch: { summary: 'Renommer une musique (MJ)', responses: { 200: { description: 'Musique renommée' } } }, delete: { summary: 'Supprimer une musique (MJ) — arrête la lecture si la piste était diffusée', responses: { 200: { description: 'Musique supprimée' } } } },
     '/api/rooms/{roomId}/music/{trackId}/audio': { get: { summary: 'Streamer le contenu audio d\'une piste (binaire, Content-Type audio/*)', responses: { 200: { description: 'Fichier audio' } } } },

@@ -1,7 +1,7 @@
 import type { Folder } from './types';
 
-/** Type de collection de dossiers : personnages ou musiques de la campagne. */
-export type FolderKind = 'characters' | 'music';
+/** Type de collection de dossiers : personnages, musiques ou journal. */
+export type FolderKind = 'characters' | 'music' | 'journal';
 
 /** Identifiant du pseudo-dossier « Sans dossier » (éléments non rangés).
  *  Stable pour que son état plié survive aux rechargements, comme les autres. */
@@ -82,9 +82,11 @@ export function appendFolderIfMissing(folders: Folder[], folder: Folder): Folder
 }
 
 /** Type MIME du drag'n'drop de rangement, propre à chaque collection pour
- *  qu'un personnage ne puisse pas être déposé dans un dossier de musiques. */
+ *  qu'un élément ne puisse pas être déposé dans le dossier d'une autre. */
 export function dragMimeForKind(kind: FolderKind): string {
-  return kind === 'characters' ? 'application/x-hugginn-character' : 'application/x-hugginn-track';
+  if (kind === 'characters') return 'application/x-hugginn-character';
+  if (kind === 'music') return 'application/x-hugginn-track';
+  return 'application/x-hugginn-note';
 }
 
 /** Bascule l'état plié d'un dossier dans la liste des ids pliés. */

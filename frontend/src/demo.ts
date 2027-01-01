@@ -44,6 +44,7 @@ export function createDemoRoom(): RoomState {
     diceSystems: [],
     characterFolders: [],
     musicFolders: [],
+    journalFolders: [],
     isGm: true,
   };
 }

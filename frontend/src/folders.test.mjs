@@ -130,5 +130,6 @@ test('appendFolderIfMissing : pas de doublon quand la diffusion WS précède la 
 test('dragMimeForKind : un type MIME distinct par collection', () => {
   assert.equal(dragMimeForKind('characters'), 'application/x-hugginn-character');
   assert.equal(dragMimeForKind('music'), 'application/x-hugginn-track');
-  assert.notEqual(dragMimeForKind('characters'), dragMimeForKind('music'));
+  assert.equal(dragMimeForKind('journal'), 'application/x-hugginn-note');
+  assert.equal(new Set([dragMimeForKind('characters'), dragMimeForKind('music'), dragMimeForKind('journal')]).size, 3);
 });

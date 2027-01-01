@@ -54,6 +54,8 @@ interface GameRailProps {
   characterFolderActions?: FolderActions;
   /** MJ : gestion des dossiers de musiques. */
   musicFolderActions?: FolderActions;
+  /** MJ : gestion des dossiers de journal. */
+  journalFolderActions?: FolderActions;
   /** Fiche ouverte dans son propre panel flottant, sans backdrop modal. */
   characterPanel?: ReactNode;
   characterPanelTitle?: string;
@@ -214,7 +216,7 @@ function PlayersPanel({ presence, self, user, isGm, onInvite, onManageMembers, o
   </div>;
 }
 
-export default function GameRail({ room, user, presence, self, unreadRolls, unreadMessages, activePanel, openPanels, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, characterFolderActions, musicFolderActions, characterPanel, characterPanelTitle, onInvite, onManageMembers, onManageTemplates, onManageTheme, onManageDiceSystems, onSaveNote, onDeleteNote, onCreateNote, journalMembers, onSaveNoteVisibility, activeCard, cardNote, onPatchCard, onDeleteCard, selectedNoteId, onSelectNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onDeleteScene, onSceneSettings, onSearch, onExit, onAdmin, musicVolume, onMusicVolume, audioBlocked, onEnableAudio, onUploadMusic, onPlayMusic, onStopMusic, onRenameMusic, onDeleteMusic, onRunMacro }: GameRailProps) {
+export default function GameRail({ room, user, presence, self, unreadRolls, unreadMessages, activePanel, openPanels, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, characterFolderActions, musicFolderActions, journalFolderActions, characterPanel, characterPanelTitle, onInvite, onManageMembers, onManageTemplates, onManageTheme, onManageDiceSystems, onSaveNote, onDeleteNote, onCreateNote, journalMembers, onSaveNoteVisibility, activeCard, cardNote, onPatchCard, onDeleteCard, selectedNoteId, onSelectNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onDeleteScene, onSceneSettings, onSearch, onExit, onAdmin, musicVolume, onMusicVolume, audioBlocked, onEnableAudio, onUploadMusic, onPlayMusic, onStopMusic, onRenameMusic, onDeleteMusic, onRunMacro }: GameRailProps) {
   // Boutons du rail : uniquement les panels à raccourci visibles pour ce rôle
   // (Macro est réservé au MJ). Les panels Carte et Fiche n'ont pas de bouton —
   // ils s'ouvrent depuis une carte du tableau ou un personnage.
@@ -391,7 +393,7 @@ export default function GameRail({ room, user, presence, self, unreadRolls, unre
           {tab.id === 'dice' && <DicePanel room={room} onRoll={onRoll} />}
           {tab.id === 'characters' && <CharactersPanel room={room} onOpenCharacter={onOpenCharacter} onCreateCharacter={onCreateCharacter} folderActions={characterFolderActions} />}
           {tab.id === 'character' && characterPanel}
-          {tab.id === 'journal' && <JournalPanel roomId={room.id} notes={room.notes ?? []} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onCreateNote={onCreateNote} onSave={onSaveNote} onDelete={onDeleteNote} selectedNoteId={selectedNoteId} onSelectNote={onSelectNote} onNotify={onNotify} isGm={room.isGm} members={journalMembers} currentUserId={user.id} onSaveVisibility={onSaveNoteVisibility} />}
+          {tab.id === 'journal' && <JournalPanel roomId={room.id} notes={room.notes ?? []} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onCreateNote={onCreateNote} onSave={onSaveNote} onDelete={onDeleteNote} selectedNoteId={selectedNoteId} onSelectNote={onSelectNote} onNotify={onNotify} isGm={room.isGm} members={journalMembers} currentUserId={user.id} onSaveVisibility={onSaveNoteVisibility} folderActions={journalFolderActions} folders={room.journalFolders ?? []} />}
           {tab.id === 'card' && <CardPanel key={activeCard?.id ?? 'no-card'} roomId={room.id} card={activeCard} note={cardNote} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onSaveProjection={onSaveNote} onPatchCard={onPatchCard} onDeleteCard={onDeleteCard} onNotify={onNotify} />}
           {tab.id === 'scenes' && <ScenePanel room={room} user={user} presence={visiblePresence} onJoinScene={onJoinScene} onCreateScene={onCreateScene} onEditScene={onEditScene} onActivateScene={onActivateScene} onDeleteScene={onDeleteScene} onSceneSettings={onSceneSettings} />}
           {tab.id === 'players' && <PlayersPanel presence={visiblePresence} self={self} user={user} isGm={room.isGm} onInvite={onInvite} onManageMembers={onManageMembers} onManageTemplates={onManageTemplates} onManageTheme={onManageTheme} onManageDiceSystems={onManageDiceSystems} onDiceColor={onDiceColor} />}

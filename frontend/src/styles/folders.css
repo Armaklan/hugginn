@@ -41,3 +41,13 @@
 /* Cible survolée pendant un drag valide : contour pointillé accentué. */
 .folder-section.drag-over{border-radius:8px;outline:1px dashed var(--accent-strong);outline-offset:2px;background:color-mix(in srgb, var(--accent) 8%, transparent)}
 .folder-section.drag-over .folder-toggle{color:var(--accent-pale)}
+
+/* Journal : actions du panel (nouvelle note + nouveau dossier) et ligne de
+   note avec son bouton de rangement à côté. */
+.journal-panel-actions{display:flex;align-items:center;gap:6px;margin-bottom:10px}
+.journal-panel-actions .journal-new{flex:1;width:auto;margin-bottom:0}
+.journal-note-item{display:flex;align-items:center;gap:2px}
+.journal-note-item .journal-note-row{flex:1;min-width:0;width:auto}
+.journal-note-item.dragging{opacity:.4}
+.journal-note-item[draggable="true"] .journal-note-row{cursor:grab}
+.journal-note-item[draggable="true"] .journal-note-row:active{cursor:grabbing}

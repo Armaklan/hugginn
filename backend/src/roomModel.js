@@ -94,6 +94,9 @@ export function normalizeRoom(state) {
   // les anciennes salles n'ont pas ces champs, ils démarrent vides.
   state.characterFolders = normalizeFolders(state.characterFolders, new Set(state.characters.map((character) => character.id)), now);
   state.musicFolders = normalizeFolders(state.musicFolders, new Set(state.musicTracks.map((track) => track.id)), now);
+  // Dossiers de journal : seuls les blocs-notes sont rangeables, jamais les
+  // notes de contenu des cartes (kind 'card').
+  state.journalFolders = normalizeFolders(state.journalFolders, new Set(state.notes.filter((note) => note.kind !== 'card').map((note) => note.id)), now);
 
   if (!Array.isArray(state.scenes) || state.scenes.length === 0) {
     state.scenes = [{
@@ -304,6 +307,7 @@ export function projectRoom(state, user, { sceneId = null, fullAccess = false, a
   // n'est exposée qu'au MJ). La même liste alimente les titres des cartes :
   // une carte liée à un journal invisible ne doit pas en révéler le titre.
   const visibleNotes = state.notes.filter((note) => canAccessNote(user, note, fullAccess, isGm));
+  const visibleNoteIds = new Set(visibleNotes.map((note) => note.id));
   const base = {
     id: state.id,
     name: state.name,
@@ -330,6 +334,14 @@ export function projectRoom(state, user, { sceneId = null, fullAccess = false, a
     // visibles par toute la campagne ; l'état plié reste local à chaque client).
     characterFolders: clone(state.characterFolders),
     musicFolders: clone(state.musicFolders),
+    // Dossiers de journal, filtrés comme les notes : un dossier dont tous les
+    // éléments sont invisibles pour ce lecteur n'est pas projeté, pour ne pas
+    // révéler l'existence de journals privés.
+    journalFolders: state.journalFolders.flatMap((folder) => {
+      const itemIds = folder.itemIds.filter((id) => visibleNoteIds.has(id));
+      if (folder.itemIds.length > 0 && itemIds.length === 0) return [];
+      return [{ ...folder, itemIds }];
+    }),
     // Indique au frontend si l'utilisateur courant est le MJ de cette campagne.
     isGm: Boolean(isGm),
   };

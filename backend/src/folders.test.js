@@ -54,7 +54,7 @@ async function setup(t) {
   const playerToken = await login(port, created.body.user.login, created.body.generatedPassword);
   const members = await api(port, '/api/admin/campaigns/aldor/members', { method: 'PUT', token: adminToken, body: { userIds: [adminId, created.body.user.id] } });
   assert.equal(members.status, 200);
-  return { port, adminToken, playerToken, room: 'aldor' };
+  return { port, adminToken, adminId, playerToken, playerId: created.body.user.id, room: 'aldor' };
 }
 
 test('dossiers de personnages : cycle de vie MJ, rangement et cascades', { timeout: 30000 }, async (t) => {
@@ -184,4 +184,79 @@ test('dossiers de musiques : cycle de vie MJ, rangement et cascades', { timeout:
   assert.ok(!view.body.musicFolders.some((f) => f.id === folderId));
   assert.ok(view.body.musicTracks.some((t) => t.id === other.body.id), 'la piste existe toujours');
   assert.equal((await api(port, `/api/rooms/${room}/music-folders/${folderId}`, { method: 'DELETE', token: adminToken })).status, 404, 'dossier déjà supprimé');
+});
+
+test('dossiers de journal : rangement des notes, cascades et journals privés', { timeout: 30000 }, async (t) => {
+  const { port, adminToken, adminId, playerToken, playerId, room } = await setup(t);
+
+  // Un second membre, non autorisé sur le journal privé plus bas.
+  const bob = await api(port, '/api/admin/users', { method: 'POST', token: adminToken, body: { displayName: 'Bob' } });
+  const bobToken = await login(port, bob.body.user.login, bob.body.generatedPassword);
+  await api(port, `/api/admin/campaigns/${room}/members`, { method: 'PUT', token: adminToken, body: { userIds: [adminId, playerId, bob.body.user.id] } });
+
+  const note = await api(port, `/api/rooms/${room}/notes`, { method: 'POST', token: adminToken, body: { title: 'Compte rendu', content: 'Session 1' } });
+  assert.equal(note.status, 201);
+  const noteId = note.body.id;
+
+  // Migration : pas de dossiers au départ ; création réservée au MJ.
+  const initial = await api(port, `/api/rooms/${room}`, { token: adminToken });
+  assert.deepEqual(initial.body.journalFolders, []);
+  assert.equal((await api(port, `/api/rooms/${room}/journal-folders`, { method: 'POST', token: playerToken, body: { name: 'Session' } })).status, 403);
+
+  const folder = await api(port, `/api/rooms/${room}/journal-folders`, { method: 'POST', token: adminToken, body: { name: 'Session' } });
+  assert.equal(folder.status, 201);
+  const folderId = folder.body.id;
+
+  // Rangement d'une note, visible par toute la campagne.
+  const assign = await api(port, `/api/rooms/${room}/notes/${noteId}/folder`, { method: 'PATCH', token: adminToken, body: { folderId } });
+  assert.equal(assign.status, 200);
+  assert.deepEqual(assign.body, { itemId: noteId, folderId });
+  const playerView = await api(port, `/api/rooms/${room}`, { token: playerToken });
+  assert.deepEqual(playerView.body.journalFolders.find((f) => f.id === folderId).itemIds, [noteId]);
+  assert.equal((await api(port, `/api/rooms/${room}/notes/${noteId}/folder`, { method: 'PATCH', token: playerToken, body: { folderId } })).status, 403);
+  assert.equal((await api(port, `/api/rooms/${room}/notes/${noteId}/folder`, { method: 'PATCH', token: adminToken, body: {} })).status, 400, 'folderId requis');
+  assert.equal((await api(port, `/api/rooms/${room}/notes/inconnu/folder`, { method: 'PATCH', token: adminToken, body: { folderId } })).status, 404);
+  assert.equal((await api(port, `/api/rooms/${room}/notes/${noteId}/folder`, { method: 'PATCH', token: adminToken, body: { folderId: 'inconnu' } })).status, 404);
+
+  // Les notes de cartes ne sont pas rangeables dans les dossiers de journal.
+  const card = await api(port, `/api/rooms/${room}/elements`, { method: 'POST', token: adminToken, body: { type: 'card', x: 0, y: 0, width: 100, height: 100, rotation: 0, data: { label: 'Carte' } } });
+  assert.equal(card.status, 201);
+  const cardNoteId = card.body.data.noteId;
+  assert.ok(cardNoteId);
+  const cardAssign = await api(port, `/api/rooms/${room}/notes/${cardNoteId}/folder`, { method: 'PATCH', token: adminToken, body: { folderId } });
+  assert.equal(cardAssign.status, 400, 'note de carte refusée');
+
+  // Retrait du dossier puis suppression de la note : cascade dans les dossiers.
+  await api(port, `/api/rooms/${room}/notes/${noteId}/folder`, { method: 'PATCH', token: adminToken, body: { folderId: null } });
+  let view = await api(port, `/api/rooms/${room}`, { token: adminToken });
+  assert.deepEqual(view.body.journalFolders.find((f) => f.id === folderId).itemIds, []);
+  await api(port, `/api/rooms/${room}/notes/${noteId}/folder`, { method: 'PATCH', token: adminToken, body: { folderId } });
+  assert.equal((await api(port, `/api/rooms/${room}/notes/${noteId}`, { method: 'DELETE', token: adminToken })).status, 200);
+  view = await api(port, `/api/rooms/${room}`, { token: adminToken });
+  assert.ok(view.body.journalFolders.every((f) => !f.itemIds.includes(noteId)), 'note supprimée retirée de ses dossiers');
+
+  // Journal privé rangé dans un dossier : seul le MJ et les joueurs autorisés
+  // voient le dossier ; les autres ne le voient pas du tout (pas de fuite).
+  const secret = await api(port, `/api/rooms/${room}/notes`, {
+    method: 'POST', token: adminToken,
+    body: { title: 'Secret MJ', content: 'privé', visibility: 'private', allowedUserIds: [playerId] },
+  });
+  assert.equal(secret.status, 201);
+  const secretFolder = await api(port, `/api/rooms/${room}/journal-folders`, { method: 'POST', token: adminToken, body: { name: 'Secrets' } });
+  const secretFolderId = secretFolder.body.id;
+  await api(port, `/api/rooms/${room}/notes/${secret.body.id}/folder`, { method: 'PATCH', token: adminToken, body: { folderId: secretFolderId } });
+
+  const gmView = await api(port, `/api/rooms/${room}`, { token: adminToken });
+  assert.deepEqual(gmView.body.journalFolders.find((f) => f.id === secretFolderId).itemIds, [secret.body.id]);
+  const allowedView = await api(port, `/api/rooms/${room}`, { token: playerToken });
+  assert.deepEqual(allowedView.body.journalFolders.find((f) => f.id === secretFolderId).itemIds, [secret.body.id], 'joueur autorisé : dossier visible');
+  const bobView = await api(port, `/api/rooms/${room}`, { token: bobToken });
+  assert.ok(!bobView.body.journalFolders.some((f) => f.id === secretFolderId), 'non autorisé : le dossier ne fuite pas');
+  assert.ok(!bobView.body.notes.some((n) => n.id === secret.body.id));
+
+  // Supprimer le dossier laisse ses notes dans le journal.
+  assert.equal((await api(port, `/api/rooms/${room}/journal-folders/${secretFolderId}`, { method: 'DELETE', token: adminToken })).status, 200);
+  view = await api(port, `/api/rooms/${room}`, { token: adminToken });
+  assert.ok(!view.body.journalFolders.some((f) => f.id === secretFolderId));
+  assert.ok(view.body.notes.some((n) => n.id === secret.body.id), 'la note existe toujours');
 });

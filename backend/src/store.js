@@ -835,6 +835,10 @@ export function deleteNote(roomId, noteId, { user = null, isGm = false, fullAcce
       throw httpError(400, 'Cette note est liée à une carte : supprimez la carte depuis le tableau');
     }
     state.notes = state.notes.filter((entry) => entry.id !== noteId);
+    // La note supprimée quitte aussi ses dossiers de journal.
+    state.journalFolders = state.journalFolders.map((folder) => folder.itemIds.includes(noteId)
+      ? { ...folder, itemIds: folder.itemIds.filter((id) => id !== noteId), updatedAt: new Date().toISOString() }
+      : folder);
     return { id: noteId };
   });
 }
@@ -1029,7 +1033,7 @@ export function syncTemplateDiceSystems(roomId, contributed) {
 // Un élément n'appartient qu'à un dossier au maximum ; le retirer d'un dossier
 // le rend « sans dossier ». Supprimer un dossier ne supprime pas ses éléments.
 
-const FOLDER_COLLECTIONS = { characters: 'characterFolders', music: 'musicFolders' };
+const FOLDER_COLLECTIONS = { characters: 'characterFolders', music: 'musicFolders', journal: 'journalFolders' };
 
 function cleanFolderName(name) {
   const cleaned = String(name ?? '').trim().slice(0, 60);
@@ -1087,8 +1091,14 @@ function assignFolder(roomId, kind, itemId, folderId, itemKindLabel, { isGm = fa
   if (folderId !== null && !targetId) throw httpError(400, 'Dossier invalide');
   return mutateRoom(roomId, (state) => {
     const key = folderCollection(state, kind);
-    const items = kind === 'characters' ? state.characters : state.musicTracks;
-    if (!items.some((entry) => entry.id === itemId)) throw httpError(404, itemKindLabel);
+    const items = kind === 'characters' ? state.characters : kind === 'music' ? state.musicTracks : state.notes;
+    const item = items.find((entry) => entry.id === itemId);
+    if (!item) throw httpError(404, itemKindLabel);
+    // Les notes de contenu des cartes ne sont pas des journals : on ne les
+    // range pas dans les dossiers du journal.
+    if (kind === 'journal' && item.kind === 'card') {
+      throw httpError(400, 'Cette note est liée à une carte : elle ne peut pas être rangée dans un dossier de journal');
+    }
     const target = targetId ? state[key].find((entry) => entry.id === targetId) : null;
     if (targetId && !target) throw httpError(404, 'Dossier introuvable');
     // Déjà rangé dans le dossier cible : rien à changer (pas de déplacement
@@ -1134,4 +1144,20 @@ export function deleteMusicFolder(roomId, folderId, options = {}) {
 
 export function assignMusicTrackFolder(roomId, trackId, folderId, options = {}) {
   return assignFolder(roomId, 'music', trackId, folderId, 'Musique introuvable', options);
+}
+
+export function createJournalFolder(roomId, name, options = {}) {
+  return createFolder(roomId, 'journal', name, options);
+}
+
+export function renameJournalFolder(roomId, folderId, name, options = {}) {
+  return renameFolder(roomId, 'journal', folderId, name, options);
+}
+
+export function deleteJournalFolder(roomId, folderId, options = {}) {
+  return deleteFolder(roomId, 'journal', folderId, options);
+}
+
+export function assignJournalNoteFolder(roomId, noteId, folderId, options = {}) {
+  return assignFolder(roomId, 'journal', noteId, folderId, 'Note introuvable', options);
 }

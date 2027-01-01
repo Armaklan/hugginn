@@ -19,7 +19,7 @@ import CampaignTemplatesModal from './components/CampaignTemplatesModal';
 import DiceSystemsModal from './components/DiceSystemsModal';
 import ThemeModal from './components/ThemeModal';
 import SceneModal from './components/SceneModal';
-import { activateSceneRequest, apiRequest, assignCharacterFolderRequest, assignCharacterOwnerRequest, assignMusicTrackFolderRequest, createCharacterFolderRequest, createCharacterRequest, createElement, createMusicFolderRequest, createSceneRequest, deleteCharacterFolderRequest, deleteCharacterRequest, deleteElementRequest, deleteMusicFolderRequest, deleteMusicTrackRequest, deleteNoteRequest, deleteSceneRequest, fetchMusicAudioUrl, getAvailableTemplates, getAvailableUsers, getCampaignMembers, getCharacterTemplates, getRoom, patchElementsRequest, renameCharacterFolderRequest, renameMusicFolderRequest, renameMusicTrackRequest, replaceElementsRequest, rollRequest, saveNoteRequest, setMusicPlaybackRequest, setRoomDiceSystems, setRoomMembers, setRoomTemplates, setThemeRequest, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateNoteVisibilityRequest, updateSceneRequest, uploadImageRequest, uploadMusicTrackRequest, type NotePayload } from './api';
+import { activateSceneRequest, apiRequest, assignCharacterFolderRequest, assignCharacterOwnerRequest, assignJournalNoteFolderRequest, assignMusicTrackFolderRequest, createCharacterFolderRequest, createCharacterRequest, createElement, createJournalFolderRequest, createMusicFolderRequest, createSceneRequest, deleteCharacterFolderRequest, deleteCharacterRequest, deleteElementRequest, deleteJournalFolderRequest, deleteMusicFolderRequest, deleteMusicTrackRequest, deleteNoteRequest, deleteSceneRequest, fetchMusicAudioUrl, getAvailableTemplates, getAvailableUsers, getCampaignMembers, getCharacterTemplates, getRoom, patchElementsRequest, renameCharacterFolderRequest, renameJournalFolderRequest, renameMusicFolderRequest, renameMusicTrackRequest, replaceElementsRequest, rollRequest, saveNoteRequest, setMusicPlaybackRequest, setRoomDiceSystems, setRoomMembers, setRoomTemplates, setThemeRequest, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateNoteVisibilityRequest, updateSceneRequest, uploadImageRequest, uploadMusicTrackRequest, type NotePayload } from './api';
 import type { ScenePayload } from './api';
 import { isValidDiceColor } from './diceColors';
 import { clampVolume, loadMusicVolume, saveMusicVolume } from './musicUtils';
@@ -362,7 +362,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const folderError = (error: unknown) => notify(error instanceof Error ? error.message : 'Opération impossible.', 'error');
 
   const buildFolderActions = (
-    kind: 'characterFolders' | 'musicFolders',
+    kind: 'characterFolders' | 'musicFolders' | 'journalFolders',
     requests: {
       create: (name: string) => Promise<Folder>;
       rename: (folderId: string, name: string) => Promise<Folder>;
@@ -376,7 +376,9 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       setRoom((current) => {
         if (!current) return current;
         const next = updater(current[kind] ?? []);
-        return kind === 'characterFolders' ? { ...current, characterFolders: next } : { ...current, musicFolders: next };
+        if (kind === 'characterFolders') return { ...current, characterFolders: next };
+        if (kind === 'musicFolders') return { ...current, musicFolders: next };
+        return { ...current, journalFolders: next };
       });
     };
     return {
@@ -425,6 +427,13 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     remove: (folderId) => deleteMusicFolderRequest(roomId, folderId),
     assign: (itemId, folderId) => assignMusicTrackFolderRequest(roomId, itemId, folderId),
   }, { created: 'Dossier créé.', renamed: 'Dossier renommé.', deleted: 'Dossier supprimé : ses musiques redeviennent « sans dossier ».' });
+
+  const journalFolderActions = buildFolderActions('journalFolders', {
+    create: (name) => createJournalFolderRequest(roomId, name),
+    rename: (folderId, name) => renameJournalFolderRequest(roomId, folderId, name),
+    remove: (folderId) => deleteJournalFolderRequest(roomId, folderId),
+    assign: (itemId, folderId) => assignJournalNoteFolderRequest(roomId, itemId, folderId),
+  }, { created: 'Dossier créé.', renamed: 'Dossier renommé.', deleted: 'Dossier supprimé : ses notes redeviennent « sans dossier ».' });
 
   // File des jets à animer en 3D au-dessus de la scène (un à la fois, max 5 en attente).
   const enqueueThrow = useCallback((diceRoll: DiceRoll) => {
@@ -1557,7 +1566,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         onManageTheme={isGm ? () => setModal('theme') : undefined}
         onSaveNote={saveNote} onDeleteNote={deleteNote} onCreateNote={createNote}
         journalMembers={campaignMembers} onSaveNoteVisibility={saveNoteVisibility}
-        characterFolderActions={characterFolderActions} musicFolderActions={musicFolderActions}
+        characterFolderActions={characterFolderActions} musicFolderActions={musicFolderActions} journalFolderActions={journalFolderActions}
         activeCard={activeCard} cardNote={activeCardNote} onPatchCard={patchCardData} onDeleteCard={(id) => deleteElements([id])}
         onNotify={(message) => notify(message, 'error')}
         onJoinScene={joinScene}

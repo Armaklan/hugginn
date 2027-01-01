@@ -303,6 +303,8 @@ export interface RoomState {
   characterFolders: Folder[];
   /** Dossiers rangeant les musiques de la bibliothèque (gérés par le MJ). */
   musicFolders: Folder[];
+  /** Dossiers rangeant les blocs-notes du journal (gérés par le MJ). */
+  journalFolders: Folder[];
   /** Indique si l'utilisateur courant est le MJ de cette campagne. */
   isGm: boolean;
 }

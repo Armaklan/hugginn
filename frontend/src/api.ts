@@ -262,6 +262,18 @@ export const deleteMusicFolderRequest = (roomId: string, folderId: string) =>
 export const assignMusicTrackFolderRequest = (roomId: string, trackId: string, folderId: string | null) =>
   apiRequest<{ itemId: string; folderId: string | null }>(`/api/rooms/${encodeURIComponent(roomId)}/music/${encodeURIComponent(trackId)}/folder`, { method: 'PATCH', body: JSON.stringify({ folderId }) });
 
+// --- Dossiers de journal (MJ) --------------------------------------------------
+
+export const createJournalFolderRequest = (roomId: string, name: string) =>
+  apiRequest<Folder>(`/api/rooms/${encodeURIComponent(roomId)}/journal-folders`, { method: 'POST', body: JSON.stringify({ name }) });
+export const renameJournalFolderRequest = (roomId: string, folderId: string, name: string) =>
+  apiRequest<Folder>(`/api/rooms/${encodeURIComponent(roomId)}/journal-folders/${encodeURIComponent(folderId)}`, { method: 'PATCH', body: JSON.stringify({ name }) });
+export const deleteJournalFolderRequest = (roomId: string, folderId: string) =>
+  apiRequest<{ id: string }>(`/api/rooms/${encodeURIComponent(roomId)}/journal-folders/${encodeURIComponent(folderId)}`, { method: 'DELETE' });
+/** Range un bloc-note dans un dossier, ou le retire de tout dossier (null). */
+export const assignJournalNoteFolderRequest = (roomId: string, noteId: string, folderId: string | null) =>
+  apiRequest<{ itemId: string; folderId: string | null }>(`/api/rooms/${encodeURIComponent(roomId)}/notes/${encodeURIComponent(noteId)}/folder`, { method: 'PATCH', body: JSON.stringify({ folderId }) });
+
 /** Charge utile de theme:set : thème seul, personnalisation seule, ou les deux. */
 export interface ThemePayload {
   theme?: ThemeId;
