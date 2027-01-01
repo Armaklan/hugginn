@@ -41,6 +41,21 @@ test('les commandes /msg et /roll conservent leur argument et signalent les argu
   assert.equal(parseSearchCommand('Lyra'), null);
 });
 
+test('les alias /m et /r sont reconnus comme /msg et /roll', () => {
+  assert.deepEqual(parseSearchCommand('/m Bonjour'), { kind: 'msg', value: 'Bonjour', valid: true });
+  assert.deepEqual(parseSearchCommand('/M Bonjour'), { kind: 'msg', value: 'Bonjour', valid: true });
+  assert.deepEqual(parseSearchCommand('/r 1d6'), { kind: 'roll', value: '1d6', valid: true });
+  assert.deepEqual(parseSearchCommand('/R 2d6+3'), { kind: 'roll', value: '2d6+3', valid: true });
+  assert.deepEqual(parseSearchCommand('/m'), { kind: 'msg', value: '', valid: false });
+  assert.deepEqual(parseSearchCommand('/r'), { kind: 'roll', value: '', valid: false });
+  // /mfoo et /rfoo ne sont pas des commandes (pas d'espace après l'alias).
+  assert.equal(parseSearchCommand('/mfoo'), null);
+  assert.equal(parseSearchCommand('/rfoo'), null);
+  // /msg et /roll restent reconnus.
+  assert.deepEqual(parseSearchCommand('/msg hello'), { kind: 'msg', value: 'hello', valid: true });
+  assert.deepEqual(parseSearchCommand('/roll 1d20'), { kind: 'roll', value: '1d20', valid: true });
+});
+
 test('une scène propose affichage et activation à l’admin, mais seulement affichage à un joueur', () => {
   const admin = buildSearchResults(room, 'crypte', true);
   assert.deepEqual(admin.map((result) => [result.kind, result.action, result.id]), [

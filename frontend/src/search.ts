@@ -27,12 +27,14 @@ export type SearchCommand = {
 const normalize = (value: unknown) => String(value ?? '').toLocaleLowerCase('fr-FR').trim();
 const matches = (value: unknown, query: string) => normalize(value).includes(query);
 
-/** Reconnaît /msg et /roll comme commandes, sans confondre /msgfoo avec /msg. */
+/** Reconnaît /msg, /m, /roll et /r comme commandes, sans confondre /msgfoo avec /msg. */
 export function parseSearchCommand(query: string): SearchCommand | null {
-  const match = query.trimStart().match(/^\/(msg|roll)(?=$|\s)([\s\S]*)$/i);
+  const match = query.trimStart().match(/^\/(msg|m|roll|r)(?=$|\s)([\s\S]*)$/i);
   if (!match) return null;
   const value = match[2].trim();
-  return { kind: match[1].toLowerCase() as 'msg' | 'roll', value, valid: value.length > 0 };
+  const raw = match[1].toLowerCase();
+  const kind = raw === 'msg' || raw === 'm' ? 'msg' : 'roll';
+  return { kind, value, valid: value.length > 0 };
 }
 
 /**

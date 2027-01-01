@@ -4,6 +4,7 @@ import { AlertCircle, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, Check,
 import Board from './components/Board';
 import DiceThrowLayer from './components/DiceThrowLayer';
 import GameRail, { type RailPanel } from './components/GameRail';
+import QuickChatBar from './components/QuickChatBar';
 import SearchPalette from './components/SearchPalette';
 import LinkModal from './components/LinkModal';
 import { buildSearchResults, parseSearchCommand, type SearchCommand, type SearchResult } from './search';
@@ -29,7 +30,7 @@ import { expandIdsToGroups, groupPatches, selectionHasGroup, ungroupPatches } fr
 import { createLinkElement, planCascadeDelete } from './elementLinks';
 import { buildClipboard, planPaste, type ClipboardContent } from './elementClipboard';
 import { SHAPE_PRESETS } from './shapes';
-import type { BoardCenterRequest, BoardElement, Camera, Character, CharacterTemplate, ChatMessage, DiceRoll, ElementPatch, JournalNote, Presence, RoomState, Tool, ToastMessage, User } from './types';
+import type { BoardCenterRequest, BoardElement, Camera, Character, CharacterTemplate, ChatMessage, DiceRoll, ElementPatch, JournalNote, Presence, RoomState, SnackbarMessage, Tool, ToastMessage, User } from './types';
 import './styles.css';
 
 type ModalType = 'invite' | 'character' | 'character-create' | 'element' | 'link' | null;
@@ -128,6 +129,18 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     setToasts((current) => [...current.slice(-3), { id, text, kind }]);
     window.setTimeout(() => setToasts((current) => current.filter((toast) => toast.id !== id)), 3600);
   }, []);
+
+  // Snackbars éphémères au-dessus de la saisie rapide : jets de dés et
+  // messages reçus quand le panel destination est fermé.
+  const [snackbars, setSnackbars] = useState<SnackbarMessage[]>([]);
+  const dismissSnackbar = useCallback((id: number) => {
+    setSnackbars((current) => current.filter((snackbar) => snackbar.id !== id));
+  }, []);
+  const pushSnackbar = useCallback((snackbar: Omit<SnackbarMessage, 'id'>) => {
+    const id = Date.now() + Math.random();
+    setSnackbars((current) => [...current.slice(-2), { ...snackbar, id }]);
+    window.setTimeout(() => dismissSnackbar(id), 6000);
+  }, [dismissSnackbar]);
 
   const send = useCallback((payload: Record<string, unknown>) => {
     const socket = wsRef.current;
@@ -399,10 +412,20 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
           if (latestRoll && latestRoll.id !== lastRollIdRef.current) {
             lastRollIdRef.current = latestRoll.id;
             if (roomRef.current) {
-              notify(latestRoll.author + ' a obtenu ' + latestRoll.total + ' · ' + latestRoll.formula, 'success');
               enqueueThrow(latestRoll);
+              const dicePanelOpen = openPanelsRef.current.includes('dice');
+              // Snackbar au-dessus de la saisie rapide quand le panel Dés est fermé.
+              if (!dicePanelOpen) {
+                pushSnackbar({
+                  kind: 'roll',
+                  author: latestRoll.author,
+                  text: `a obtenu ${latestRoll.total} · ${latestRoll.formula}`,
+                  avatar: latestRoll.avatar,
+                  color: latestRoll.color,
+                });
+              }
               // Badge « non lu » sur l'icône dés : panel fermé et jet d'un autre joueur.
-              if (!openPanelsRef.current.includes('dice') && latestRoll.author !== (selfRef.current?.name || user.displayName)) {
+              if (!dicePanelOpen && latestRoll.author !== (selfRef.current?.name || user.displayName)) {
                 setUnreadRolls((count) => count + 1);
               }
             }
@@ -410,9 +433,23 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
           const latestMessage = payload.state.messages?.[payload.state.messages.length - 1] as ChatMessage | undefined;
           if (latestMessage && latestMessage.id !== lastMessageIdRef.current) {
             lastMessageIdRef.current = latestMessage.id;
-            // Badge « non lu » sur l'icône chat : panel fermé et message d'un autre.
-            if (roomRef.current && !openPanelsRef.current.includes('chat') && latestMessage.author !== (selfRef.current?.name || user.displayName)) {
-              setUnreadMessages((count) => count + 1);
+            if (roomRef.current) {
+              const chatPanelOpen = openPanelsRef.current.includes('chat');
+              const ownMessage = latestMessage.author === (selfRef.current?.name || user.displayName);
+              // Snackbar quand le panel Chat est fermé, comme pour les jets de dés.
+              if (!chatPanelOpen) {
+                pushSnackbar({
+                  kind: 'message',
+                  author: latestMessage.author,
+                  text: latestMessage.text,
+                  avatar: latestMessage.avatar,
+                  color: latestMessage.color,
+                });
+              }
+              // Badge « non lu » sur l'icône chat : panel fermé et message d'un autre.
+              if (!chatPanelOpen && !ownMessage) {
+                setUnreadMessages((count) => count + 1);
+              }
             }
           }
           receiveRoom(payload.state, typeof payload.ack === 'number' ? payload.ack : 0);
@@ -451,7 +488,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     };
     connect();
     return () => { disposed = true; socketGenerationRef.current += 1; if (reconnectTimer) window.clearTimeout(reconnectTimer); wsRef.current?.close(); wsRef.current = null; };
-  }, [notify, roomId, user.displayName, receiveRoom, enqueueThrow]);
+  }, [notify, roomId, user.displayName, receiveRoom, enqueueThrow, pushSnackbar]);
 
   const refreshCharacterTemplates = useCallback(async () => {
     const request = ++characterTemplatesRequestRef.current;
@@ -787,7 +824,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         // La lecture et l'envoi sont asynchrones : ne jamais ajouter le fichier
         // à une scène différente de celle dans laquelle l’import a été demandé.
         if (roomRef.current?.sceneId !== sceneId) { notify('Import interrompu : vous avez changé de scène.', 'error'); return; }
-        addElement({ id: makeId(), type: 'image', x: point.x - 90 + index * 22, y: point.y - 90 + index * 22, width: 180, height: 180, rotation: 0, z: (roomRef.current?.elements.length || 0) + 1, data: { image: upload.url, label: file.name.replace(/\.[^.]+$/, ''), color: '#d7b46a' } });
+        addElement({ id: makeId(), type: 'image', x: point.x - 90 + index * 22, y: point.y - 90 + index * 22, width: 180, height: 180, rotation: 0, z: (roomRef.current?.elements.length || 0) + 1, data: { image: upload.url, color: '#d7b46a' } });
         added += 1;
       } catch (error) { notify(error instanceof Error ? error.message : 'Impossible d’importer ' + file.name + '.', 'error'); }
     }
@@ -801,11 +838,19 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         const diceRoll = result as DiceRoll;
         lastRollIdRef.current = diceRoll.id;
         setRoom((current) => current ? { ...current, rolls: [...current.rolls, diceRoll] } : current);
-        notify(diceRoll.author + ' a obtenu ' + diceRoll.total + ' · ' + diceRoll.formula, 'success');
+        if (!openPanelsRef.current.includes('dice')) {
+          pushSnackbar({
+            kind: 'roll',
+            author: diceRoll.author,
+            text: `a obtenu ${diceRoll.total} · ${diceRoll.formula}`,
+            avatar: diceRoll.avatar,
+            color: diceRoll.color,
+          });
+        }
         enqueueThrow(diceRoll);
       }).catch((error) => notify(error.message, 'error'));
     }
-  }, [send, self, notify, user.displayName, roomId, enqueueThrow]);
+  }, [send, self, notify, user.displayName, roomId, enqueueThrow, pushSnackbar]);
 
   // Couleur de dés : soi-même, ou n'importe quel joueur pour le MJ (admin).
   const changeDiceColor = useCallback((targetUserId: string | null, color: string) => {
@@ -826,6 +871,22 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     setRoom((current) => current ? { ...current, messages: [...current.messages, optimistic] } : current);
     if (!send({ type: 'message:add', text })) apiRequest('/api/rooms/' + roomId + '/messages', { method: 'POST', body: JSON.stringify({ text, author: optimistic.author, avatar: optimistic.avatar, color: optimistic.color }) }).catch((error) => notify(error.message, 'error'));
   }, [self, send, notify, user.displayName, roomId]);
+
+  /** Point d'entrée unique pour les saisies chat (panel Chat et saisie rapide) :
+   *  interprète /r, /roll, /m, /msg comme commandes, le reste part en message. */
+  const handleChatInput = useCallback((text: string) => {
+    const command = parseSearchCommand(text);
+    if (command) {
+      if (!command.valid) {
+        notify(command.kind === 'roll' ? 'Formule de dés vide.' : 'Message vide.', 'error');
+        return;
+      }
+      if (command.kind === 'roll') roll(command.value);
+      else sendChat(command.value);
+      return;
+    }
+    sendChat(text);
+  }, [roll, sendChat, notify]);
 
   const saveCharacter = useCallback(async (id: string, patch: Partial<Character>) => {
     const previous = roomRef.current?.characters.find((character) => character.id === id);
@@ -1111,16 +1172,15 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const runSearchCommand = useCallback((command: SearchCommand) => {
     if (!command.valid) return;
     // Réutiliser les actions des panneaux conserve les replis HTTP, les erreurs
-    // et l'animation 3D ; ouvrir le panel ne ferme aucun autre panel.
+    // et l'animation 3D. On n'ouvre plus le panel destination : le résultat
+    // apparaît dans une snackbar si le panel est fermé.
     if (command.kind === 'msg') {
       sendChat(command.value);
-      openPanel('chat');
     } else {
       roll(command.value);
-      openPanel('dice');
     }
     closeSearch();
-  }, [sendChat, roll, openPanel, closeSearch]);
+  }, [sendChat, roll, closeSearch]);
   const zoomBy = (factor: number) => setCamera((current) => ({ ...current, scale: clamp(current.scale * factor, 0.05, 4) }));
 
   useEffect(() => {
@@ -1199,7 +1259,6 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const allSelectedLocked = selectedElements.length > 0 && selectedElements.every((element) => element.locked === true);
   const hasGroupedSelection = selectedElements.some((element) => Boolean(element.groupId));
   const linkableSelection = selectedElements.length === 2 && selectedElements.every((element) => element.type !== 'link');
-  const linkCount = room.elements.filter((element) => element.type === 'link').length;
   const editingElement = room.elements.find((element) => element.id === editingElementId);
   const activeCard = activeCardId ? room.elements.find((element) => element.id === activeCardId && element.type === 'card') ?? null : null;
   const activeCardNote = activeCard && typeof activeCard.data.noteId === 'string'
@@ -1216,7 +1275,8 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         <div className="board-toolbar"><div className="tool-group"><ToolButton icon={MousePointer2} label="Sélection (V)" active={tool === 'select'} onClick={() => setTool('select')} /><ToolButton icon={Hand} label="Déplacer la vue (H)" active={tool === 'pan'} onClick={() => setTool('pan')} /><span className="toolbar-divider" /><ToolButton icon={Pencil} label="Dessiner (D)" active={tool === 'draw'} onClick={() => setTool('draw')} /><ToolButton icon={Square} label="Forme (R)" active={tool === 'shape'} onClick={() => setTool('shape')} /><select className="shape-preset-select" value={shapePresetId} title="Forme à créer" aria-label="Forme à créer" onChange={(event) => { setShapePresetId(event.target.value); setTool('shape'); }}>{SHAPE_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}</select><ToolButton icon={Gauge} label="Cadran (G)" active={tool === 'gauge'} onClick={() => setTool('gauge')} /><ToolButton icon={StickyNote} label="Note (N)" active={tool === 'note'} onClick={() => setTool('note')} /><ToolButton icon={Type} label="Texte (T)" active={tool === 'text'} onClick={() => setTool('text')} /><ToolButton icon={SquareKanban} label="Carte (C)" active={tool === 'card'} onClick={() => setTool('card')} /><ToolButton icon={Spline} label="Lien (L)" active={tool === 'link'} onClick={() => setTool('link')} /><ToolButton icon={Image} label="Importer une image" onClick={() => imageInputRef.current?.click()} /><span className="toolbar-divider" /><div className="toolbar-colors" role="group" aria-label="Couleurs par défaut des nouveaux éléments"><input type="color" className="toolbar-color" value={boardColors.primary} title="Couleur principale : textes, traits et bordures des nouveaux éléments" aria-label="Couleur principale (textes, traits, bordures)" onChange={(event) => setBoardColors((current) => ({ ...current, primary: event.target.value }))} /><input type="color" className="toolbar-color" value={boardColors.secondary} title="Couleur secondaire : fond des nouvelles formes, cadrans et notes" aria-label="Couleur secondaire (fonds)" onChange={(event) => setBoardColors((current) => ({ ...current, secondary: event.target.value }))} /></div><span className="toolbar-divider" /><ToolButton icon={Trash2} label="Supprimer la sélection (Suppr)" disabled={!selectedIds.length} onClick={() => deleteElements(selectedIds)} /></div><div className="tool-group toolbar-right"><ToolButton icon={Undo2} label="Annuler (Ctrl+Z)" onClick={undo} /><ToolButton icon={Redo2} label="Rétablir (Ctrl+Maj+Z)" onClick={redo} /><span className="toolbar-divider" /><ToolButton icon={Grid3X3} label="Afficher ou masquer la grille" active={room.board.gridVisible} onClick={() => updateBoard({ gridVisible: !room.board.gridVisible })} /><ToolButton icon={Maximize2} label="Ajuster la carte à l’écran" onClick={() => setFitSignal((value) => value + 1)} /></div></div>
         <input ref={imageInputRef} type="file" accept="image/*" multiple hidden onChange={(event) => { const files = Array.from(event.target.files || []); if (files.length) void handleFiles(files); event.target.value = ''; }} />
         <Board key={room.sceneId || 'no-scene'} room={room} tool={tool} onToolChange={setTool} shapePresetId={shapePresetId} boardColors={boardColors} selectedIds={selectedIds} onSelect={setSelectedIds} camera={camera} onCameraChange={setCamera} fitSignal={fitSignal} centerRequest={centerRequest} presence={presence} self={self} onAddElement={addElement} onUpdateElement={updateElement} onPatchElements={patchElements} onEditElement={openElement} onOpenCard={openCard} onDropFiles={handleFiles} onCursor={handleCursor} />
-        <div className="board-statusbar"><div><span>{room.elements.length} éléments</span>{linkCount > 0 && <><i /><span>{linkCount} lien{linkCount > 1 ? 's' : ''}</span></>}<i /><span>Grille {room.board.gridSize} px</span><i /><span>{room.scene}</span></div><div className="zoom-controls"><button onClick={() => zoomBy(0.85)} title="Zoom arrière"><Minus size={14} /></button><button className="zoom-value" onClick={() => setFitSignal((value) => value + 1)}>{Math.round(camera.scale * 100)}%</button><button onClick={() => zoomBy(1.18)} title="Zoom avant"><Plus size={14} /></button><span className="toolbar-divider" /><button onClick={() => setFitSignal((value) => value + 1)} title="Ajuster"><Maximize2 size={14} /></button></div></div>
+        <div className="board-statusbar"><div><span>{room.scene}</span></div><div className="zoom-controls"><button onClick={() => zoomBy(0.85)} title="Zoom arrière"><Minus size={14} /></button><button className="zoom-value" onClick={() => setFitSignal((value) => value + 1)}>{Math.round(camera.scale * 100)}%</button><button onClick={() => zoomBy(1.18)} title="Zoom avant"><Plus size={14} /></button><span className="toolbar-divider" /><button onClick={() => setFitSignal((value) => value + 1)} title="Ajuster"><Maximize2 size={14} /></button></div></div>
+        {!openPanels.includes('chat') && <QuickChatBar snackbars={snackbars} onDismissSnackbar={dismissSnackbar} onSubmit={handleChatInput} />}
       </section>
 
       {selectedElements.length > 0 && <div className="selection-float">
@@ -1243,7 +1303,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         room={room} user={user} presence={presence} self={self} connected={connected}
         openPanels={openPanels} onPanel={handlePanel} unreadRolls={unreadRolls} unreadMessages={unreadMessages}
         selectedNoteId={selectedNoteId} onSelectNote={setSelectedNoteId}
-        onRoll={roll} onDiceColor={changeDiceColor} onSendMessage={sendChat} onOpenCharacter={openCharacter}
+        onRoll={roll} onDiceColor={changeDiceColor} onSendMessage={handleChatInput} onOpenCharacter={openCharacter}
         onCreateCharacter={openCharacterCreate}
         onInvite={() => setModal('invite')}
         onSaveNote={saveNote} onDeleteNote={deleteNote} onCreateNote={createNote}

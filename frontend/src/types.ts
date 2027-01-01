@@ -246,6 +246,17 @@ export interface ToastMessage {
   kind?: 'success' | 'info' | 'error';
 }
 
+/** Snackbar éphémère au-dessus de la saisie rapide (jets de dés et messages
+ *  reçues quand le panel destination est fermé). */
+export interface SnackbarMessage {
+  id: number;
+  kind: 'roll' | 'message';
+  author: string;
+  text: string;
+  avatar?: string;
+  color?: string;
+}
+
 // --- Authentification et administration ---
 
 export type UserRole = 'admin' | 'user';

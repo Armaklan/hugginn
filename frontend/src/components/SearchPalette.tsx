@@ -64,8 +64,8 @@ export default function SearchPalette({ query, results, command, onQuery, onClos
   const commandSubtitle = command?.valid
     ? command.kind === 'msg' ? command.value : 'Comme dans le lanceur de dés, animation 3D comprise'
     : command?.kind === 'msg'
-      ? 'Ajoutez un message : /msg votre message'
-      : 'Ajoutez une formule : /roll 1d6';
+      ? 'Ajoutez un message : /msg ou /m suivi de votre message'
+      : 'Ajoutez une formule : /roll ou /r suivi de 1d6';
 
   return (
     <div className="search-palette-backdrop" onClick={onClose} role="presentation">
@@ -95,7 +95,7 @@ export default function SearchPalette({ query, results, command, onQuery, onClos
                 } else if (activeResult) onSelect(activeResult);
               }
             }}
-            placeholder="Rechercher ou taper /msg, /roll…"
+            placeholder="Rechercher ou taper /msg, /m, /roll, /r…"
             aria-label="Rechercher ou saisir une commande dans la campagne"
           />
           {query && <button type="button" onClick={() => { setActivePosition(0); onQuery(''); }} aria-label="Effacer la recherche"><X size={13} /></button>}
@@ -139,7 +139,7 @@ export default function SearchPalette({ query, results, command, onQuery, onClos
             </button>;
           }) : <p>Aucun résultat</p>}
         </div> : null}
-        {!normalized && <p className="search-palette-hint">Recherchez parmi les panels, personnages, éléments, scènes, journals et musiques.<br /><span className="search-command-hints"><code>F1–F8</code> pour les panels · <code>/msg message</code> pour le chat · <code>/roll 1d6</code> pour les dés.</span><br /><span className="search-command-hints"><kbd>↑↓</kbd> naviguer · <kbd>Entrée</kbd> valider · <kbd>Échap</kbd> fermer</span></p>}
+        {!normalized && <p className="search-palette-hint">Recherchez parmi les panels, personnages, éléments, scènes, journals et musiques.<br /><span className="search-command-hints"><code>F1–F8</code> pour les panels · <code>/msg</code> ou <code>/m</code> pour le chat · <code>/roll</code> ou <code>/r</code> pour les dés.</span><br /><span className="search-command-hints"><kbd>↑↓</kbd> naviguer · <kbd>Entrée</kbd> valider · <kbd>Échap</kbd> fermer</span></p>}
       </div>
     </div>
   );

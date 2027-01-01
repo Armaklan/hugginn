@@ -53,7 +53,7 @@ test('la palette affiche une commande prête à exécuter ou une aide si elle es
   assert.equal(ready.querySelector('.search-command-result').disabled, false);
 
   const incomplete = fragment({ query: '/msg', command: { kind: 'msg', value: '', valid: false } });
-  assert.ok(incomplete.textContent.includes('/msg votre message'));
+  assert.ok(incomplete.textContent.includes('/msg ou /m'));
   assert.equal(incomplete.querySelector('.search-command-result').disabled, true);
 });
 
@@ -61,8 +61,10 @@ test('la palette vide documente les nouvelles catégories et les commandes', () 
   const documentFragment = fragment({});
   assert.ok(documentFragment.textContent.includes('journals et musiques'));
   assert.ok(documentFragment.textContent.includes('F1–F8'));
-  assert.ok(documentFragment.textContent.includes('/msg message'));
-  assert.ok(documentFragment.textContent.includes('/roll 1d6'));
+  assert.ok(documentFragment.textContent.includes('/msg'));
+  assert.ok(documentFragment.textContent.includes('/m'));
+  assert.ok(documentFragment.textContent.includes('/roll'));
+  assert.ok(documentFragment.textContent.includes('/r'));
 });
 
 test('la palette rend les résultats musicaux et leurs actions de diffusion', () => {
