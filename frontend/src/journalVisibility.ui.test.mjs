@@ -167,3 +167,16 @@ test('depuis l’éditeur ouvert, le bouton de visibilité ouvre la même modale
   assert.deepEqual(saved, [], 'annuler ne sauvegarde rien');
   await view.unmount();
 });
+
+test('régression design : la modale de visibilité définit bien son padding', () => {
+  // La classe .modal de base (views.css) n'a AUCUN padding : chaque modale
+  // l'ajoute via sa classe dédiée. Sans cette règle, tout le contenu est
+  // collé aux bords — le bug signalé sur ce popup.
+  const css = fs.readFileSync(fileURLToPath(new URL('./styles/journal.css', import.meta.url)), 'utf8');
+  const rule = css.match(/\.note-visibility-modal\{([^}]*)\}/);
+  assert.ok(rule, 'règle .note-visibility-modal présente dans journal.css');
+  assert.match(rule[1], /padding:/, 'la modale définit son padding');
+  const baseCss = fs.readFileSync(fileURLToPath(new URL('./styles/views.css', import.meta.url)), 'utf8');
+  const baseRule = baseCss.match(/\.modal\{([^}]*)\}/);
+  assert.ok(baseRule && !/padding:/.test(baseRule[1]), 'rappel : .modal de base sans padding (piège documenté)');
+});

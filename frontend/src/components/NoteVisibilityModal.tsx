@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Globe, Lock, X } from 'lucide-react';
+import { Check, Eye, Globe, Lock, X } from 'lucide-react';
 import type { JournalNote, User } from '../types';
 
 export interface NoteVisibilityPatch {
@@ -48,10 +48,12 @@ export default function NoteVisibilityModal({ note, members, onClose, onSave }: 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal note-visibility-modal" role="dialog" aria-modal="true" aria-label="Visibilité du journal" onClick={(event) => event.stopPropagation()}>
-        <h3>{visibility === 'private' ? <Lock size={16} /> : <Globe size={16} />} Visibilité de « {note.title} »</h3>
+        <h3><Eye size={17} /> Visibilité de « {note.title} »</h3>
+        <p className="note-visibility-hint">Choisissez qui peut voir et modifier ce journal. Le réglage s’applique à toute la campagne dès l’enregistrement.</p>
         <div className="note-visibility-options" role="radiogroup" aria-label="Visibilité du journal">
           <label className="note-visibility-option">
             <input type="radio" name="note-visibility" checked={visibility === 'public'} onChange={() => setVisibility('public')} />
+            <Globe size={15} />
             <span>
               <strong>Public</strong>
               <small>Visible et modifiable par toute la campagne.</small>
@@ -59,28 +61,32 @@ export default function NoteVisibilityModal({ note, members, onClose, onSave }: 
           </label>
           <label className="note-visibility-option">
             <input type="radio" name="note-visibility" checked={visibility === 'private'} onChange={() => setVisibility('private')} />
+            <Lock size={15} />
             <span>
               <strong>Privé</strong>
               <small>Uniquement vous (MJ) et les joueurs cochés ci-dessous.</small>
             </span>
           </label>
         </div>
-        {visibility === 'private' && <div className="admin-members-list note-visibility-members">
-          {members.map((member) => (
-            <label key={member.id} className="admin-member-row">
-              <input
-                type="checkbox"
-                checked={selected.has(member.id)}
-                onChange={() => toggle(member.id)}
-              />
-              <span>
-                <strong>{member.displayName}</strong>
-                <code>@{member.login}</code>
-              </span>
-            </label>
-          ))}
-          {members.length === 0 && <p className="admin-empty">Aucun joueur dans la campagne : le journal restera visible par vous seul.</p>}
-        </div>}
+        {visibility === 'private' && <>
+          <span className="note-visibility-members-label">Joueurs autorisés</span>
+          <div className="admin-members-list note-visibility-members">
+            {members.map((member) => (
+              <label key={member.id} className="admin-member-row">
+                <input
+                  type="checkbox"
+                  checked={selected.has(member.id)}
+                  onChange={() => toggle(member.id)}
+                />
+                <span>
+                  <strong>{member.displayName}</strong>
+                  <code>@{member.login}</code>
+                </span>
+              </label>
+            ))}
+            {members.length === 0 && <p className="admin-empty">Aucun joueur dans la campagne : le journal restera visible par vous seul.</p>}
+          </div>
+        </>}
         {error && <p className="auth-error">{error}</p>}
         <div className="modal-actions">
           <span className="admin-form-hint">{visibility === 'private' ? `${selected.size} joueur(s) autorisé(s)` : 'Toute la campagne'}</span>

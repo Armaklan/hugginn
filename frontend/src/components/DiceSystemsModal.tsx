@@ -73,6 +73,9 @@ export default function DiceSystemsModal({ systems, onClose, onSave }: DiceSyste
 
   return (
     <ModalShell title="Systèmes de dés" eyebrow="Campagne" onClose={onClose} wide>
+      {/* .modal n'a pas de padding propre : le corps porte le sien, comme les
+          autres modales (scene-form-body, element-edit-body…). */}
+      <div className="dice-systems-body">
       <p className="admin-form-hint">
         Un système définit un jeton utilisable dans les formules (ex. <code>dQin</code>) : dés colorés,
         faces 0..N-1 (<code>min: 0</code>), formule de résultat et drapeaux (critiques…) évalués sans <code>eval</code>.
@@ -107,6 +110,7 @@ export default function DiceSystemsModal({ systems, onClose, onSave }: DiceSyste
         <button className="primary-button" onClick={() => void save()} disabled={saving}><Check size={15} />Enregistrer</button>
       </div>
       <p className="admin-form-hint"><FileJson size={12} /> Astuce : un template de fiche peut déclarer ses propres systèmes (clé <code>diceSystems</code>) — ils rejoignent automatiquement la campagne quand le template y est associé.</p>
+      </div>
     </ModalShell>
   );
 }

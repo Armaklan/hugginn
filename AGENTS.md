@@ -159,6 +159,7 @@ Ces règles priment sur une simplification côté interface.
 - Tests avec `node:test` et `node:assert/strict`, colocalisés : `backend/src/*.test.js` et `frontend/src/*.test.mjs`.
 - Extraire la logique métier pure lorsque c’est utile et couvrir les cas limites, les permissions et les migrations, pas seulement le cas nominal.
 - Éviter les dépendances ou changements d’architecture inutiles. Ne pas introduire de framework de routage, de base de données ou de bundler sans besoin explicite.
+- **Piège CSS des modales** : la classe `.modal` de base (views.css) n’a **aucun padding** — chaque modale l’ajoute via sa classe dédiée (`.admin-members-modal{padding:24px}`, `.note-visibility-modal{padding:22px 24px}`) ou via un wrapper de corps paddé (`.scene-form-body`, `.element-edit-body`, `.dice-systems-body`…). Toute nouvelle modale doit définir son padding, sinon son contenu est collé aux bords.
 - Mettre à jour `README.md`, `docs/character-sheets.md`, les exemples ou la spécification OpenAPI lorsque le comportement public change.
 
 ## 6. Déroulement attendu d’une tâche

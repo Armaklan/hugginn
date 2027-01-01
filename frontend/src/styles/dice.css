@@ -18,3 +18,7 @@
 .dice-color-custom{position:relative;display:grid;place-items:center;width:22px;height:22px;overflow:hidden;border:1px dashed var(--text-dim);border-radius:6px;cursor:pointer;color:var(--text-mute);font-size:13px;line-height:1}
 .dice-color-custom:hover{color:var(--text-hover);border-color:var(--accent)}
 .dice-color-custom input{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;opacity:0;cursor:pointer}
+
+/* Corps de la modale « Systèmes de dés » : .modal n'a pas de padding propre,
+   chaque modale l'ajoute via son wrapper de contenu. */
+.dice-systems-body{padding:18px 23px 23px}
