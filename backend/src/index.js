@@ -682,7 +682,7 @@ app.put('/api/rooms/:roomId/music/playback', (req, res, next) => {
 app.put('/api/rooms/:roomId/theme', (req, res, next) => {
   try {
     if (!requestIsGm(req)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
-    const result = setRoomTheme(roomId(req), req.body?.theme);
+    const result = setRoomTheme(roomId(req), req.body || {});
     broadcastCampaignState(roomId(req));
     res.json(result);
   } catch (error) { next(error); }
@@ -732,7 +732,7 @@ app.get('/api/openapi.json', (req, res) => res.json({
     '/api/rooms/{roomId}/music/{trackId}': { patch: { summary: 'Renommer une musique (MJ)', responses: { 200: { description: 'Musique renommée' } } }, delete: { summary: 'Supprimer une musique (MJ) — arrête la lecture si la piste était diffusée', responses: { 200: { description: 'Musique supprimée' } } } },
     '/api/rooms/{roomId}/music/{trackId}/audio': { get: { summary: 'Streamer le contenu audio d\'une piste (binaire, Content-Type audio/*)', responses: { 200: { description: 'Fichier audio' } } } },
     '/api/rooms/{roomId}/music/playback': { put: { summary: 'Lancer ou arrêter la lecture diffusée à toute la campagne { trackId, playing } (MJ)', responses: { 200: { description: 'Lecture mise à jour' } } } },
-    '/api/rooms/{roomId}/theme': { put: { summary: 'Appliquer un thème graphique à toute la campagne { theme } — standard, fantasy, scifi, cyberpunk ou belle-epoque (MJ)', responses: { 200: { description: 'Thème appliqué' } } } },
+    '/api/rooms/{roomId}/theme': { put: { summary: 'Appliquer un thème graphique à toute la campagne (MJ) — { theme?, custom? } ; theme = standard, fantasy, scifi, cyberpunk ou belle-epoque (change de thème et réinitialise la personnalisation) ; custom = surcharges des couleurs de base du thème courant { bg, panel, accent, text… } en hex, null pour effacer', responses: { 200: { description: 'Thème appliqué' } } } },
   },
 }));
 app.get('/api/docs', (req, res) => res.type('html').send(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>API Hugginn</title><style>body{background:#11131a;color:#eee;font:15px system-ui;max-width:900px;margin:50px auto;padding:0 24px;line-height:1.6}code,pre{background:#222633;color:#d7b46a;padding:3px 7px;border-radius:5px}pre{padding:18px;overflow:auto}a{color:#b99cff}</style></head><body><h1>Hugginn API</h1><p>API REST pour lire et modifier une table. La salle de démonstration est <code>aldor</code>.</p><h2>Authentification</h2><pre>POST /api/auth/login   { "login": "...", "password": "..." }\nGET  /api/auth/me      (en-tête Authorization: Bearer &lt;jeton&gt;)</pre><p>Les routes <code>/api/rooms/*</code> exigent une session ayant accès à la campagne, ou la clé <code>x-api-key</code>. Les scènes privées ne sont projetées que pour le MJ qui les a créées. Les droits d'administration dans une campagne appartiennent au MJ assigné à celle-ci (<code>campaign.gmId</code>) ; à défaut, l'administrateur global les conserve.</p><h2>Rôles</h2><p>Trois rôles : <strong>administrateur</strong> (gestion globale : utilisateurs, campagnes, templates, assignation des MJ), <strong>MJ</strong> (tous les droits d'administration dans sa campagne), <strong>joueur</strong> (participation simple). Dans la campagne d'un autre MJ, l'administrateur est simple joueur.</p><h2>Scènes</h2><pre>GET    /api/rooms/aldor/scenes\nPOST   /api/rooms/aldor/scenes\nPATCH  /api/rooms/aldor/scenes/{id}\nDELETE /api/rooms/aldor/scenes/{id}\nPOST   /api/rooms/aldor/scenes/{id}/activate\nGET    /api/rooms/aldor?scene={id}</pre><p>Spécification OpenAPI : <a href="/api/openapi.json">/api/openapi.json</a></p></body></html>`));
@@ -976,7 +976,7 @@ wss.on('connection', (ws, request) => {
         }
         case 'theme:set': {
           if (!isCampaignGm(ws.user, room)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
-          setRoomTheme(room, message.theme);
+          setRoomTheme(room, { theme: message.theme, custom: message.custom });
           broadcastCampaignState(room);
           break;
         }

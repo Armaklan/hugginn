@@ -1,6 +1,6 @@
 import { expandBoardForElements, normalizeBoard } from './geometry.js';
 import { projectSheetData } from '../../shared/characterSheet.js';
-import { normalizeThemeId } from '../../shared/themes.js';
+import { normalizeThemeId, sanitizeThemeCustom } from '../../shared/themes.js';
 
 export const DEFAULT_SCENE_ID = 'main';
 
@@ -83,6 +83,9 @@ export function normalizeRoom(state) {
   // Thème graphique de la campagne : les anciennes salles n'ont pas ce champ,
   // une valeur inconnue (ou absente) retombe sur le thème standard.
   state.theme = normalizeThemeId(state.theme);
+  // Personnalisation des couleurs de base par le MJ : les entrées invalides
+  // sont silencieusement ignorées à la lecture (migration).
+  state.themeCustom = sanitizeThemeCustom(state.themeCustom);
 
   if (!Array.isArray(state.scenes) || state.scenes.length === 0) {
     state.scenes = [{
@@ -241,6 +244,8 @@ export function projectRoom(state, user, { sceneId = null, fullAccess = false, a
     musicPlayback: clone(state.musicPlayback),
     // Thème graphique appliqué par tous les clients de la campagne.
     theme: state.theme,
+    // Personnalisation des couleurs de base par le MJ (null si aucune).
+    themeCustom: state.themeCustom ? clone(state.themeCustom) : null,
     // Indique au frontend si l'utilisateur courant est le MJ de cette campagne.
     isGm: Boolean(isGm),
   };

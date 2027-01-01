@@ -16,3 +16,17 @@
 .theme-card-copy{display:flex;flex-direction:column;gap:3px}
 .theme-card-copy strong{font-size:12px;font-weight:600}
 .theme-card-copy small{color:var(--text-faint);font-size:10px;line-height:1.45}
+
+/* Personnalisation des couleurs de base par le MJ (aperçu local + diffusion). */
+.theme-custom{margin-top:18px;padding-top:16px;border-top:1px solid var(--line-soft)}
+.theme-custom-toggle{margin-bottom:4px}
+.theme-custom-group{margin-top:14px}
+.theme-custom-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px 12px}
+.theme-custom-field{display:flex;align-items:center;gap:8px;padding:5px 8px;background:var(--panel);border:1px solid var(--line-soft);border-radius:8px;cursor:pointer}
+.theme-custom-field:hover{border-color:var(--line-strong);background:var(--panel-raised)}
+.theme-custom-field input[type='color']{flex:none;width:26px;height:26px;padding:0;background:none;border:1px solid var(--line-strong);border-radius:6px;cursor:pointer}
+.theme-custom-field input[type='color']::-webkit-color-swatch-wrapper{padding:2px}
+.theme-custom-field input[type='color']::-webkit-color-swatch{border:none;border-radius:4px}
+.theme-custom-field-label{flex:1;font-size:11px;color:var(--text-soft)}
+.theme-custom-field code{font-size:10px;color:var(--text-faint)}
+.theme-custom-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}

@@ -1,4 +1,4 @@
-import type { AdminOverview, BoardElement, Campaign, Character, CharacterTemplate, ElementPatch, JournalNote, MusicPlayback, MusicTrack, RoomState, SceneSummary, SceneVisibility, ThemeId, User } from './types';
+import type { AdminOverview, BoardElement, Campaign, Character, CharacterTemplate, ElementPatch, JournalNote, MusicPlayback, MusicTrack, RoomState, SceneSummary, SceneVisibility, ThemeCustom, ThemeId, User } from './types';
 import { appendQueryParam, isApiResourceUrl } from './fileUrl';
 
 // import.meta.env est absent hors Vite (tests node / esbuild) : accès prudent.
@@ -219,9 +219,16 @@ export const deleteMusicTrackRequest = (roomId: string, trackId: string) =>
 export const setMusicPlaybackRequest = (roomId: string, trackId: string | null, playing: boolean) =>
   apiRequest<MusicPlayback>(`/api/rooms/${encodeURIComponent(roomId)}/music/playback`, { method: 'PUT', body: JSON.stringify({ trackId, playing }) });
 
-/** Repli HTTP du message WebSocket theme:set : applique un thème à la campagne (MJ). */
-export const setThemeRequest = (roomId: string, theme: ThemeId) =>
-  apiRequest<{ theme: ThemeId }>(`/api/rooms/${encodeURIComponent(roomId)}/theme`, { method: 'PUT', body: JSON.stringify({ theme }) });
+/** Charge utile de theme:set : thème seul, personnalisation seule, ou les deux. */
+export interface ThemePayload {
+  theme?: ThemeId;
+  custom?: ThemeCustom | null;
+}
+
+/** Repli HTTP du message WebSocket theme:set : applique un thème et/ou sa
+ *  personnalisation de couleurs à la campagne (MJ). */
+export const setThemeRequest = (roomId: string, payload: ThemePayload) =>
+  apiRequest<{ theme: ThemeId; custom: ThemeCustom | null }>(`/api/rooms/${encodeURIComponent(roomId)}/theme`, { method: 'PUT', body: JSON.stringify(payload) });
 
 /**
  * Télécharge le contenu audio d'une piste (route binaire authentifiée) et

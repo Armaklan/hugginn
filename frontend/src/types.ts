@@ -1,5 +1,5 @@
 import type { CharacterSheet, SheetValues } from '../../shared/characterSheet.js';
-import type { ThemeId } from '../../shared/themes.js';
+import type { ThemeCustom, ThemeId } from '../../shared/themes.js';
 import type { ShapeKind } from './shapes';
 
 export type {
@@ -7,7 +7,7 @@ export type {
   SheetSelectOption, SheetColumnElement, SheetScalar, SheetRow,
   SheetState, SheetStateModifier, SheetParamElement,
 } from '../../shared/characterSheet.js';
-export type { ThemeId } from '../../shared/themes.js';
+export type { ThemeCustom, ThemeId } from '../../shared/themes.js';
 
 export type ElementType = 'token' | 'image' | 'note' | 'shape' | 'text' | 'draw' | 'card' | 'link' | 'gauge';
 export type Tool = 'select' | 'pan' | 'draw' | 'note' | 'text' | 'shape' | 'card' | 'link' | 'gauge';
@@ -259,6 +259,9 @@ export interface RoomState {
   musicPlayback: MusicPlayback;
   /** Thème graphique de la campagne, appliqué par tous les clients. */
   theme: ThemeId;
+  /** Personnalisation des couleurs de base par le MJ (surcharges éparses du
+   *  thème courant) ; null = thème pur. */
+  themeCustom: ThemeCustom | null;
   /** Indique si l'utilisateur courant est le MJ de cette campagne. */
   isGm: boolean;
 }

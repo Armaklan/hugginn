@@ -40,6 +40,7 @@ export function createDemoRoom(): RoomState {
     musicTracks: [],
     musicPlayback: { trackId: null, playing: false, startedAt: null, startedBy: null },
     theme: 'standard',
+    themeCustom: null,
     isGm: true,
   };
 }

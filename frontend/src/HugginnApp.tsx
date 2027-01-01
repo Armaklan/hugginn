@@ -35,7 +35,7 @@ import { buildClipboard, planPaste, type ClipboardContent } from './elementClipb
 import { SHAPE_PRESETS } from './shapes';
 import type { LinkTarget } from './linkTarget';
 import type { BoardCenterRequest, BoardElement, Camera, Character, CharacterTemplate, ChatMessage, DiceRoll, ElementPatch, JournalNote, Presence, RoomState, SnackbarMessage, ThemeId, Tool, ToastMessage, User } from './types';
-import { applyTheme, DEFAULT_THEME } from './themes';
+import { applyTheme, DEFAULT_THEME, type ThemeCustom } from './themes';
 import './styles.css';
 
 type ModalType = 'invite' | 'character' | 'character-create' | 'element' | 'link' | 'members' | 'templates' | 'theme' | null;
@@ -167,9 +167,13 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   // son document dès que la projection de salle la porte. En quittant la
   // campagne, on rend la main au thème standard.
   const roomTheme = room?.theme;
+  const roomThemeCustom = room?.themeCustom;
+  // Clé stable : on ne réapplique pas le thème à chaque diffusion si la
+  // personnalisation n'a pas changé (préserve l'aperçu live de la modale).
+  const roomThemeCustomKey = JSON.stringify(roomThemeCustom ?? null);
   useEffect(() => {
-    if (roomTheme) applyTheme(roomTheme);
-  }, [roomTheme]);
+    if (roomTheme) applyTheme(roomTheme, roomThemeCustom);
+  }, [roomTheme, roomThemeCustomKey]);
   useEffect(() => () => applyTheme(DEFAULT_THEME), []);
 
   // --- Lecture musicale diffusée -------------------------------------------
@@ -282,9 +286,18 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const changeTheme = useCallback((theme: ThemeId) => {
     if (!isGm) { notify('Seul le MJ peut changer le thème de la campagne.', 'error'); return; }
     // Optimiste : la diffusion serveur confirmera (ou le repli HTTP préviendra).
-    setRoom((current) => current ? { ...current, theme } : current);
+    // Changer de thème efface la personnalisation des couleurs (côté serveur aussi).
+    setRoom((current) => current ? { ...current, theme, themeCustom: null } : current);
     if (!send({ type: 'theme:set', theme })) {
-      setThemeRequest(roomId, theme).catch((error) => notify(error.message, 'error'));
+      setThemeRequest(roomId, { theme }).catch((error) => notify(error.message, 'error'));
+    }
+  }, [send, roomId, notify, isGm]);
+
+  const saveThemeCustom = useCallback((custom: ThemeCustom | null) => {
+    if (!isGm) { notify('Seul le MJ peut personnaliser les couleurs du thème.', 'error'); return; }
+    setRoom((current) => current ? { ...current, themeCustom: custom } : current);
+    if (!send({ type: 'theme:set', custom })) {
+      setThemeRequest(roomId, { custom }).catch((error) => notify(error.message, 'error'));
     }
   }, [send, roomId, notify, isGm]);
 
@@ -1451,7 +1464,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       onClose={() => setModal(null)}
       onSave={saveTemplatesManagement}
     />}
-    {modal === 'theme' && <ThemeModal room={room} onClose={() => setModal(null)} onSelect={changeTheme} />}
+    {modal === 'theme' && <ThemeModal room={room} onClose={() => setModal(null)} onSelect={changeTheme} onSaveCustom={saveThemeCustom} />}
     {modal === 'character-create' && <CharacterCreateModal templates={characterTemplates} loading={characterTemplatesLoading} loadError={characterTemplatesError} onRetry={refreshCharacterTemplates} onClose={() => setModal(null)} onCreate={createCharacter} />}
     {modal === 'character' && activeCharacter && <CharacterModal
       character={activeCharacter}

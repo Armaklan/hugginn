@@ -110,9 +110,11 @@ export default function JournalPopoutPage({ roomId, noteId, user }: {
   useEffect(() => () => { document.title = initialTitleRef.current; }, []);
   // La vue détachée suit le thème graphique de la campagne, comme la table.
   const roomTheme = room?.theme;
+  const roomThemeCustom = room?.themeCustom;
+  const roomThemeCustomKey = JSON.stringify(roomThemeCustom ?? null);
   useEffect(() => {
-    if (roomTheme) applyTheme(roomTheme);
-  }, [roomTheme]);
+    if (roomTheme) applyTheme(roomTheme, roomThemeCustom);
+  }, [roomTheme, roomThemeCustomKey]);
   useEffect(() => () => applyTheme(DEFAULT_THEME), []);
 
   const saveProjection = useCallback((payload: { id?: string; title: string; content: string }) => {

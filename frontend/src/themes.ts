@@ -1,7 +1,7 @@
-import { DEFAULT_THEME, isThemeId, normalizeThemeId, THEME_IDS, type ThemeId } from '../../shared/themes.js';
+import { DEFAULT_THEME, isHexColor, isThemeId, normalizeThemeId, sanitizeThemeCustom, THEME_BASE_KEYS, THEME_IDS, type ThemeBaseKey, type ThemeCustom, type ThemeId } from '../../shared/themes.js';
 
-export type { ThemeId } from '../../shared/themes.js';
-export { DEFAULT_THEME, isThemeId, normalizeThemeId, THEME_IDS };
+export type { ThemeBaseKey, ThemeCustom, ThemeId } from '../../shared/themes.js';
+export { DEFAULT_THEME, isThemeId, normalizeThemeId, THEME_BASE_KEYS, THEME_IDS, sanitizeThemeCustom };
 
 /** Thèmes graphiques de campagne.
  *
@@ -337,12 +337,68 @@ export function themeDefinition(id: ThemeId): ThemeDefinition {
   return THEMES.find((theme) => theme.id === id) ?? THEMES[0];
 }
 
-/** Palette complète d'un thème ; `null` pour le standard (valeurs du CSS :root). */
-export function paletteForTheme(id: ThemeId): ThemePalette | null {
+/** Palette complète d'un thème ; `null` pour le standard sans personnalisation
+ *  (valeurs du CSS :root). Avec `custom`, les couleurs de base surchargées sont
+ *  fusionnées puis toute la palette est redérivée par la recette. */
+export function paletteForTheme(id: ThemeId, custom?: ThemeCustom | null): ThemePalette | null {
   const definition = themeDefinition(id);
-  if (!definition.bases) return null;
-  return { ...derivePalette(definition.bases, definition.mode), ...definition.overrides };
+  const hasCustom = Boolean(custom && Object.keys(custom).length);
+  if (!definition.bases && !hasCustom) return null;
+  const bases = { ...(definition.bases ?? STANDARD_BASES), ...custom };
+  return { ...derivePalette(bases, definition.mode), ...definition.overrides };
 }
+
+/** Étend un hex #rgb en #rrggbb minuscule (les input type=color l'exigent). */
+export function fullHex(hex: string): string {
+  const trimmed = hex.trim().toLowerCase();
+  return /^#[0-9a-f]{3}$/.test(trimmed)
+    ? '#' + trimmed.slice(1).split('').map((c) => c + c).join('')
+    : trimmed;
+}
+
+/** Couleurs de base effectivement appliquées (thème + personnalisation) :
+ *  point de départ du sélecteur de personnalisation du MJ. */
+export function effectiveBases(id: ThemeId, custom?: ThemeCustom | null): Record<ThemeBaseKey, string> {
+  const definition = themeDefinition(id);
+  const merged = { ...(definition.bases ?? STANDARD_BASES), ...custom };
+  const out = {} as Record<ThemeBaseKey, string>;
+  for (const key of THEME_BASE_KEYS) out[key] = fullHex(String(merged[key] ?? '#000000'));
+  return out;
+}
+
+/** Calcule la personnalisation éparse à envoyer au serveur à partir du brouillon
+ *  du sélecteur : seules les couleurs différentes des bases du thème sont
+ *  conservées. null = aucune personnalisation (retour au thème pur). */
+export function customFromDraft(id: ThemeId, draft: Record<string, string>): ThemeCustom | null {
+  const bases = themeDefinition(id).bases ?? STANDARD_BASES;
+  const out: ThemeCustom = {};
+  for (const key of THEME_BASE_KEYS) {
+    const value = draft[key];
+    if (value && isHexColor(value) && value.trim().toLowerCase() !== String(bases[key] ?? '').toLowerCase()) {
+      out[key] = value.trim().toLowerCase();
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** Champs de couleurs de base exposés dans le sélecteur de personnalisation. */
+export const THEME_BASE_FIELDS: { key: ThemeBaseKey; label: string; group: 'Fonds' | 'Textes' | 'Accents' }[] = [
+  { key: 'bg', label: 'Fond général', group: 'Fonds' },
+  { key: 'panel', label: 'Panneaux', group: 'Fonds' },
+  { key: 'panelRaised', label: 'Surfaces élevées', group: 'Fonds' },
+  { key: 'line', label: 'Bordures', group: 'Fonds' },
+  { key: 'text', label: 'Texte principal', group: 'Textes' },
+  { key: 'textSoft', label: 'Texte doux', group: 'Textes' },
+  { key: 'textMuted', label: 'Texte atténué', group: 'Textes' },
+  { key: 'textFaint', label: 'Texte discret', group: 'Textes' },
+  { key: 'textGhost', label: 'Texte fantôme', group: 'Textes' },
+  { key: 'textWarm', label: 'Texte chaud (titres)', group: 'Textes' },
+  { key: 'accent', label: 'Accent', group: 'Accents' },
+  { key: 'accentBright', label: 'Accent clair', group: 'Accents' },
+  { key: 'gold', label: 'Or (jets, récompenses)', group: 'Accents' },
+  { key: 'green', label: 'Vert (succès, en ligne)', group: 'Accents' },
+  { key: 'danger', label: 'Rouge (danger, erreur)', group: 'Accents' },
+];
 
 /** URL Google Fonts d'un thème, ou `null` s'il n'a pas de police dédiée. */
 export function themeFontsUrl(definition: ThemeDefinition): string | null {
@@ -351,8 +407,8 @@ export function themeFontsUrl(definition: ThemeDefinition): string | null {
 }
 
 /** Couleurs d'aperçu pour la carte d'un thème dans le sélecteur. */
-export function themeSwatch(id: ThemeId): { bg: string; panel: string; accent: string; text: string } {
-  const palette = paletteForTheme(id);
+export function themeSwatch(id: ThemeId, custom?: ThemeCustom | null): { bg: string; panel: string; accent: string; text: string } {
+  const palette = paletteForTheme(id, custom);
   if (palette) {
     return { bg: palette['--bg'], panel: palette['--panel'], accent: palette['--accent'], text: palette['--text'] };
   }
@@ -362,6 +418,7 @@ export function themeSwatch(id: ThemeId): { bg: string; panel: string; accent: s
 // --- Application au document -------------------------------------------------
 
 const THEME_STORAGE_KEY = 'hugginn.theme.v1';
+const THEME_CUSTOM_STORAGE_KEY = 'hugginn.theme-custom.v1';
 const FONTS_LINK_ID = 'hugginn-theme-fonts';
 
 /** Dernier thème appliqué sur ce poste (pour éviter un flash au rechargement). */
@@ -370,6 +427,15 @@ export function cachedTheme(): ThemeId {
     return normalizeThemeId(localStorage.getItem(THEME_STORAGE_KEY));
   } catch {
     return DEFAULT_THEME;
+  }
+}
+
+/** Dernière personnalisation de couleurs appliquée sur ce poste (anti-flash). */
+export function cachedThemeCustom(): ThemeCustom | null {
+  try {
+    return sanitizeThemeCustom(JSON.parse(localStorage.getItem(THEME_CUSTOM_STORAGE_KEY) ?? 'null'));
+  } catch {
+    return null;
   }
 }
 
@@ -388,13 +454,21 @@ function setThemeFontsLink(url: string | null): void {
 
 /** Applique un thème à tout le document : variables CSS en ligne sur <html>,
  *  attribut `data-theme` (retouches CSS dédiées), polices et couleur de barre
- *  navigateur. Le thème standard retire toute surcharge et rend la main au CSS. */
-export function applyTheme(id: ThemeId): void {
+ *  navigateur. `custom` surcharge quelques couleurs de base avant dérivation de
+ *  la palette (personnalisation du MJ). Le thème standard sans personnalisation
+ *  retire toute surcharge et rend la main au CSS. */
+export function applyTheme(id: ThemeId, custom?: ThemeCustom | null): void {
   const themeId = normalizeThemeId(id);
   const root = document.documentElement;
-  try { localStorage.setItem(THEME_STORAGE_KEY, themeId); } catch { /* stockage indisponible */ }
+  const cleanCustom = sanitizeThemeCustom(custom) ?? undefined;
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, themeId);
+    if (cleanCustom) localStorage.setItem(THEME_CUSTOM_STORAGE_KEY, JSON.stringify(cleanCustom));
+    else localStorage.removeItem(THEME_CUSTOM_STORAGE_KEY);
+  } catch { /* stockage indisponible */ }
 
-  if (themeId === DEFAULT_THEME) {
+  const palette = paletteForTheme(themeId, cleanCustom);
+  if (themeId === DEFAULT_THEME && !palette) {
     root.removeAttribute('data-theme');
     for (const name of COLOR_VARS) root.style.removeProperty(name);
     root.style.removeProperty('--font-body');
@@ -405,7 +479,6 @@ export function applyTheme(id: ThemeId): void {
   }
 
   const definition = themeDefinition(themeId);
-  const palette = paletteForTheme(themeId);
   root.setAttribute('data-theme', themeId);
   if (palette) {
     for (const name of COLOR_VARS) root.style.setProperty(name, palette[name]);
@@ -413,5 +486,5 @@ export function applyTheme(id: ThemeId): void {
   root.style.setProperty('--font-body', definition.fontBody);
   root.style.setProperty('--font-display', definition.fontDisplay);
   setThemeFontsLink(themeFontsUrl(definition));
-  if (palette) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', palette['--bg']);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', palette?.['--bg'] ?? STANDARD_BASES.bg);
 }

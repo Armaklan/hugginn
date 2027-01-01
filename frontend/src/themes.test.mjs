@@ -15,9 +15,9 @@ const result = await build({
 });
 const source = Buffer.from(result.outputFiles[0].text).toString('base64');
 const {
-  COLOR_VARS, DEFAULT_THEME, THEMES, STANDARD_BASES, THEME_IDS,
-  applyTheme, cachedTheme, derivePalette, lighten, darken, mixHex,
-  paletteForTheme, themeDefinition, themeFontsUrl, themeSwatch,
+  COLOR_VARS, DEFAULT_THEME, THEMES, STANDARD_BASES, THEME_IDS, THEME_BASE_KEYS, THEME_BASE_FIELDS,
+  applyTheme, cachedTheme, cachedThemeCustom, customFromDraft, derivePalette, effectiveBases, fullHex,
+  lighten, darken, mixHex, paletteForTheme, themeDefinition, themeFontsUrl, themeSwatch,
 } = await import(`data:text/javascript;base64,${source}`);
 
 const hexChannels = (hex) => {
@@ -303,6 +303,96 @@ test('cachedTheme valide le contenu du stockage local', () => {
     assert.equal(cachedTheme(), 'scifi');
     dom.localStorage.setItem('hugginn.theme.v1', 'valeur-invalide');
     assert.equal(cachedTheme(), 'standard');
+  } finally {
+    delete globalThis.document;
+    delete globalThis.localStorage;
+  }
+});
+
+// --- Personnalisation des couleurs de base (MJ) -------------------------------
+
+test('paletteForTheme : la personnalisation surcharge les bases avant dérivation', () => {
+  // Standard sans custom : null (le CSS :root pilote). Avec custom : palette dérivée.
+  assert.equal(paletteForTheme('standard'), null);
+  assert.equal(paletteForTheme('standard', null), null);
+  assert.equal(paletteForTheme('standard', {}), null);
+  const customised = paletteForTheme('standard', { accent: '#ff0000' });
+  assert.ok(customised, 'standard + custom doit dériver une palette');
+  assert.deepEqual(Object.keys(customised).sort(), [...COLOR_VARS].sort());
+  assert.equal(customised['--accent'], '#ff0000');
+  assert.equal(customised['--bg'], STANDARD_BASES.bg, 'les bases non surchargées sont conservées');
+
+  // Thème dédié + custom : bases du thème surchargées, mode de la recette conservé.
+  const fantasyBases = themeDefinition('fantasy').bases;
+  const fantasyCustom = paletteForTheme('fantasy', { bg: '#123456' });
+  assert.equal(fantasyCustom['--bg'], '#123456');
+  assert.equal(fantasyCustom['--text'], derivePalette({ ...fantasyBases, bg: '#123456' }, 'light')['--text']);
+
+  // L'aperçu des cartes du sélecteur suit la personnalisation du thème courant.
+  assert.equal(themeSwatch('standard', { accent: '#ff0000' }).accent, '#ff0000');
+  assert.equal(themeSwatch('fantasy').bg, fantasyBases.bg);
+});
+
+test('effectiveBases et fullHex : point de départ du sélecteur de personnalisation', () => {
+  assert.equal(fullHex('#AbC'), '#aabbcc');
+  assert.equal(fullHex('#123456'), '#123456');
+  const bases = effectiveBases('cyberpunk', { accent: '#ABC' });
+  assert.deepEqual(Object.keys(bases).sort(), [...THEME_BASE_KEYS].sort());
+  assert.equal(bases.accent, '#aabbcc', '#rgb étendu pour les input type=color');
+  assert.equal(bases.bg, themeDefinition('cyberpunk').bases.bg);
+  assert.equal(effectiveBases('standard', null).bg, STANDARD_BASES.bg);
+  // Les 15 champs exposés dans la modale couvrent exactement les clés de base.
+  assert.deepEqual(THEME_BASE_FIELDS.map((f) => f.key).sort(), [...THEME_BASE_KEYS].sort());
+  for (const field of THEME_BASE_FIELDS) {
+    assert.ok(field.label.length > 0 && ['Fonds', 'Textes', 'Accents'].includes(field.group));
+  }
+});
+
+test('customFromDraft ne garde que les écarts épars avec les bases du thème', () => {
+  const bases = effectiveBases('fantasy', null);
+  assert.equal(customFromDraft('fantasy', bases), null, 'aucun écart -> pas de personnalisation');
+  assert.deepEqual(customFromDraft('fantasy', { ...bases, accent: '#FF0000' }), { accent: '#ff0000' });
+  // Standard : comparaison avec STANDARD_BASES.
+  const standardBases = effectiveBases('standard', null);
+  assert.deepEqual(customFromDraft('standard', { ...standardBases, gold: '#112233' }), { gold: '#112233' });
+  // Couleurs invalides ignorées.
+  assert.equal(customFromDraft('standard', { ...standardBases, accent: 'rouge' }), null);
+  // Un brouillon initialisé depuis une personnalisation existante la conserve
+  // (même écrite en #rgb, normalisée en #rrggbb par effectiveBases).
+  const draftExisting = effectiveBases('standard', { accent: '#abc' });
+  assert.deepEqual(customFromDraft('standard', draftExisting), { accent: '#aabbcc' });
+});
+
+test('applyTheme avec personnalisation pose les variables dérivées et cache le custom', () => {
+  const dom = fakeDom();
+  globalThis.document = dom.document;
+  globalThis.localStorage = dom.localStorage;
+  try {
+    // Standard + custom : palette dérivée en ligne au lieu du reset CSS :root.
+    applyTheme('standard', { accent: '#ff0000' });
+    assert.equal(dom.attrs.get('data-theme'), 'standard');
+    assert.equal(dom.props.get('--accent'), '#ff0000');
+    assert.equal(dom.props.get('--bg'), STANDARD_BASES.bg);
+    assert.ok(dom.props.size > 0);
+    assert.equal(dom.localStorage.getItem('hugginn.theme.v1'), 'standard');
+    assert.deepEqual(JSON.parse(dom.localStorage.getItem('hugginn.theme-custom.v1')), { accent: '#ff0000' });
+    assert.deepEqual(cachedThemeCustom(), { accent: '#ff0000' });
+
+    // La personnalisation est assainie : clés inconnues et hex invalides ignorés.
+    applyTheme('fantasy', { accent: '#00ff00', inconnue: '#fff', texte: 'rouge' });
+    assert.equal(dom.props.get('--accent'), '#00ff00');
+    assert.deepEqual(cachedThemeCustom(), { accent: '#00ff00' });
+
+    // Retour au standard sans custom : reset complet et cache purgé.
+    applyTheme('standard', null);
+    assert.equal(dom.attrs.has('data-theme'), false);
+    assert.equal(dom.props.size, 0, 'aucune variable en ligne ne doit rester');
+    assert.equal(dom.localStorage.getItem('hugginn.theme-custom.v1'), null);
+    assert.equal(cachedThemeCustom(), null);
+
+    // Stockage corrompu : repli silencieux sur null.
+    dom.localStorage.setItem('hugginn.theme-custom.v1', 'pas du json');
+    assert.equal(cachedThemeCustom(), null);
   } finally {
     delete globalThis.document;
     delete globalThis.localStorage;

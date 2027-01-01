@@ -21,7 +21,7 @@ import {
   createInitialValues, getHiddenElementIds, getSheetSummary, migrateSheetValues,
   normalizeActiveStates, validateSheetSchema, validateSheetValues,
 } from '../../shared/characterSheet.js';
-import { isThemeId, normalizeThemeId } from '../../shared/themes.js';
+import { isThemeId, isThemeBaseKey, isHexColor, normalizeThemeId, sanitizeThemeCustom } from '../../shared/themes.js';
 
 const DEFAULT_DATA_DIR = fileURLToPath(new URL('../../data/', import.meta.url));
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || DEFAULT_DATA_DIR);
@@ -907,11 +907,30 @@ export function getMusicTrackAudio(roomId, trackId) {
 }
 
 /** Thème graphique de la campagne : seul le MJ le change (les routes et le
- *  canal WebSocket vérifient le rôle), tous les clients l'appliquent. */
-export function setRoomTheme(roomId, themeId) {
-  if (!isThemeId(themeId)) throw httpError(400, 'Thème inconnu');
+ *  canal WebSocket vérifient le rôle), tous les clients l'appliquent.
+ *  payload = { theme?, custom? } :
+ *  - theme : change de thème ; la personnalisation est réinitialisée sauf si
+ *    custom est fourni dans le même message ;
+ *  - custom : surcharges des couleurs de base du thème courant (clés connues,
+ *    hex valides, sinon 400) ; null ou {} efface la personnalisation. */
+export function setRoomTheme(roomId, payload = {}) {
+  const hasTheme = payload.theme !== undefined;
+  const hasCustom = payload.custom !== undefined;
+  if (!hasTheme && !hasCustom) throw httpError(400, 'Rien à mettre à jour (theme ou custom attendu)');
+  if (hasTheme && !isThemeId(payload.theme)) throw httpError(400, 'Thème inconnu');
+  if (hasCustom && payload.custom !== null && (typeof payload.custom !== 'object' || Array.isArray(payload.custom))) {
+    throw httpError(400, 'Personnalisation invalide (objet clé → couleur attendu)');
+  }
+  if (hasCustom && payload.custom && typeof payload.custom === 'object') {
+    for (const [key, value] of Object.entries(payload.custom)) {
+      if (!isThemeBaseKey(key)) throw httpError(400, `Couleur de base inconnue : ${key}`);
+      if (!isHexColor(value)) throw httpError(400, `Couleur invalide pour ${key} (hex #rgb ou #rrggbb)`);
+    }
+  }
   return mutateRoom(roomId, (state) => {
-    state.theme = normalizeThemeId(themeId);
-    return { theme: state.theme };
+    if (hasTheme) state.theme = normalizeThemeId(payload.theme);
+    if (hasCustom) state.themeCustom = sanitizeThemeCustom(payload.custom);
+    else if (hasTheme) state.themeCustom = null;
+    return { theme: state.theme, custom: state.themeCustom };
   });
 }

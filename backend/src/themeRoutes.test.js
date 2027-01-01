@@ -80,6 +80,15 @@ test('thèmes : identifiants partagés et normalisation des anciennes salles', (
   // Une valeur connue est conservée.
   const themed = normalizeRoom({ id: 'themed', name: 'Thémée', theme: 'belle-epoque', characters: [], messages: [], rolls: [], notes: [] });
   assert.equal(themed.theme, 'belle-epoque');
+
+  // La personnalisation stockée est assainie à la lecture : clés inconnues et
+  // couleurs invalides retirées, hex passé en minuscules ; vide = null.
+  const legacyCustom = normalizeRoom({ id: 'legacy-custom', name: 'Ancienne', characters: [], messages: [], rolls: [], notes: [] });
+  assert.equal(legacyCustom.themeCustom, null);
+  const customized = normalizeRoom({ id: 'custom', name: 'Custom', themeCustom: { accent: '#ABC', inconnue: '#fff', texte: 'rouge' }, characters: [], messages: [], rolls: [], notes: [] });
+  assert.deepEqual(customized.themeCustom, { accent: '#abc' });
+  const emptyCustom = normalizeRoom({ id: 'custom-vide', name: 'Vide', themeCustom: { inconnue: '#fff' }, characters: [], messages: [], rolls: [], notes: [] });
+  assert.equal(emptyCustom.themeCustom, null);
 });
 
 test('routes thème : droits MJ, validation et diffusion WebSocket', { timeout: 30000 }, async (t) => {
@@ -113,6 +122,7 @@ test('routes thème : droits MJ, validation et diffusion WebSocket', { timeout: 
   // Le thème standard est projeté pour tout le monde, y compris les joueurs.
   assert.equal(adminSocket.initial.state.theme, 'standard');
   assert.equal(playerSocket.initial.state.theme, 'standard');
+  assert.equal(playerSocket.initial.state.themeCustom, null);
 
   // Un joueur ne peut pas changer le thème, ni par REST ni par WebSocket.
   assert.equal((await api(port, '/api/rooms/aldor/theme', { method: 'PUT', token: playerToken, body: { theme: 'fantasy' } })).status, 403);
@@ -133,13 +143,14 @@ test('routes thème : droits MJ, validation et diffusion WebSocket', { timeout: 
   const playerSeesFantasy = nextState(playerSocket.ws, (state) => state.theme === 'fantasy');
   const applied = await api(port, '/api/rooms/aldor/theme', { method: 'PUT', token: adminToken, body: { theme: 'fantasy' } });
   assert.equal(applied.status, 200);
-  assert.deepEqual(applied.body, { theme: 'fantasy' });
+  assert.deepEqual(applied.body, { theme: 'fantasy', custom: null });
   assert.equal((await playerSeesFantasy).theme, 'fantasy');
 
   // Le thème est aussi visible dans la projection REST de la salle.
   const room = await api(port, '/api/rooms/aldor', { token: playerToken });
   assert.equal(room.status, 200);
   assert.equal(room.body.theme, 'fantasy');
+  assert.equal(room.body.themeCustom, null);
 
   // Changement via WebSocket : le joueur reçoit le nouvel état.
   const playerSeesCyberpunk = nextState(playerSocket.ws, (state) => state.theme === 'cyberpunk');
@@ -151,8 +162,49 @@ test('routes thème : droits MJ, validation et diffusion WebSocket', { timeout: 
   adminSocket.ws.send(JSON.stringify({ type: 'theme:set', theme: 'standard' }));
   assert.equal((await playerSeesStandard).theme, 'standard');
 
-  // Le thème est persisté dans le fichier de la salle (sauvegarde différée).
+  // --- Personnalisation des couleurs de base (MJ) ---
+  // Le MJ personnalise des couleurs sans changer de thème (REST) : le thème
+  // courant est conservé et toute la campagne reçoit la diffusion.
+  const playerSeesCustom = nextState(playerSocket.ws, (state) => state.themeCustom?.accent === '#ff0000');
+  const customized = await api(port, '/api/rooms/aldor/theme', { method: 'PUT', token: adminToken, body: { custom: { accent: '#FF0000', bg: '#123456' } } });
+  assert.equal(customized.status, 200);
+  assert.deepEqual(customized.body, { theme: 'standard', custom: { accent: '#ff0000', bg: '#123456' } });
+  const customState = await playerSeesCustom;
+  assert.equal(customState.theme, 'standard');
+  assert.deepEqual(customState.themeCustom, { accent: '#ff0000', bg: '#123456' });
+
+  // La projection REST du joueur porte aussi la personnalisation.
+  const roomCustom = await api(port, '/api/rooms/aldor', { token: playerToken });
+  assert.deepEqual(roomCustom.body.themeCustom, { accent: '#ff0000', bg: '#123456' });
+
+  // Un joueur ne peut pas personnaliser (REST 403).
+  assert.equal((await api(port, '/api/rooms/aldor/theme', { method: 'PUT', token: playerToken, body: { custom: { accent: '#00ff00' } } })).status, 403);
+
+  // Validation : clé inconnue, hex invalide, personnalisation non objet.
+  assert.equal((await api(port, '/api/rooms/aldor/theme', { method: 'PUT', token: adminToken, body: { custom: { inconnue: '#fff' } } })).status, 400);
+  assert.equal((await api(port, '/api/rooms/aldor/theme', { method: 'PUT', token: adminToken, body: { custom: { accent: 'rouge' } } })).status, 400);
+  assert.equal((await api(port, '/api/rooms/aldor/theme', { method: 'PUT', token: adminToken, body: { custom: '#ff0000' } })).status, 400);
+
+  // WebSocket : custom null efface la personnalisation sans changer le thème.
+  const playerSeesCustomCleared = nextState(playerSocket.ws, (state) => state.themeCustom === null);
+  adminSocket.ws.send(JSON.stringify({ type: 'theme:set', custom: null }));
+  assert.equal((await playerSeesCustomCleared).theme, 'standard');
+
+  // Changer de thème efface la personnalisation (sauf custom fourni ensemble).
+  await api(port, '/api/rooms/aldor/theme', { method: 'PUT', token: adminToken, body: { custom: { gold: '#aabbcc' } } });
+  const playerSeesThemeReset = nextState(playerSocket.ws, (state) => state.theme === 'fantasy' && state.themeCustom === null);
+  const themeReset = await api(port, '/api/rooms/aldor/theme', { method: 'PUT', token: adminToken, body: { theme: 'fantasy' } });
+  assert.deepEqual(themeReset.body, { theme: 'fantasy', custom: null });
+  await playerSeesThemeReset;
+
+  // Personnalisation via WebSocket : le thème courant est conservé.
+  const playerSeesGold = nextState(playerSocket.ws, (state) => state.themeCustom?.gold === '#aabbcc');
+  adminSocket.ws.send(JSON.stringify({ type: 'theme:set', custom: { gold: '#AABBCC' } }));
+  assert.equal((await playerSeesGold).theme, 'fantasy');
+
+  // Le thème et la personnalisation sont persistés (sauvegarde différée).
   await sleep(300);
   const persisted = JSON.parse(fs.readFileSync(path.join(directory, 'aldor.json'), 'utf8'));
-  assert.equal(persisted.theme, 'standard');
+  assert.equal(persisted.theme, 'fantasy');
+  assert.deepEqual(persisted.themeCustom, { gold: '#aabbcc' });
 });
