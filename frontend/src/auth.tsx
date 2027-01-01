@@ -67,6 +67,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const me = await meRequest();
     setUser(me.user);
     setCampaigns(me.campaigns);
+    // Un « me » réussi prouve que la session est valide : c'est notamment le
+    // cas après une connexion via lien d'invitation, où le jeton est stocké
+    // hors du contexte. Sans ce passage à « authenticated », le routage
+    // retombe sur l'écran de connexion avant d'atteindre la campagne.
+    setStatus('authenticated');
     return me.campaigns;
   }, []);
 
