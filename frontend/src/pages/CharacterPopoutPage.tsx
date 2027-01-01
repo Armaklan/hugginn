@@ -20,6 +20,7 @@ export default function CharacterPopoutPage({ roomId, characterId, user }: {
   const [room, setRoom] = useState<RoomState | null>(null);
   const roomRef = useRef<RoomState | null>(null);
   roomRef.current = room;
+  const isGm = room?.isGm ?? false;
   const [self, setSelf] = useState<Presence | null>(null);
   const selfIdRef = useRef<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -110,7 +111,7 @@ export default function CharacterPopoutPage({ roomId, characterId, user }: {
 
   useEffect(() => {
     let disposed = false;
-    if (user.role !== 'admin') { setCampaignMembers([]); return; }
+    if (!isGm) { setCampaignMembers([]); return; }
     setCampaignMembersLoading(true);
     getCampaignMembers(roomId).then((members) => {
       if (!disposed) setCampaignMembers(members);
@@ -120,7 +121,7 @@ export default function CharacterPopoutPage({ roomId, characterId, user }: {
       if (!disposed) setCampaignMembersLoading(false);
     });
     return () => { disposed = true; };
-  }, [roomId, user.role, notify]);
+  }, [roomId, isGm, notify]);
 
   useEffect(() => {
     document.title = character ? `${character.name} · Hugginn` : 'Fiche de personnage · Hugginn';
@@ -212,8 +213,8 @@ export default function CharacterPopoutPage({ roomId, characterId, user }: {
     </header>
     <CharacterModal
       character={character}
-      canEdit={user.role === 'admin' || character.canEdit === true || Boolean(character.ownerId && character.ownerId === user.id)}
-      canAssign={user.role === 'admin'}
+      canEdit={isGm || character.canEdit === true || Boolean(character.ownerId && character.ownerId === user.id)}
+      canAssign={isGm}
       assignableUsers={campaignMembers}
       assignableUsersLoading={campaignMembersLoading}
       onAssignOwner={(ownerId) => assignOwner(character.id, ownerId)}

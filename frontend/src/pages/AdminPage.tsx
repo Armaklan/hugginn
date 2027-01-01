@@ -5,7 +5,7 @@ import { navigate } from '../router';
 import {
   adminCreateCampaign, adminCreateTemplate, adminCreateUser, adminDeleteCampaign,
   adminDeleteTemplate, adminDeleteUser, adminGetTemplate, adminOverview,
-  adminSetCampaignMembers, adminSetCampaignTemplates, adminUpdateCampaign,
+  adminSetCampaignGm, adminSetCampaignMembers, adminSetCampaignTemplates, adminUpdateCampaign,
   adminUpdateTemplate, adminUpdateUser,
 } from '../api';
 import type { AdminOverview, Campaign, CharacterTemplate, User } from '../types';
@@ -93,6 +93,7 @@ function CampaignsTab({ overview, run }: { overview: AdminOverview; run: (action
   const [name, setName] = useState('');
   const [membersOf, setMembersOf] = useState<Campaign | null>(null);
   const [templatesOf, setTemplatesOf] = useState<Campaign | null>(null);
+  const [gmOf, setGmOf] = useState<Campaign | null>(null);
   const [editingName, setEditingName] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState('');
 
@@ -100,6 +101,11 @@ function CampaignsTab({ overview, run }: { overview: AdminOverview; run: (action
     event.preventDefault();
     if (!id.trim() || !name.trim()) return;
     run(() => adminCreateCampaign({ id: id.trim(), name: name.trim() }), `Campagne « ${name.trim()} » créée.`).then(() => { setId(''); setName(''); });
+  };
+
+  const gmName = (campaign: Campaign) => {
+    if (!campaign.gmId) return null;
+    return overview.users.find((u) => u.id === campaign.gmId)?.displayName ?? null;
   };
 
   return (
@@ -129,9 +135,11 @@ function CampaignsTab({ overview, run }: { overview: AdminOverview; run: (action
                 <code>/{campaign.id}</code>
                 <span className="admin-item-sub">{overview.users.filter((u) => u.campaignIds.includes(campaign.id)).length} joueur(s)</span>
                 <span className="admin-item-sub">{(campaign.templateIds || []).length} template(s) associé(s)</span>
+                <span className="admin-item-sub">MJ : {gmName(campaign) ?? <em>admin (défaut)</em>}</span>
               </>}
             </div>
             <div className="admin-item-actions">
+              <button className="secondary-button compact" onClick={() => setGmOf(campaign)}><Shield size={14} />MJ</button>
               <button className="secondary-button compact" onClick={() => setMembersOf(campaign)}><Users size={14} />Joueurs</button>
               <button className="secondary-button compact" onClick={() => setTemplatesOf(campaign)}><FileJson size={14} />Templates</button>
               <button className="icon-button" title="Renommer" onClick={() => { setEditingName(campaign.id); setNameDraft(campaign.name); }}><Pencil size={15} /></button>
@@ -142,14 +150,60 @@ function CampaignsTab({ overview, run }: { overview: AdminOverview; run: (action
         {overview.campaigns.length === 0 && <p className="admin-empty">Aucune campagne. Créez la première ci-dessus.</p>}
       </div>
 
+      {gmOf && <GmModal campaign={gmOf} users={overview.users} onClose={() => setGmOf(null)} run={run} />}
       {membersOf && <MembersModal campaign={membersOf} users={overview.users} onClose={() => setMembersOf(null)} run={run} />}
       {templatesOf && <CampaignTemplatesModal campaign={templatesOf} templates={overview.templates} onClose={() => setTemplatesOf(null)} run={run} />}
     </section>
   );
 }
 
+function GmModal({ campaign, users, onClose, run }: { campaign: Campaign; users: User[]; onClose: () => void; run: (action: () => Promise<unknown>, success: string) => Promise<void> }) {
+  // N'importe quel utilisateur peut être assigné comme MJ : le rôle passe
+  // automatiquement à « mj » côté serveur.
+  const candidates = users;
+  const [selected, setSelected] = useState<string | null>(campaign.gmId ?? null);
+
+  const roleLabel = (role: string) => role === 'admin' ? 'admin' : role === 'mj' ? 'MJ' : 'joueur';
+
+  const save = () => run(
+    () => adminSetCampaignGm(campaign.id, selected),
+    selected ? 'MJ assigné à la campagne.' : 'MJ retiré : l’admin redevient MJ par défaut.',
+  ).then(onClose);
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal admin-members-modal" onClick={(e) => e.stopPropagation()}>
+        <h3>Maître du jeu de « {campaign.name} »</h3>
+        <p className="admin-form-hint">
+          Le MJ possède tous les droits d'administration dans cette campagne (scènes, musiques, fiches, joueurs).
+          N'importe quel utilisateur peut être assigné : son rôle passe automatiquement à MJ.
+          Dans les campagnes d'un autre MJ, l'administrateur est simple joueur.
+          Sans MJ assigné, l'administrateur conserve les droits MJ par défaut.
+        </p>
+        <div className="admin-members-list">
+          <label className="admin-member-row">
+            <input type="radio" name="gm" checked={selected === null} onChange={() => setSelected(null)} />
+            <span><strong>Aucun MJ assigné</strong><code>l'admin garde les droits MJ</code></span>
+          </label>
+          {candidates.map((candidate) => (
+            <label key={candidate.id} className="admin-member-row">
+              <input type="radio" name="gm" checked={selected === candidate.id} onChange={() => setSelected(candidate.id)} />
+              <span><strong>{candidate.displayName}</strong><code>@{candidate.login}</code> <em>({roleLabel(candidate.role)})</em></span>
+            </label>
+          ))}
+          {candidates.length === 0 && <p className="admin-empty">Aucun utilisateur. Créez-en un dans l'onglet Utilisateurs.</p>}
+        </div>
+        <div className="modal-actions">
+          <button className="secondary-button" onClick={onClose}>Annuler</button>
+          <button className="primary-button" onClick={save}><Check size={15} />Enregistrer</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function MembersModal({ campaign, users, onClose, run }: { campaign: Campaign; users: User[]; onClose: () => void; run: (action: () => Promise<unknown>, success: string) => Promise<void> }) {
-  const players = users.filter((u) => u.role !== 'admin');
+  const players = users;
   const [selected, setSelected] = useState<Set<string>>(() => new Set(users.filter((u) => u.campaignIds.includes(campaign.id)).map((u) => u.id)));
 
   const toggle = (userId: string) => {
@@ -229,23 +283,28 @@ function CampaignTemplatesModal({ campaign, templates, onClose, run }: {
 
 function UsersTab({ overview, run }: { overview: AdminOverview; run: (action: () => Promise<unknown>, success: string) => Promise<void> }) {
   const [displayName, setDisplayName] = useState('');
+  const [role, setRole] = useState<'mj' | 'user'>('user');
   const [created, setCreated] = useState<{ login: string; password: string } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [loginDraft, setLoginDraft] = useState('');
   const [nameDraft, setNameDraft] = useState('');
+  const [roleDraft, setRoleDraft] = useState<'mj' | 'user'>('user');
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!displayName.trim()) return;
     try {
-      const result = await adminCreateUser({ displayName: displayName.trim() });
+      const result = await adminCreateUser({ displayName: displayName.trim(), role });
       setCreated({ login: result.user.login, password: result.generatedPassword || '' });
       setDisplayName('');
+      setRole('user');
       run(() => Promise.resolve(), `Utilisateur « ${result.user.displayName} » créé.`);
     } catch (err) {
       run(() => Promise.reject(err), '');
     }
   };
+
+  const roleLabel = (r: string) => r === 'admin' ? 'Administrateur' : r === 'mj' ? 'MJ' : 'Joueur';
 
   return (
     <section>
@@ -253,9 +312,13 @@ function UsersTab({ overview, run }: { overview: AdminOverview; run: (action: ()
         <h3><UserPlus size={16} />Nouvel utilisateur</h3>
         <div className="admin-form-row">
           <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Nom affiché (ex. Léa Martin)" required />
+          <select value={role} onChange={(e) => setRole(e.target.value as 'mj' | 'user')} aria-label="Rôle">
+            <option value="user">Joueur</option>
+            <option value="mj">MJ (Maître du jeu)</option>
+          </select>
           <button type="submit" className="primary-button compact"><UserPlus size={15} />Créer</button>
         </div>
-        <p className="admin-form-hint">Le login et le mot de passe sont générés automatiquement. Le login reste modifiable ensuite.</p>
+        <p className="admin-form-hint">Le login et le mot de passe sont générés automatiquement. Un <strong>MJ</strong> pourra être assigné comme Maître du jeu d'une campagne.</p>
       </form>
 
       {created && (
@@ -275,21 +338,25 @@ function UsersTab({ overview, run }: { overview: AdminOverview; run: (action: ()
           <div key={user.id} className="admin-list-item">
             <div className="admin-item-main">
               {editing === user.id ? (
-                <form className="admin-inline-form" onSubmit={(e) => { e.preventDefault(); run(() => adminUpdateUser(user.id, { login: loginDraft, displayName: nameDraft }), 'Utilisateur mis à jour.').then(() => setEditing(null)); }}>
+                <form className="admin-inline-form" onSubmit={(e) => { e.preventDefault(); run(() => adminUpdateUser(user.id, { login: loginDraft, displayName: nameDraft, role: roleDraft }), 'Utilisateur mis à jour.').then(() => setEditing(null)); }}>
                   <input value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} placeholder="Nom affiché" autoFocus />
                   <input value={loginDraft} onChange={(e) => setLoginDraft(e.target.value)} placeholder="login" />
+                  <select value={roleDraft} onChange={(e) => setRoleDraft(e.target.value as 'mj' | 'user')} aria-label="Rôle">
+                    <option value="user">Joueur</option>
+                    <option value="mj">MJ</option>
+                  </select>
                   <button type="submit" className="icon-button" title="Enregistrer"><Check size={15} /></button>
                   <button type="button" className="icon-button" onClick={() => setEditing(null)}><X size={15} /></button>
                 </form>
               ) : <>
                 <strong>{user.displayName}</strong>
                 <code>@{user.login}</code>
-                {user.role === 'admin' && <span className="admin-badge"><Shield size={11} />admin</span>}
+                <span className="admin-badge"><Shield size={11} />{roleLabel(user.role)}</span>
                 <span className="admin-item-sub">{user.role === 'admin' ? 'toutes les campagnes' : `${user.campaignIds.length} campagne(s)`}</span>
               </>}
             </div>
             <div className="admin-item-actions">
-              <button className="icon-button" title="Modifier login et nom" onClick={() => { setEditing(user.id); setLoginDraft(user.login); setNameDraft(user.displayName); }}><Pencil size={15} /></button>
+              <button className="icon-button" title="Modifier" onClick={() => { setEditing(user.id); setLoginDraft(user.login); setNameDraft(user.displayName); setRoleDraft(user.role === 'mj' ? 'mj' : 'user'); }}><Pencil size={15} /></button>
               {user.role !== 'admin' && <>
                 <button className="icon-button" title="Réinitialiser le mot de passe" onClick={() => {
                   if (!window.confirm(`Réinitialiser le mot de passe de ${user.displayName} ? Sa session sera fermée.`)) return;

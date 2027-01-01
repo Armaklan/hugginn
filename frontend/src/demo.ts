@@ -39,5 +39,6 @@ export function createDemoRoom(): RoomState {
     ],
     musicTracks: [],
     musicPlayback: { trackId: null, playing: false, startedAt: null, startedBy: null },
+    isGm: true,
   };
 }

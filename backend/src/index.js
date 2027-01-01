@@ -11,7 +11,7 @@ import {
 import { canAccessScene, canManageScene, getScene, httpError, musicTrackSummary, projectCharacter, projectTemplate } from './roomModel.js';
 import { rollDice } from './dice.js';
 import { DEFAULT_ROOM_ID, createSeedRoom } from './seed.js';
-import { bootstrapAdmin, registerCampaign, listCampaigns, flushAuth, userCanAccessCampaign, isValidDiceColor, setUserDiceColor, getCampaign, getCampaignTemplate, getCampaignMember, listCampaignMembers, listTemplates, findTemplate } from './auth.js';
+import { bootstrapAdmin, registerCampaign, listCampaigns, flushAuth, userCanAccessCampaign, ensureCampaignForAccess, ensureUserCampaignMembership, isCampaignGm, isValidDiceColor, setUserDiceColor, getCampaign, getCampaignTemplate, getCampaignMember, listCampaignMembers, listTemplates, findTemplate, listUsers, setCampaignMembers, setCampaignTemplates } from './auth.js';
 import { authRouter, adminRouter, requireCampaignAccess, userFromToken } from './authRoutes.js';
 import { handleJournalYjsUpgrade, destroyJournalDoc, flushJournalCollab } from './journalCollab.js';
 import { saveRoomUpload, getRoomUpload } from './uploads.js';
@@ -47,7 +47,7 @@ function assignDiceColor(room, user, fallbackId) {
     // Accès par clé API : aucun compte à persister, teinte de palette aléatoire.
     return DICE_COLORS[1 + Math.floor(Math.random() * (DICE_COLORS.length - 1))];
   }
-  if (user.role === 'admin') return GM_DICE_COLOR;
+  if (isCampaignGm(user, room)) return GM_DICE_COLOR;
   const used = new Set();
   for (const existing of roomClients.get(room)?.values() || []) used.add(existing.diceColor);
   const available = DICE_COLORS.slice(1).find((color) => !used.has(color));
@@ -59,6 +59,8 @@ function assignDiceColor(room, user, fallbackId) {
 
 const { user: adminUser, generatedPassword } = bootstrapAdmin();
 registerCampaign({ id: DEFAULT_ROOM_ID, name: createSeedRoom(DEFAULT_ROOM_ID).name });
+// L'administrateur bootstrap est membre de la campagne de démonstration.
+ensureUserCampaignMembership(adminUser.id, DEFAULT_ROOM_ID);
 // Migration des fiches vers la version courante de leur template (à la lecture
 // comme à l'édition) : le catalogue est injecté avant le préchargement des salles.
 setTemplateCatalogProvider(findTemplate);
@@ -85,27 +87,29 @@ app.use('/api/admin', adminRouter);
 const roomId = (req) => req.params.roomId || DEFAULT_ROOM_ID;
 const cleanText = (value, max = 2000) => String(value || '').trim().slice(0, max);
 const requestedSceneId = (req) => typeof req.query.scene === 'string' && req.query.scene ? req.query.scene : null;
+const requestIsGm = (req) => isCampaignGm(req.user, roomId(req));
 
 function projectRequestRoom(req, sceneId = requestedSceneId(req), allowFallback = false) {
   return getRoomForUser(roomId(req), req.user, {
     sceneId,
     fullAccess: Boolean(req.apiKeyAccess),
     allowFallback,
+    isGm: requestIsGm(req),
   });
 }
 
 function sceneForRequest(req, sceneId = requestedSceneId(req)) {
   const state = getRoom(roomId(req));
   const scene = getScene(state, sceneId || state.activeSceneId);
-  if (!canAccessScene(req.user, scene, Boolean(req.apiKeyAccess))) {
+  if (!canAccessScene(req.user, scene, Boolean(req.apiKeyAccess), requestIsGm(req))) {
     throw httpError(404, 'Scène introuvable');
   }
   return scene;
 }
 
 function requireSceneManager(req, scene) {
-  if (!req.user || req.user.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
-  if (!canManageScene(req.user, scene)) throw httpError(404, 'Scène introuvable');
+  if (!requestIsGm(req)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
+  if (!canManageScene(req.user, scene, false, true)) throw httpError(404, 'Scène introuvable');
 }
 
 // --- Présence et diffusion temps réel, propres à chaque scène ---------------
@@ -126,6 +130,7 @@ function sendState(ws, notifySceneChange = false) {
     sceneId: previousSceneId,
     fullAccess: Boolean(ws.fullAccess),
     allowFallback: true,
+    isGm: isCampaignGm(ws.user, ws.room),
   });
   ws.sceneId = state.sceneId;
   const presence = roomClients.get(ws.room)?.get(ws);
@@ -165,7 +170,8 @@ function broadcastScene(room, sceneId, message, except) {
 function joinClientScene(ws, sceneId, reason = 'navigation') {
   const state = getRoom(ws.room);
   const scene = getScene(state, sceneId);
-  if (!canAccessScene(ws.user, scene, Boolean(ws.fullAccess))) throw httpError(404, 'Scène introuvable');
+  const isGm = isCampaignGm(ws.user, ws.room);
+  if (!canAccessScene(ws.user, scene, Boolean(ws.fullAccess), isGm)) throw httpError(404, 'Scène introuvable');
   ws.sceneId = scene.id;
   const presence = roomClients.get(ws.room)?.get(ws);
   if (presence) presence.sceneId = scene.id;
@@ -178,7 +184,8 @@ function moveAllClientsToScene(room, sceneId, activatedBy) {
   const state = getRoom(room);
   const scene = getScene(state, sceneId);
   for (const client of roomClients.get(room)?.keys() || []) {
-    if (!canAccessScene(client.user, scene, Boolean(client.fullAccess))) continue;
+    const clientIsGm = isCampaignGm(client.user, room);
+    if (!canAccessScene(client.user, scene, Boolean(client.fullAccess), clientIsGm)) continue;
     client.sceneId = scene.id;
     const presence = roomClients.get(room)?.get(client);
     if (presence) presence.sceneId = scene.id;
@@ -192,7 +199,7 @@ function sceneForSocket(ws, sceneId) {
   const id = sceneId || ws.sceneId;
   if (!id) throw httpError(400, 'Aucune scène sélectionnée');
   const scene = getScene(getRoom(ws.room), id);
-  if (!canAccessScene(ws.user, scene, Boolean(ws.fullAccess))) throw httpError(404, 'Scène introuvable');
+  if (!canAccessScene(ws.user, scene, Boolean(ws.fullAccess), isCampaignGm(ws.user, ws.room))) throw httpError(404, 'Scène introuvable');
   return scene;
 }
 
@@ -203,8 +210,8 @@ app.use('/api/rooms', campaignAccess);
 
 app.get('/api/rooms', (req, res) => {
   const all = listCampaigns();
-  const visible = req.user?.role === 'admin' ? all : all.filter((campaign) => req.apiKeyAccess || userCanAccessCampaign(req.user, campaign.id));
-  res.json(visible.map((campaign) => getRoomForUser(campaign.id, req.user, { fullAccess: Boolean(req.apiKeyAccess), allowFallback: true })));
+  const visible = all.filter((campaign) => req.apiKeyAccess || userCanAccessCampaign(req.user, campaign.id));
+  res.json(visible.map((campaign) => getRoomForUser(campaign.id, req.user, { fullAccess: Boolean(req.apiKeyAccess), allowFallback: true, isGm: isCampaignGm(req.user, campaign.id) })));
 });
 
 // --- Scènes -----------------------------------------------------------------
@@ -218,7 +225,7 @@ app.get('/api/rooms/:roomId/scenes', (req, res, next) => {
 
 app.post('/api/rooms/:roomId/scenes', (req, res, next) => {
   try {
-    if (!req.user || req.user.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+    if (!requestIsGm(req)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
     const scene = createScene(roomId(req), req.body || {}, req.user.id);
     broadcastCampaignState(roomId(req));
     res.status(201).json(scene);
@@ -349,8 +356,43 @@ app.get('/api/rooms/:roomId/rolls', (req, res, next) => {
 });
 app.get('/api/rooms/:roomId/members', (req, res, next) => {
   try {
-    if (req.user?.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+    if (!requestIsGm(req)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
     res.json(listCampaignMembers(roomId(req)));
+  } catch (error) { next(error); }
+});
+
+// --- Gestion des accès et templates par le MJ -------------------------------
+// Le MJ de la campagne peut associer des joueurs et des templates à sa partie,
+// sans passer par l'interface d'administration globale.
+
+app.get('/api/rooms/:roomId/available-users', (req, res, next) => {
+  try {
+    if (!requestIsGm(req)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
+    // Tous les comptes, y compris l'administrateur : le MJ peut l'associer
+    // à sa campagne comme n'importe quel joueur.
+    res.json(listUsers());
+  } catch (error) { next(error); }
+});
+
+app.put('/api/rooms/:roomId/members', (req, res, next) => {
+  try {
+    if (!requestIsGm(req)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
+    res.json(setCampaignMembers(roomId(req), req.body?.userIds));
+    broadcastCampaignState(roomId(req));
+  } catch (error) { next(error); }
+});
+
+app.get('/api/rooms/:roomId/available-templates', (req, res, next) => {
+  try {
+    if (!requestIsGm(req)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
+    res.json(listTemplates({ validOnly: true }));
+  } catch (error) { next(error); }
+});
+
+app.put('/api/rooms/:roomId/templates', (req, res, next) => {
+  try {
+    if (!requestIsGm(req)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
+    res.json(setCampaignTemplates(roomId(req), req.body?.templateIds));
   } catch (error) { next(error); }
 });
 app.get('/api/rooms/:roomId/character-templates', (req, res, next) => {
@@ -358,43 +400,47 @@ app.get('/api/rooms/:roomId/character-templates', (req, res, next) => {
     const campaign = getCampaign(roomId(req));
     if (!campaign) throw httpError(404, 'Campagne introuvable');
     const available = listTemplates({ includeSchema: true, validOnly: true });
+    const isGm = requestIsGm(req);
     const templates = (campaign.templateIds || [])
       .map((id) => available.find((template) => template.id === id))
       .filter(Boolean)
-      .map((template) => projectTemplate(template, req.user));
+      .map((template) => projectTemplate(template, req.user, isGm));
     res.json(templates);
   } catch (error) { next(error); }
 });
 app.post('/api/rooms/:roomId/characters', (req, res, next) => {
   try {
     if (!req.user) throw httpError(403, 'Un compte est requis pour créer un personnage');
+    const isGm = requestIsGm(req);
     const template = getCampaignTemplate(roomId(req), req.body?.templateId);
     const character = createCharacter(roomId(req), template, {
       name: cleanText(req.body?.name, 80),
-      player: req.user.role === 'admin' ? 'Non associé' : req.user.displayName,
-      ownerId: req.user.role === 'admin' ? null : req.user.id,
+      player: isGm ? 'Non associé' : req.user.displayName,
+      ownerId: isGm ? null : req.user.id,
     });
     broadcastCampaignState(roomId(req));
-    res.status(201).json(projectCharacter(character, req.user));
+    res.status(201).json(projectCharacter(character, req.user, isGm));
   } catch (error) { next(error); }
 });
 app.patch('/api/rooms/:roomId/characters/:characterId', (req, res, next) => {
   try {
-    const character = updateCharacter(roomId(req), req.params.characterId, req.body || {}, { user: req.user });
+    const isGm = requestIsGm(req);
+    const character = updateCharacter(roomId(req), req.params.characterId, req.body || {}, { user: req.user, isGm });
     broadcastCampaignState(roomId(req));
-    res.json(projectCharacter(character, req.user));
+    res.json(projectCharacter(character, req.user, isGm));
   } catch (error) { next(error); }
 });
 app.patch('/api/rooms/:roomId/characters/:characterId/owner', (req, res, next) => {
   try {
-    if (req.user?.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+    const isGm = requestIsGm(req);
+    if (!isGm) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
     if (!req.body || !Object.prototype.hasOwnProperty.call(req.body, 'ownerId')) throw httpError(400, 'ownerId est requis (ou null pour dissocier)');
     const ownerId = req.body.ownerId === null ? null : String(req.body.ownerId || '').trim();
     const owner = ownerId ? getCampaignMember(roomId(req), ownerId) : null;
     if (ownerId && !owner) throw httpError(400, 'Ce joueur n’est pas membre de la campagne');
-    const character = assignCharacterOwner(roomId(req), req.params.characterId, ownerId, owner?.displayName, { user: req.user });
+    const character = assignCharacterOwner(roomId(req), req.params.characterId, ownerId, owner?.displayName, { user: req.user, isGm });
     broadcastCampaignState(roomId(req));
-    res.json(projectCharacter(character, req.user));
+    res.json(projectCharacter(character, req.user, isGm));
   } catch (error) { next(error); }
 });
 app.post('/api/rooms/:roomId/notes', (req, res, next) => {
@@ -431,7 +477,7 @@ app.get('/api/rooms/:roomId/music', (req, res, next) => {
 
 app.post('/api/rooms/:roomId/music', (req, res, next) => {
   try {
-    if (req.user?.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+    if (!requestIsGm(req)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
     const track = addMusicTrack(roomId(req), req.body || {}, req.user.displayName);
     broadcastCampaignState(roomId(req));
     res.status(201).json(track);
@@ -440,7 +486,7 @@ app.post('/api/rooms/:roomId/music', (req, res, next) => {
 
 app.patch('/api/rooms/:roomId/music/:trackId', (req, res, next) => {
   try {
-    if (req.user?.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+    if (!requestIsGm(req)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
     const track = renameMusicTrack(roomId(req), req.params.trackId, req.body?.name);
     broadcastCampaignState(roomId(req));
     res.json(track);
@@ -449,7 +495,7 @@ app.patch('/api/rooms/:roomId/music/:trackId', (req, res, next) => {
 
 app.delete('/api/rooms/:roomId/music/:trackId', (req, res, next) => {
   try {
-    if (req.user?.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+    if (!requestIsGm(req)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
     const result = deleteMusicTrack(roomId(req), req.params.trackId);
     broadcastCampaignState(roomId(req));
     res.json(result);
@@ -474,7 +520,7 @@ app.get('/api/rooms/:roomId/music/:trackId/audio', (req, res, next) => {
 
 app.put('/api/rooms/:roomId/music/playback', (req, res, next) => {
   try {
-    if (req.user?.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+    if (!requestIsGm(req)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
     const playback = setMusicPlayback(roomId(req), req.body || {}, req.user.displayName);
     broadcastCampaignState(roomId(req));
     res.json(playback);
@@ -492,9 +538,9 @@ app.get('/api/openapi.json', (req, res) => res.json({
     '/api/auth/logout': { post: { summary: 'Fermer la session', responses: { 200: { description: 'Session fermée' } } } },
     '/api/auth/me': { get: { summary: 'Profil et campagnes accessibles', responses: { 200: { description: 'Utilisateur courant' } } } },
     '/api/rooms/{roomId}': { get: { summary: 'Lire la campagne et le board de la scène courante (?scene=<id> pour une autre scène)', responses: { 200: { description: 'Projection filtrée de la campagne' } } } },
-    '/api/rooms/{roomId}/scenes': { get: { summary: 'Lister les scènes visibles', responses: { 200: { description: 'Scènes accessibles' } } }, post: { summary: 'Créer une scène (administrateur)', responses: { 201: { description: 'Scène créée' } } } },
-    '/api/rooms/{roomId}/scenes/{sceneId}': { patch: { summary: 'Modifier le nom, le chapitre ou la visibilité (administrateur)', responses: { 200: { description: 'Scène modifiée' } } } },
-    '/api/rooms/{roomId}/scenes/{sceneId}/activate': { post: { summary: 'Activer une scène publique et déplacer tous les joueurs (administrateur)', responses: { 200: { description: 'Scène activée' } } } },
+    '/api/rooms/{roomId}/scenes': { get: { summary: 'Lister les scènes visibles', responses: { 200: { description: 'Scènes accessibles' } } }, post: { summary: 'Créer une scène (MJ)', responses: { 201: { description: 'Scène créée' } } } },
+    '/api/rooms/{roomId}/scenes/{sceneId}': { patch: { summary: 'Modifier le nom, le chapitre ou la visibilité (MJ)', responses: { 200: { description: 'Scène modifiée' } } } },
+    '/api/rooms/{roomId}/scenes/{sceneId}/activate': { post: { summary: 'Activer une scène publique et déplacer tous les joueurs (MJ)', responses: { 200: { description: 'Scène activée' } } } },
     '/api/rooms/{roomId}/elements': { post: { summary: 'Ajouter un élément à la scène (jeton, note, forme, carte, dessin, cadran… ou lien : type "link" avec data.from/data.to désignant deux éléments existants)', responses: { 201: { description: 'Élément créé' } } }, put: { summary: 'Remplacer les éléments de la scène (les liens dont une extrémité disparaît sont supprimés)', responses: { 200: { description: 'Scène mise à jour' } } } },
     '/api/rooms/{roomId}/elements/{elementId}': { patch: { summary: 'Modifier un élément de la scène (pour un lien : label, color, curve, arrowFrom/arrowTo, dashed, strokeWidth, fontSize dans data)', responses: { 200: { description: 'Élément modifié' } } }, delete: { summary: 'Supprimer un élément de la scène (ses liens attachés sont supprimés en cascade)', responses: { 200: { description: 'Élément supprimé' } } } },
     '/api/rooms/{roomId}/board': { put: { summary: 'Modifier le board de la scène', responses: { 200: { description: 'Scène mise à jour' } } } },
@@ -503,22 +549,26 @@ app.get('/api/openapi.json', (req, res) => res.json({
     '/api/rooms/{roomId}/rolls': { get: { summary: 'Historique des jets', responses: { 200: { description: 'Liste des jets' } } }, post: { summary: 'Lancer les dés { formula } — notation : 1d20, 2d6+3, 1d10+1d8 ; suffixes explosifs : « e » (sur un maximum, UNE relance ajoutée) et « E » (relance tant que le maximum sort, ex. 1d6E)', responses: { 201: { description: 'Résultat du jet' } } } },
     '/api/rooms/{roomId}/messages': { post: { summary: 'Publier un message de chat', responses: { 201: { description: 'Message créé' } } } },
     '/api/admin/campaigns/{campaignId}/templates': { put: { summary: 'Associer des templates à une campagne (administrateur)', responses: { 200: { description: 'Campagne et templateIds mis à jour' } } } },
+    '/api/admin/campaigns/{campaignId}/gm': { put: { summary: 'Assigner ou retirer le MJ d\'une campagne { gmId } — null retire le MJ (administrateur)', responses: { 200: { description: 'Campagne avec gmId mis à jour' } } } },
     '/api/admin/templates': { get: { summary: 'Lister les templates importés (administrateur)', responses: { 200: { description: 'Templates avec validité et métadonnées' } } }, post: { summary: 'Importer un template (administrateur)', responses: { 201: { description: 'Template créé' } } } },
     '/api/admin/templates/{templateId}': { get: { summary: 'Lire un template pour édition (administrateur)', responses: { 200: { description: 'Template avec schéma validé (valid: true), ou schéma stocké brut avec valid: false et validationError si invalide — reste éditable pour correction' } } }, put: { summary: 'Mettre à jour un template (administrateur)', responses: { 200: { description: 'Template mis à jour' } } }, delete: { summary: 'Supprimer un template (administrateur)', responses: { 200: { description: 'Template supprimé' } } } },
-    '/api/rooms/{roomId}/members': { get: { summary: 'Lister les joueurs de la campagne (administrateur)', responses: { 200: { description: 'Membres associables aux personnages' } } } },
+    '/api/rooms/{roomId}/members': { get: { summary: 'Lister les joueurs de la campagne (MJ)', responses: { 200: { description: 'Membres associables aux personnages' } } }, put: { summary: 'Remplacer les membres de la campagne { userIds } (MJ)', responses: { 200: { description: 'Membres mis à jour' } } } },
+    '/api/rooms/{roomId}/available-users': { get: { summary: 'Lister tous les comptes associables à la campagne (MJ)', responses: { 200: { description: 'Utilisateurs hors administrateur global' } } } },
+    '/api/rooms/{roomId}/available-templates': { get: { summary: 'Lister tous les templates valides du catalogue (MJ)', responses: { 200: { description: 'Templates valides' } } } },
+    '/api/rooms/{roomId}/templates': { put: { summary: 'Remplacer les templates associés à la campagne { templateIds } (MJ)', responses: { 200: { description: 'Templates mis à jour' } } } },
     '/api/rooms/{roomId}/character-templates': { get: { summary: 'Lister les templates associés à la campagne', responses: { 200: { description: 'Templates associés avec leur schéma projeté selon les droits' } } } },
     '/api/rooms/{roomId}/characters': { post: { summary: 'Créer un personnage depuis un template associé', responses: { 201: { description: 'Personnage créé et associé à son créateur joueur' } } } },
-    '/api/rooms/{roomId}/characters/{characterId}': { patch: { summary: 'Modifier une fiche (valeurs, états actifs, avatar, statut) par son propriétaire ou un administrateur', responses: { 200: { description: 'Personnage modifié' } } } },
-    '/api/rooms/{roomId}/characters/{characterId}/owner': { patch: { summary: 'Associer ou dissocier un personnage (administrateur)', responses: { 200: { description: 'Association ownerId mise à jour' } } } },
+    '/api/rooms/{roomId}/characters/{characterId}': { patch: { summary: 'Modifier une fiche (valeurs, états actifs, avatar, statut) par son propriétaire ou le MJ', responses: { 200: { description: 'Personnage modifié' } } } },
+    '/api/rooms/{roomId}/characters/{characterId}/owner': { patch: { summary: 'Associer ou dissocier un personnage (MJ)', responses: { 200: { description: 'Association ownerId mise à jour' } } } },
     '/api/rooms/{roomId}/notes': { post: { summary: 'Créer un bloc-note collaboratif du journal', responses: { 201: { description: 'Note créée' } } } },
     '/api/rooms/{roomId}/notes/{noteId}': { patch: { summary: 'Modifier un bloc-note du journal', responses: { 200: { description: 'Note modifiée' } } }, delete: { summary: 'Supprimer un bloc-note du journal', responses: { 200: { description: 'Note supprimée' } } } },
-    '/api/rooms/{roomId}/music': { get: { summary: 'Lister les musiques de la campagne (métadonnées) et la lecture en cours', responses: { 200: { description: 'Pistes et lecture courante' } } }, post: { summary: 'Ajouter une musique { name, dataUrl } — data URL audio/* de 10 Mo max (administrateur)', responses: { 201: { description: 'Musique ajoutée' } } } },
-    '/api/rooms/{roomId}/music/{trackId}': { patch: { summary: 'Renommer une musique (administrateur)', responses: { 200: { description: 'Musique renommée' } } }, delete: { summary: 'Supprimer une musique (administrateur) — arrête la lecture si la piste était diffusée', responses: { 200: { description: 'Musique supprimée' } } } },
+    '/api/rooms/{roomId}/music': { get: { summary: 'Lister les musiques de la campagne (métadonnées) et la lecture en cours', responses: { 200: { description: 'Pistes et lecture courante' } } }, post: { summary: 'Ajouter une musique { name, dataUrl } — data URL audio/* de 10 Mo max (MJ)', responses: { 201: { description: 'Musique ajoutée' } } } },
+    '/api/rooms/{roomId}/music/{trackId}': { patch: { summary: 'Renommer une musique (MJ)', responses: { 200: { description: 'Musique renommée' } } }, delete: { summary: 'Supprimer une musique (MJ) — arrête la lecture si la piste était diffusée', responses: { 200: { description: 'Musique supprimée' } } } },
     '/api/rooms/{roomId}/music/{trackId}/audio': { get: { summary: 'Streamer le contenu audio d\'une piste (binaire, Content-Type audio/*)', responses: { 200: { description: 'Fichier audio' } } } },
-    '/api/rooms/{roomId}/music/playback': { put: { summary: 'Lancer ou arrêter la lecture diffusée à toute la campagne { trackId, playing } (administrateur)', responses: { 200: { description: 'Lecture mise à jour' } } } },
+    '/api/rooms/{roomId}/music/playback': { put: { summary: 'Lancer ou arrêter la lecture diffusée à toute la campagne { trackId, playing } (MJ)', responses: { 200: { description: 'Lecture mise à jour' } } } },
   },
 }));
-app.get('/api/docs', (req, res) => res.type('html').send(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>API Hugginn</title><style>body{background:#11131a;color:#eee;font:15px system-ui;max-width:900px;margin:50px auto;padding:0 24px;line-height:1.6}code,pre{background:#222633;color:#d7b46a;padding:3px 7px;border-radius:5px}pre{padding:18px;overflow:auto}a{color:#b99cff}</style></head><body><h1>Hugginn API</h1><p>API REST pour lire et modifier une table. La salle de démonstration est <code>aldor</code>.</p><h2>Authentification</h2><pre>POST /api/auth/login   { "login": "...", "password": "..." }\nGET  /api/auth/me      (en-tête Authorization: Bearer &lt;jeton&gt;)</pre><p>Les routes <code>/api/rooms/*</code> exigent une session ayant accès à la campagne, ou la clé <code>x-api-key</code>. Les scènes privées ne sont projetées que pour leur administrateur créateur.</p><h2>Scènes</h2><pre>GET   /api/rooms/aldor/scenes\nPOST  /api/rooms/aldor/scenes\nPATCH /api/rooms/aldor/scenes/{id}\nPOST  /api/rooms/aldor/scenes/{id}/activate\nGET   /api/rooms/aldor?scene={id}</pre><p>Spécification OpenAPI : <a href="/api/openapi.json">/api/openapi.json</a></p></body></html>`));
+app.get('/api/docs', (req, res) => res.type('html').send(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>API Hugginn</title><style>body{background:#11131a;color:#eee;font:15px system-ui;max-width:900px;margin:50px auto;padding:0 24px;line-height:1.6}code,pre{background:#222633;color:#d7b46a;padding:3px 7px;border-radius:5px}pre{padding:18px;overflow:auto}a{color:#b99cff}</style></head><body><h1>Hugginn API</h1><p>API REST pour lire et modifier une table. La salle de démonstration est <code>aldor</code>.</p><h2>Authentification</h2><pre>POST /api/auth/login   { "login": "...", "password": "..." }\nGET  /api/auth/me      (en-tête Authorization: Bearer &lt;jeton&gt;)</pre><p>Les routes <code>/api/rooms/*</code> exigent une session ayant accès à la campagne, ou la clé <code>x-api-key</code>. Les scènes privées ne sont projetées que pour le MJ qui les a créées. Les droits d'administration dans une campagne appartiennent au MJ assigné à celle-ci (<code>campaign.gmId</code>) ; à défaut, l'administrateur global les conserve.</p><h2>Rôles</h2><p>Trois rôles : <strong>administrateur</strong> (gestion globale : utilisateurs, campagnes, templates, assignation des MJ), <strong>MJ</strong> (tous les droits d'administration dans sa campagne), <strong>joueur</strong> (participation simple). Dans la campagne d'un autre MJ, l'administrateur est simple joueur.</p><h2>Scènes</h2><pre>GET   /api/rooms/aldor/scenes\nPOST  /api/rooms/aldor/scenes\nPATCH /api/rooms/aldor/scenes/{id}\nPOST  /api/rooms/aldor/scenes/{id}/activate\nGET   /api/rooms/aldor?scene={id}</pre><p>Spécification OpenAPI : <a href="/api/openapi.json">/api/openapi.json</a></p></body></html>`));
 
 app.use((error, req, res, next) => {
   console.error(error);
@@ -537,6 +587,9 @@ server.on('upgrade', (request, socket, head) => {
   const user = userFromToken(token);
   const apiKeyOk = Boolean(apiKey) && url.searchParams.get('key') === apiKey;
   const roomValid = /^[a-zA-Z0-9_-]{1,64}$/.test(room);
+  // Auto-enregistre une campagne accédée directement par URL (salle créée à la
+  // volée) ; l'admin partageant le lien devient membre.
+  if (roomValid && user && !apiKeyOk) ensureCampaignForAccess(room, user);
   if (!roomValid || (!apiKeyOk && (!user || !userCanAccessCampaign(user, room)))) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     socket.destroy();
@@ -560,7 +613,7 @@ server.on('upgrade', (request, socket, head) => {
 
   const sceneId = url.searchParams.get('scene') || null;
   try {
-    const projection = getRoomForUser(room, user, { sceneId, fullAccess: apiKeyOk, allowFallback: !sceneId });
+    const projection = getRoomForUser(room, user, { sceneId, fullAccess: apiKeyOk, allowFallback: !sceneId, isGm: isCampaignGm(user, room) });
     request.wsSceneId = projection.sceneId;
   } catch {
     socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
@@ -586,11 +639,12 @@ wss.on('connection', (ws, request) => {
 
   const hadValidDiceColor = Boolean(user && isValidDiceColor(user.diceColor));
   const diceColor = assignDiceColor(room, user, id);
+  const wsIsGm = isCampaignGm(user, room);
   const presence = {
     id,
     userId: user?.id || null,
     name: cleanText(url.searchParams.get('name'), 60) || user?.displayName || 'Outil externe',
-    role: cleanText(url.searchParams.get('role'), 40) || (user?.role === 'admin' ? 'Maître du jeu' : user ? 'Joueur' : 'API'),
+    role: cleanText(url.searchParams.get('role'), 40) || (wsIsGm ? 'Maître du jeu' : user ? 'Joueur' : 'API'),
     avatar: cleanText(url.searchParams.get('avatar'), 500) || '/avatars/lyra.svg',
     color: colors[Math.floor(Math.random() * colors.length)],
     diceColor,
@@ -603,7 +657,7 @@ wss.on('connection', (ws, request) => {
   if (!roomClients.has(room)) roomClients.set(room, new Map());
   roomClients.get(room).set(ws, presence);
 
-  const initial = getRoomForUser(room, user, { sceneId: ws.sceneId, fullAccess: Boolean(ws.fullAccess), allowFallback: true });
+  const initial = getRoomForUser(room, user, { sceneId: ws.sceneId, fullAccess: Boolean(ws.fullAccess), allowFallback: true, isGm: wsIsGm });
   ws.sceneId = initial.sceneId;
   presence.sceneId = initial.sceneId;
   send(ws, { type: 'init', state: initial, self: presence, presence: presenceFor(room, ws.sceneId) });
@@ -617,9 +671,10 @@ wss.on('connection', (ws, request) => {
         case 'ping': send(ws, { type: 'pong', time: Date.now() }); break;
         case 'scene:join': joinClientScene(ws, message.sceneId); break;
         case 'scene:activate': {
-          if (!ws.user || ws.user.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+          const isGm = isCampaignGm(ws.user, room);
+          if (!isGm) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
           const scene = sceneForSocket(ws, message.sceneId);
-          if (!canManageScene(ws.user, scene)) throw httpError(404, 'Scène introuvable');
+          if (!canManageScene(ws.user, scene, false, isGm)) throw httpError(404, 'Scène introuvable');
           activateScene(room, scene.id);
           moveAllClientsToScene(room, scene.id, presence.name);
           break;
@@ -681,7 +736,7 @@ wss.on('connection', (ws, request) => {
           const targetingOther = typeof message.userId === 'string' && message.userId && message.userId !== ws.user?.id;
           let targetUserId = null;
           if (targetingOther) {
-            if (ws.user?.role !== 'admin') throw httpError(403, 'Réservé au Maître du jeu');
+            if (!isCampaignGm(ws.user, room)) throw httpError(403, 'Réservé au Maître du jeu');
             targetUserId = message.userId;
             for (const other of clients.values()) {
               if (other.userId === targetUserId) other.diceColor = color.toLowerCase();
@@ -710,7 +765,7 @@ wss.on('connection', (ws, request) => {
           addRoll(room, { ...result, author: author.name, avatar: author.avatar, color: author.color, diceColor: author.diceColor || author.color });
           broadcastCampaignState(room); break;
         }
-        case 'character:update': updateCharacter(room, message.id, message.patch || {}, { user: ws.user }); broadcastCampaignState(room); break;
+        case 'character:update': updateCharacter(room, message.id, message.patch || {}, { user: ws.user, isGm: isCampaignGm(ws.user, room) }); broadcastCampaignState(room); break;
         case 'note:upsert': {
           const author = roomClients.get(room).get(ws);
           upsertNote(room, message.note || {}, author?.name);
@@ -722,14 +777,14 @@ wss.on('connection', (ws, request) => {
           broadcastCampaignState(room);
           break;
         case 'music:playback': {
-          if (!ws.user || ws.user.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+          if (!isCampaignGm(ws.user, room)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
           const author = roomClients.get(room).get(ws);
           setMusicPlayback(room, { trackId: message.trackId, playing: message.playing === true }, author?.name);
           broadcastCampaignState(room);
           break;
         }
         case 'music:track:delete': {
-          if (!ws.user || ws.user.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+          if (!isCampaignGm(ws.user, room)) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
           deleteMusicTrack(room, message.id);
           broadcastCampaignState(room);
           break;

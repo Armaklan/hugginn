@@ -4,7 +4,8 @@ import {
   authenticate, createSession, destroySession, getSessionUser,
   listUsers, createUser, updateUser, deleteUser,
   listCampaigns, createCampaign, updateCampaign, deleteCampaign,
-  setCampaignMembers, setCampaignTemplates, campaignsForUser, userCanAccessCampaign,
+  setCampaignMembers, setCampaignTemplates, setCampaignGm, campaignsForUser, userCanAccessCampaign,
+  ensureCampaignForAccess,
   listTemplates, getTemplateForEdit, createTemplate, updateTemplate, deleteTemplate,
   setUserDiceColor,
 } from './auth.js';
@@ -134,6 +135,10 @@ adminRouter.put('/campaigns/:campaignId/members', (req, res, next) => {
   try { res.json(setCampaignMembers(req.params.campaignId, req.body?.userIds)); } catch (error) { next(error); }
 });
 
+adminRouter.put('/campaigns/:campaignId/gm', (req, res, next) => {
+  try { res.json(setCampaignGm(req.params.campaignId, req.body?.gmId ?? null)); } catch (error) { next(error); }
+});
+
 adminRouter.put('/campaigns/:campaignId/templates', (req, res, next) => {
   try { res.json(setCampaignTemplates(req.params.campaignId, req.body?.templateIds)); } catch (error) { next(error); }
 });
@@ -176,6 +181,9 @@ export function requireCampaignAccess(apiKey) {
     // salle se lit dans le chemin restant (ex. « /dragon/elements » → « dragon »).
     const campaignId = req.params.roomId || req.path.split('/').filter(Boolean)[0];
     if (!campaignId) return next(); // liste des salles : filtrage effectué par la route
+    // Auto-enregistre une campagne accédée directement par URL (salle créée
+    // à la volée par ensureRoom) ; l'admin partageant le lien devient membre.
+    ensureCampaignForAccess(campaignId, user);
     if (!userCanAccessCampaign(user, campaignId)) {
       return res.status(403).json({ error: 'Vous n’avez pas accès à cette campagne' });
     }

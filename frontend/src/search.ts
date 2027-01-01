@@ -41,13 +41,13 @@ export function parseSearchCommand(query: string): SearchCommand | null {
  * Construit les résultats sans dépendre de React. Les panels ont une action
  * de bascule et les scènes deux lignes pour expliciter leurs actions au clavier.
  */
-export function buildSearchResults(room: RoomState, query: string, isAdmin = false, openPanels: PanelId[] = []): SearchResult[] {
+export function buildSearchResults(room: RoomState, query: string, isGm = false, openPanels: PanelId[] = []): SearchResult[] {
   const normalized = normalize(query);
   if (!normalized || parseSearchCommand(query)) return [];
 
   const results: SearchResult[] = [];
   // Les panels réservés au MJ (Macro) n'apparaissent que dans sa recherche.
-  for (const entry of visiblePanelShortcuts(isAdmin)) {
+  for (const entry of visiblePanelShortcuts(isGm)) {
     if (!matches(`panel panneau ${entry.label} ${entry.panel} ${entry.key}`, normalized)) continue;
     results.push({
       id: entry.panel,
@@ -98,7 +98,7 @@ export function buildSearchResults(room: RoomState, query: string, isAdmin = fal
       title: scene.name,
       subtitle: `Afficher · ${scene.chapter || visibility}`,
     });
-    if (isAdmin) {
+    if (isGm) {
       const privateScene = scene.visibility === 'private';
       results.push({
         id: scene.id,
@@ -142,7 +142,7 @@ export function buildSearchResults(room: RoomState, query: string, isAdmin = fal
       title: track.name,
       subtitle: ['Ouvrir le panel Musique', size].filter(Boolean).join(' · '),
     });
-    if (isAdmin) {
+    if (isGm) {
       const isCurrent = room.musicPlayback?.playing === true && room.musicPlayback.trackId === track.id;
       results.push({
         id: track.id,

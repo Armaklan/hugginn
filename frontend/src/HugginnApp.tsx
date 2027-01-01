@@ -14,8 +14,10 @@ import { createMacroApi, executeMacro, MacroCancelledError, type MacroPromptRequ
 import type { MacroDefinition } from './macroStorage';
 import { CharacterModal, ElementModal, InviteModal } from './components/Modals';
 import CharacterCreateModal from './components/CharacterCreateModal';
+import CampaignMembersModal from './components/CampaignMembersModal';
+import CampaignTemplatesModal from './components/CampaignTemplatesModal';
 import SceneModal from './components/SceneModal';
-import { activateSceneRequest, apiRequest, assignCharacterOwnerRequest, createCharacterRequest, createElement, createSceneRequest, deleteElementRequest, deleteMusicTrackRequest, deleteNoteRequest, fetchMusicAudioUrl, getCampaignMembers, getCharacterTemplates, getRoom, patchElementsRequest, renameMusicTrackRequest, replaceElementsRequest, rollRequest, saveNoteRequest, setMusicPlaybackRequest, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateSceneRequest, uploadImageRequest, uploadMusicTrackRequest, type NotePayload } from './api';
+import { activateSceneRequest, apiRequest, assignCharacterOwnerRequest, createCharacterRequest, createElement, createSceneRequest, deleteElementRequest, deleteMusicTrackRequest, deleteNoteRequest, fetchMusicAudioUrl, getAvailableTemplates, getAvailableUsers, getCampaignMembers, getCharacterTemplates, getRoom, patchElementsRequest, renameMusicTrackRequest, replaceElementsRequest, rollRequest, saveNoteRequest, setMusicPlaybackRequest, setRoomMembers, setRoomTemplates, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateSceneRequest, uploadImageRequest, uploadMusicTrackRequest, type NotePayload } from './api';
 import type { ScenePayload } from './api';
 import { isValidDiceColor } from './diceColors';
 import { clampVolume, loadMusicVolume, saveMusicVolume } from './musicUtils';
@@ -34,7 +36,7 @@ import type { LinkTarget } from './linkTarget';
 import type { BoardCenterRequest, BoardElement, Camera, Character, CharacterTemplate, ChatMessage, DiceRoll, ElementPatch, JournalNote, Presence, RoomState, SnackbarMessage, Tool, ToastMessage, User } from './types';
 import './styles.css';
 
-type ModalType = 'invite' | 'character' | 'character-create' | 'element' | 'link' | null;
+type ModalType = 'invite' | 'character' | 'character-create' | 'element' | 'link' | 'members' | 'templates' | null;
 type Point = { x: number; y: number };
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const makeId = () => typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'local-' + Date.now() + '-' + Math.random().toString(16).slice(2);
@@ -58,6 +60,10 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const [room, setRoom] = useState<RoomState | null>(null);
   const roomRef = useRef<RoomState | null>(null);
   roomRef.current = room;
+  // Droits MJ contextuels : dérivés de la projection de salle (le serveur
+  // calcule isGm via campaign.gmId). Un admin n'est MJ que dans les campagnes
+  // où il a été assigné ; ailleurs il est simple joueur.
+  const isGm = room?.isGm ?? false;
   const [tool, setTool] = useState<Tool>('select');
   const [shapePresetId, setShapePresetId] = useState(SHAPE_PRESETS[0].id);
   // Couleurs par défaut de la barre d'outils : réglage local par utilisateur,
@@ -83,6 +89,11 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const [campaignMembers, setCampaignMembers] = useState<User[]>([]);
   const [campaignMembersLoading, setCampaignMembersLoading] = useState(false);
   const campaignMembersRequestRef = useRef(0);
+  // MJ : gestion des accès et templates depuis le panel Joueurs.
+  const [availableUsers, setAvailableUsers] = useState<User[]>([]);
+  const [availableUsersLoading, setAvailableUsersLoading] = useState(false);
+  const [availableTemplates, setAvailableTemplates] = useState<CharacterTemplate[]>([]);
+  const [availableTemplatesLoading, setAvailableTemplatesLoading] = useState(false);
   const [editingElementId, setEditingElementId] = useState<string | null>(null);
   const editingElementIdRef = useRef<string | null>(null);
   editingElementIdRef.current = editingElementId;
@@ -319,14 +330,14 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     }
     // Panels réservés au MJ (Macro) : aucune porte d'entrée pour les joueurs,
     // que la demande vienne du rail, de la recherche ou d'un raccourci clavier.
-    if (!isPanelAllowed(panel, user.role === 'admin')) return;
+    if (!isPanelAllowed(panel, isGm)) return;
     if (openPanelsRef.current.includes(panel)) {
       setOpenPanels((current) => current.filter((id) => id !== panel));
       if (panel === 'journal') setSelectedNoteId(null);
       return;
     }
     openPanel(panel);
-  }, [openPanel, user.role]);
+  }, [openPanel, isGm]);
 
   const receiveRoom = useCallback((next: RoomState, ack = 0) => {
     const previous = roomRef.current;
@@ -515,7 +526,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   }, [refreshCharacterTemplates]);
 
   const refreshCampaignMembers = useCallback(async () => {
-    if (user.role !== 'admin') { setCampaignMembers([]); return; }
+    if (!isGm) { setCampaignMembers([]); return; }
     const request = ++campaignMembersRequestRef.current;
     setCampaignMembersLoading(true);
     try {
@@ -529,13 +540,53 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     } finally {
       if (request === campaignMembersRequestRef.current) setCampaignMembersLoading(false);
     }
-  }, [roomId, user.role, notify]);
+  }, [roomId, isGm, notify]);
 
   useEffect(() => {
     setCampaignMembers([]);
     void refreshCampaignMembers();
     return () => { campaignMembersRequestRef.current += 1; };
   }, [refreshCampaignMembers]);
+
+  // --- Gestion des accès et templates par le MJ (panel Joueurs) ---
+
+  const openMembersManagement = useCallback(async () => {
+    setModal('members');
+    setAvailableUsersLoading(true);
+    try {
+      const users = await getAvailableUsers(roomId);
+      setAvailableUsers(users);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Impossible de charger les utilisateurs.', 'error');
+    } finally {
+      setAvailableUsersLoading(false);
+    }
+  }, [roomId, notify]);
+
+  const saveMembersManagement = useCallback(async (userIds: string[]) => {
+    await setRoomMembers(roomId, userIds);
+    await refreshCampaignMembers();
+    notify('Accès à la campagne mis à jour.', 'success');
+  }, [roomId, refreshCampaignMembers, notify]);
+
+  const openTemplatesManagement = useCallback(async () => {
+    setModal('templates');
+    setAvailableTemplatesLoading(true);
+    try {
+      const templates = await getAvailableTemplates(roomId);
+      setAvailableTemplates(templates);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Impossible de charger les templates.', 'error');
+    } finally {
+      setAvailableTemplatesLoading(false);
+    }
+  }, [roomId, notify]);
+
+  const saveTemplatesManagement = useCallback(async (templateIds: string[]) => {
+    await setRoomTemplates(roomId, templateIds);
+    await refreshCharacterTemplates();
+    notify('Templates de la campagne mis à jour.', 'success');
+  }, [roomId, refreshCharacterTemplates, notify]);
 
   const remember = useCallback(() => {
     const current = roomRef.current;
@@ -962,7 +1013,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   }, []);
 
   const runMacro = useCallback(async (macro: MacroDefinition) => {
-    if (user.role !== 'admin') { notify('Les macros sont réservées au MJ.', 'error'); return; }
+    if (!isGm) { notify('Les macros sont réservées au MJ.', 'error'); return; }
     if (macroRunningRef.current) { notify('Une macro est déjà en cours d’exécution.', 'info'); return; }
     macroRunningRef.current = true;
     try {
@@ -995,7 +1046,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     } finally {
       macroRunningRef.current = false;
     }
-  }, [user, notify, saveCharacter, roll, sendChat, requestMacroPrompt]);
+  }, [user, isGm, notify, saveCharacter, roll, sendChat, requestMacroPrompt]);
 
   // --- Blocs-notes collaboratifs du journal ---
 
@@ -1099,8 +1150,8 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const openCharacter = useCallback((id: string) => {
     setActiveCharacterId(id);
     setModal('character');
-    if (user.role === 'admin') void refreshCampaignMembers();
-  }, [user.role, refreshCampaignMembers]);
+    if (isGm) void refreshCampaignMembers();
+  }, [isGm, refreshCampaignMembers]);
   const openCharacterCreate = useCallback(() => {
     setModal('character-create');
     // Recharge à chaque ouverture : une importation ou une association faite
@@ -1280,7 +1331,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
   const activeCharacter = room.characters.find((character) => character.id === activeCharacterId);
   const editingScene = sceneModal?.mode === 'edit' ? room.scenes.find((scene) => scene.id === sceneModal.sceneId) : null;
   const searchCommand = parseSearchCommand(searchQuery);
-  const searchResults: SearchResult[] = buildSearchResults(room, searchQuery, user.role === 'admin', openPanels);
+  const searchResults: SearchResult[] = buildSearchResults(room, searchQuery, isGm, openPanels);
 
   return <div className="app-shell game-shell">
     <main className="main-shell game-main">
@@ -1299,6 +1350,8 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         onRoll={roll} onDiceColor={changeDiceColor} onSendMessage={handleChatInput} onOpenCharacter={openCharacter}
         onCreateCharacter={openCharacterCreate}
         onInvite={() => setModal('invite')}
+        onManageMembers={isGm ? openMembersManagement : undefined}
+        onManageTemplates={isGm ? openTemplatesManagement : undefined}
         onSaveNote={saveNote} onDeleteNote={deleteNote} onCreateNote={createNote}
         activeCard={activeCard} cardNote={activeCardNote} onPatchCard={patchCardData} onDeleteCard={(id) => deleteElements([id])}
         onNotify={(message) => notify(message, 'error')}
@@ -1307,7 +1360,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         onEditScene={(sceneId) => setSceneModal({ mode: 'edit', sceneId })}
         onActivateScene={handleActivateScene}
         onSceneSettings={() => {
-          if (room.sceneId && user.role === 'admin') setSceneModal({ mode: 'edit', sceneId: room.sceneId });
+          if (room.sceneId && isGm) setSceneModal({ mode: 'edit', sceneId: room.sceneId });
           else notify(room.sceneVisibility === 'private' ? 'Cette scène est privée.' : 'Cette scène est visible par tous dans la navigation.');
         }}
         onSearch={() => { setSearchQuery(''); setSearchOpen(true); }}
@@ -1327,13 +1380,27 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     </main>
 
     {modal === 'invite' && <InviteModal room={room} onClose={() => setModal(null)} onNotify={notify} />}
+    {modal === 'members' && <CampaignMembersModal
+      users={availableUsers}
+      currentMemberIds={campaignMembers.map((m) => m.id)}
+      loading={availableUsersLoading}
+      onClose={() => setModal(null)}
+      onSave={saveMembersManagement}
+    />}
+    {modal === 'templates' && <CampaignTemplatesModal
+      templates={availableTemplates}
+      currentTemplateIds={characterTemplates.map((t) => t.id)}
+      loading={availableTemplatesLoading}
+      onClose={() => setModal(null)}
+      onSave={saveTemplatesManagement}
+    />}
     {modal === 'character-create' && <CharacterCreateModal templates={characterTemplates} loading={characterTemplatesLoading} loadError={characterTemplatesError} onRetry={refreshCharacterTemplates} onClose={() => setModal(null)} onCreate={createCharacter} />}
     {modal === 'character' && activeCharacter && <CharacterModal
       character={activeCharacter}
       roomId={roomId}
       onPopoutError={() => notify('Le navigateur a bloqué la fenêtre. Utilisez Ctrl/Cmd + clic sur « Détacher » pour ouvrir un onglet.', 'error')}
-      canEdit={user.role === 'admin' || activeCharacter.canEdit === true || Boolean(activeCharacter.ownerId && activeCharacter.ownerId === user.id)}
-      canAssign={user.role === 'admin'}
+      canEdit={isGm || activeCharacter.canEdit === true || Boolean(activeCharacter.ownerId && activeCharacter.ownerId === user.id)}
+      canAssign={isGm}
       assignableUsers={campaignMembers}
       assignableUsersLoading={campaignMembersLoading}
       onAssignOwner={(ownerId) => assignOwner(activeCharacter.id, ownerId)}

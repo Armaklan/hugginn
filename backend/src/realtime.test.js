@@ -213,7 +213,7 @@ test('couleur de dés : présence enrichie, changement temps réel, droits MJ et
   assert.equal(created.status, 201);
   const playerId = created.body.user.id;
   const playerToken = await login(port, created.body.user.login, created.body.generatedPassword);
-  assert.equal((await api(port, '/api/admin/campaigns/integration/members', { method: 'PUT', token: adminToken, body: { userIds: [playerId] } })).status, 200);
+  assert.equal((await api(port, '/api/admin/campaigns/integration/members', { method: 'PUT', token: adminToken, body: { userIds: [adminId, playerId] } })).status, 200);
 
   admin = await connect(port, 'Alice', adminToken);
   player = await connect(port, 'Bob', playerToken);

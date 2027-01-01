@@ -30,13 +30,13 @@ test('une ancienne salle migre vers une scène publique sans perdre son board', 
   assert.equal(view.board.width, 800);
 });
 
-test('une scène privée est visible uniquement par son administrateur créateur', () => {
+test('une scène privée est visible uniquement par son MJ créateur', () => {
   const state = normalizeRoom(legacyRoom());
   state.scenes.push(normalizeScene({ id: 'secret', name: 'Secret', visibility: 'private', ownerId: admin.id, elements: [] }, 1));
   state.scenes.push(normalizeScene({ id: 'public-2', name: 'Public 2', visibility: 'public', elements: [] }, 2));
   state.activeSceneId = 'secret';
 
-  const ownerView = projectRoom(state, admin, { sceneId: 'secret' });
+  const ownerView = projectRoom(state, admin, { sceneId: 'secret', isGm: true });
   assert.equal(ownerView.sceneId, 'secret');
   assert.ok(ownerView.scenes.some((scene) => scene.id === 'secret'));
 

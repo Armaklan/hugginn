@@ -79,12 +79,13 @@ test('états actifs : cycle de vie et permissions (le droit d’éditer suffit)'
   });
   await waitForHealth(port);
   const adminToken = await login(port, 'chef', 'secret-admin');
+  const adminId = (await api(port, '/api/auth/me', { token: adminToken })).body.user.id;
   await api(port, '/api/admin/campaigns', { method: 'POST', token: adminToken, body: { id: 'states', name: 'Campagne des états' } });
   const createdUser = await api(port, '/api/admin/users', { method: 'POST', token: adminToken, body: { displayName: 'Léa' } });
   const playerToken = await login(port, createdUser.body.user.login, createdUser.body.generatedPassword);
   const otherUser = await api(port, '/api/admin/users', { method: 'POST', token: adminToken, body: { displayName: 'Bob' } });
   const otherToken = await login(port, otherUser.body.user.login, otherUser.body.generatedPassword);
-  await api(port, '/api/admin/campaigns/states/members', { method: 'PUT', token: adminToken, body: { userIds: [createdUser.body.user.id, otherUser.body.user.id] } });
+  await api(port, '/api/admin/campaigns/states/members', { method: 'PUT', token: adminToken, body: { userIds: [adminId, createdUser.body.user.id, otherUser.body.user.id] } });
 
   // Template avec états et action paramétrée (exemple Fabula).
   const template = example;

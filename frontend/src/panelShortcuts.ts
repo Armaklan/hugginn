@@ -4,7 +4,7 @@ export interface PanelShortcut {
   panel: PanelId;
   key: string;
   label: string;
-  /** Réservé au MJ (admin) : masqué du rail et de la recherche pour les joueurs. */
+  /** Réservé au MJ : masqué du rail et de la recherche pour les joueurs. */
   adminOnly?: boolean;
 }
 
@@ -28,14 +28,14 @@ export function shortcutForPanel(panel: PanelId): string {
   return PANEL_SHORTCUTS.find((entry) => entry.panel === panel)?.key ?? '';
 }
 
-/** Raccourcis visibles pour ce rôle : les panels adminOnly sont reservés au MJ. */
-export function visiblePanelShortcuts(isAdmin: boolean): PanelShortcut[] {
-  return PANEL_SHORTCUTS.filter((entry) => !entry.adminOnly || isAdmin);
+/** Raccourcis visibles pour ce rôle : les panels adminOnly sont réservés au MJ. */
+export function visiblePanelShortcuts(isGm: boolean): PanelShortcut[] {
+  return PANEL_SHORTCUTS.filter((entry) => !entry.adminOnly || isGm);
 }
 
 /** Un panel sans raccourci (ex. Carte) reste ouvrable par tous ; un panel
  *  adminOnly ne s'ouvre que pour le MJ, quelle que soit la porte d'entrée. */
-export function isPanelAllowed(panel: PanelId, isAdmin: boolean): boolean {
+export function isPanelAllowed(panel: PanelId, isGm: boolean): boolean {
   const entry = PANEL_SHORTCUTS.find((candidate) => candidate.panel === panel);
-  return !entry?.adminOnly || isAdmin;
+  return !entry?.adminOnly || isGm;
 }

@@ -49,6 +49,8 @@
 .player-row strong{overflow:hidden;font-size:11px;font-weight:500;text-overflow:ellipsis;white-space:nowrap}
 .player-row span{color:#777d8d;font-size:9px}
 .players-invite{width:100%}
+.players-mj-actions{display:flex;gap:6px;margin-top:8px}
+.players-mj-actions .secondary-button{flex:1;justify-content:center}
 .players-hint{margin:10px 0 0;color:#5f6574;font-size:8px;text-align:center}
 
 /* --- Onglet Journal (blocs-notes collaboratifs) --- */

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { BookOpen, Dices, History, LogOut, Map as MapIcon, MessageSquare, Music, RotateCcw, Search, Send, Shield, Sparkles, SquareKanban, SquareTerminal, UserPlus, Users, UsersRound, X, ChevronRight } from 'lucide-react';
+import { BookOpen, Dices, FileJson, History, LogOut, Map as MapIcon, MessageSquare, Music, RotateCcw, Search, Send, Shield, Sparkles, SquareKanban, SquareTerminal, UserPlus, Users, UsersRound, X, ChevronRight } from 'lucide-react';
 import type { BoardElement, Character, DiceRoll, JournalNote, Presence, RoomState, User } from '../types';
 import type { NotePayload } from '../api';
 import type { MacroDefinition } from '../macroStorage';
@@ -48,6 +48,10 @@ interface GameRailProps {
   onOpenCharacter: (id: string) => void;
   onCreateCharacter: () => void;
   onInvite: () => void;
+  /** MJ : ouvre la gestion des accès à la campagne. */
+  onManageMembers?: () => void;
+  /** MJ : ouvre la gestion des templates de la campagne. */
+  onManageTemplates?: () => void;
   onSaveNote: (note: NotePayload) => void;
   onDeleteNote: (id: string) => void;
   onCreateNote: () => Promise<JournalNote>;
@@ -175,7 +179,7 @@ function CharactersPanel({ room, onOpenCharacter, onCreateCharacter }: { room: R
   </div>;
 }
 
-function PlayersPanel({ presence, self, user, onInvite, onDiceColor }: { presence: Presence[]; self: Presence | null; user: User; onInvite: () => void; onDiceColor: (targetUserId: string | null, color: string) => void }) {
+function PlayersPanel({ presence, self, user, isGm, onInvite, onManageMembers, onManageTemplates, onDiceColor }: { presence: Presence[]; self: Presence | null; user: User; isGm: boolean; onInvite: () => void; onManageMembers?: () => void; onManageTemplates?: () => void; onDiceColor: (targetUserId: string | null, color: string) => void }) {
   const [pickerId, setPickerId] = useState<string | null>(null);
   return <div className="right-panel-scroll">
     <section className="panel-section">
@@ -184,7 +188,7 @@ function PlayersPanel({ presence, self, user, onInvite, onDiceColor }: { presenc
         {presence.map((player) => {
           const isSelf = Boolean(self && (player.id === self.id || Boolean(player.userId && player.userId === self.userId)));
           // Chacun modifie sa couleur ; le MJ peut modifier celle de n'importe quel joueur de compte.
-          const canEdit = isSelf || (user.role === 'admin' && Boolean(player.userId));
+          const canEdit = isSelf || (isGm && Boolean(player.userId));
           const diceColor = player.diceColor || GM_DICE_COLOR;
           const pickerOpen = pickerId === player.id && canEdit;
           const target = isSelf ? null : player.userId ?? null;
@@ -215,15 +219,19 @@ function PlayersPanel({ presence, self, user, onInvite, onDiceColor }: { presenc
         {presence.length === 0 && <p className="empty-copy">Personne d'autre n'est connecté pour le moment.</p>}
       </div>
       <button className="primary-button players-invite" onClick={onInvite}><UserPlus size={15} />Inviter des joueurs</button>
+      {isGm && (onManageMembers || onManageTemplates) && <div className="players-mj-actions">
+        {onManageMembers && <button className="secondary-button compact" onClick={onManageMembers}><Users size={14} />Gérer les accès</button>}
+        {onManageTemplates && <button className="secondary-button compact" onClick={onManageTemplates}><FileJson size={14} />Gérer les templates</button>}
+      </div>}
     </section>
   </div>;
 }
 
-export default function GameRail({ room, user, presence, self, unreadRolls, unreadMessages, activePanel, openPanels, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, onInvite, onSaveNote, onDeleteNote, onCreateNote, activeCard, cardNote, onPatchCard, onDeleteCard, selectedNoteId, onSelectNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onSceneSettings, onSearch, onExit, onAdmin, musicVolume, onMusicVolume, audioBlocked, onEnableAudio, onUploadMusic, onPlayMusic, onStopMusic, onRenameMusic, onDeleteMusic, onRunMacro }: GameRailProps) {
+export default function GameRail({ room, user, presence, self, unreadRolls, unreadMessages, activePanel, openPanels, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, onInvite, onManageMembers, onManageTemplates, onSaveNote, onDeleteNote, onCreateNote, activeCard, cardNote, onPatchCard, onDeleteCard, selectedNoteId, onSelectNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onSceneSettings, onSearch, onExit, onAdmin, musicVolume, onMusicVolume, audioBlocked, onEnableAudio, onUploadMusic, onPlayMusic, onStopMusic, onRenameMusic, onDeleteMusic, onRunMacro }: GameRailProps) {
   // Boutons du rail : uniquement les panels à raccourci visibles pour ce rôle
   // (Macro est réservé au MJ). Le panel Carte n'a pas de bouton — il s'ouvre
   // uniquement en cliquant une carte du tableau.
-  const tabs: { id: RailPanel; label: string; icon: LucideIcon }[] = visiblePanelShortcuts(user.role === 'admin').map(({ panel, label }) => ({
+  const tabs: { id: RailPanel; label: string; icon: LucideIcon }[] = visiblePanelShortcuts(room.isGm).map(({ panel, label }) => ({
     id: panel,
     label,
     icon: tabIcons[panel],
@@ -386,7 +394,7 @@ export default function GameRail({ room, user, presence, self, unreadRolls, unre
           {tab.id === 'journal' && <JournalPanel roomId={room.id} notes={room.notes ?? []} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onCreateNote={onCreateNote} onSave={onSaveNote} onDelete={onDeleteNote} selectedNoteId={selectedNoteId} onSelectNote={onSelectNote} onNotify={onNotify} />}
           {tab.id === 'card' && <CardPanel key={activeCard?.id ?? 'no-card'} roomId={room.id} card={activeCard} note={cardNote} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onSaveProjection={onSaveNote} onPatchCard={onPatchCard} onDeleteCard={onDeleteCard} onNotify={onNotify} />}
           {tab.id === 'scenes' && <ScenePanel room={room} user={user} presence={visiblePresence} onJoinScene={onJoinScene} onCreateScene={onCreateScene} onEditScene={onEditScene} onActivateScene={onActivateScene} onSceneSettings={onSceneSettings} />}
-          {tab.id === 'players' && <PlayersPanel presence={visiblePresence} self={self} user={user} onInvite={onInvite} onDiceColor={onDiceColor} />}
+          {tab.id === 'players' && <PlayersPanel presence={visiblePresence} self={self} user={user} isGm={room.isGm} onInvite={onInvite} onManageMembers={onManageMembers} onManageTemplates={onManageTemplates} onDiceColor={onDiceColor} />}
           {tab.id === 'music' && <MusicPanel room={room} user={user} volume={musicVolume} onVolumeChange={onMusicVolume} audioBlocked={audioBlocked} onEnableAudio={onEnableAudio} onUpload={onUploadMusic} onPlay={onPlayMusic} onStop={onStopMusic} onRename={onRenameMusic} onDelete={onDeleteMusic} onNotify={onNotify} />}
           {tab.id === 'macro' && <MacroPanel userId={user.id} onRun={onRunMacro} onNotify={onNotify} />}
         </div>

@@ -85,10 +85,11 @@ test('navigation individuelle, activation collective et confidentialité des sc�
   await waitForHealth(port);
 
   const adminToken = await login(port, 'admin', 'secret');
+  const adminId = (await api(port, '/api/auth/me', { token: adminToken })).body.user.id;
   const created = await api(port, '/api/admin/users', { method: 'POST', token: adminToken, body: { displayName: 'Joueur Test' } });
   const playerToken = await login(port, created.body.user.login, created.body.generatedPassword);
   await api(port, '/api/admin/campaigns', { method: 'POST', token: adminToken, body: { id: 'scenetest', name: 'Campagne Scènes' } });
-  await api(port, '/api/admin/campaigns/scenetest/members', { method: 'PUT', token: adminToken, body: { userIds: [created.body.user.id] } });
+  await api(port, '/api/admin/campaigns/scenetest/members', { method: 'PUT', token: adminToken, body: { userIds: [adminId, created.body.user.id] } });
 
   adminConnection = await connect(port, 'scenetest', 'Admin', adminToken);
   playerConnection = await connect(port, 'scenetest', 'Joueur', playerToken);

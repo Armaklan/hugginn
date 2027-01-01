@@ -25,6 +25,7 @@ function load() {
     state.campaigns = Array.isArray(saved.campaigns) ? saved.campaigns.map((campaign) => ({
       ...campaign,
       templateIds: Array.isArray(campaign.templateIds) ? campaign.templateIds : [],
+      gmId: typeof campaign.gmId === 'string' ? campaign.gmId : null,
     })) : [];
     state.templates = Array.isArray(saved.templates) ? saved.templates : [];
   } catch (error) {
@@ -161,6 +162,12 @@ export function listUsers() {
   return state.users.map(publicUser);
 }
 
+const VALID_ROLES = new Set(['admin', 'mj', 'user']);
+
+function normalizeRole(role) {
+  return VALID_ROLES.has(role) ? role : 'user';
+}
+
 export function createUser({ login, displayName, password, role = 'user' }) {
   const finalLogin = login && String(login).trim() ? uniqueLogin(String(login).trim()) : generateLogin(displayName);
   const finalPassword = password || generatePassword();
@@ -168,7 +175,7 @@ export function createUser({ login, displayName, password, role = 'user' }) {
     id: crypto.randomUUID(),
     login: finalLogin,
     displayName: String(displayName || finalLogin).trim().slice(0, 60),
-    role: role === 'admin' ? 'admin' : 'user',
+    role: normalizeRole(role),
     passwordHash: hashPassword(finalPassword),
     campaignIds: [],
     createdAt: new Date().toISOString(),
@@ -195,7 +202,7 @@ export function updateUser(userId, patch) {
   let generatedPassword = null;
   if (patch.login && patch.login !== user.login) user.login = uniqueLogin(String(patch.login).trim());
   if (patch.displayName) user.displayName = String(patch.displayName).trim().slice(0, 60);
-  if (patch.role && user.role !== 'admin') user.role = patch.role === 'admin' ? 'admin' : 'user';
+  if (patch.role && user.role !== 'admin') user.role = normalizeRole(patch.role);
   if (patch.resetPassword) {
     generatedPassword = generatePassword();
     user.passwordHash = hashPassword(generatedPassword);
@@ -203,16 +210,6 @@ export function updateUser(userId, patch) {
   }
   scheduleSave();
   return { user: publicUser(user), generatedPassword };
-}
-
-export function deleteUser(userId) {
-  const user = state.users.find((u) => u.id === userId);
-  if (!user) { const error = new Error('Utilisateur introuvable'); error.status = 404; throw error; }
-  if (user.role === 'admin') { const error = new Error('Impossible de supprimer le compte administrateur'); error.status = 400; throw error; }
-  state.users = state.users.filter((u) => u.id !== userId);
-  state.sessions = state.sessions.filter((s) => s.userId !== userId);
-  scheduleSave();
-  return { id: userId };
 }
 
 // ---------------------------------------------------------------------------
@@ -254,10 +251,11 @@ export function registerCampaign({ id, name }) {
   if (existing) {
     existing.name = name || existing.name;
     existing.templateIds = Array.isArray(existing.templateIds) ? existing.templateIds : [];
+    if (existing.gmId === undefined) existing.gmId = null;
     scheduleSave();
     return { ...existing };
   }
-  const campaign = { id, name: name || id, templateIds: [], createdAt: new Date().toISOString() };
+  const campaign = { id, name: name || id, templateIds: [], gmId: null, createdAt: new Date().toISOString() };
   state.campaigns.push(campaign);
   scheduleSave();
   return { ...campaign };
@@ -293,6 +291,20 @@ export function deleteCampaign(campaignId) {
   return { id: campaignId };
 }
 
+export function deleteUser(userId) {
+  const user = state.users.find((u) => u.id === userId);
+  if (!user) { const error = new Error('Utilisateur introuvable'); error.status = 404; throw error; }
+  if (user.role === 'admin') { const error = new Error('Impossible de supprimer le compte administrateur'); error.status = 400; throw error; }
+  // Retirer l'utilisateur des campagnes dont il est le MJ.
+  for (const campaign of state.campaigns) {
+    if (campaign.gmId === userId) campaign.gmId = null;
+  }
+  state.users = state.users.filter((u) => u.id !== userId);
+  state.sessions = state.sessions.filter((s) => s.userId !== userId);
+  scheduleSave();
+  return { id: userId };
+}
+
 // ---------------------------------------------------------------------------
 // Association utilisateurs ↔ campagnes
 // ---------------------------------------------------------------------------
@@ -302,7 +314,7 @@ export function setCampaignMembers(campaignId, userIds) {
   if (!campaign) { const error = new Error('Campagne introuvable'); error.status = 404; throw error; }
   const ids = new Set(Array.isArray(userIds) ? userIds : []);
   for (const user of state.users) {
-    if (user.role === 'admin') continue; // l'admin a accès à tout
+    if (campaign.gmId === user.id) continue; // le MJ garde toujours l'accès
     const has = (user.campaignIds || []).includes(campaignId);
     if (ids.has(user.id) && !has) user.campaignIds = [...(user.campaignIds || []), campaignId];
     if (!ids.has(user.id) && has) user.campaignIds = user.campaignIds.filter((id) => id !== campaignId);
@@ -312,8 +324,11 @@ export function setCampaignMembers(campaignId, userIds) {
 }
 
 export function listCampaignMembers(campaignId) {
-  if (!getCampaign(campaignId)) { const error = new Error('Campagne introuvable'); error.status = 404; throw error; }
-  return listUsers().filter((user) => user.role !== 'admin' && (user.campaignIds || []).includes(campaignId));
+  const campaign = getCampaign(campaignId);
+  if (!campaign) { const error = new Error('Campagne introuvable'); error.status = 404; throw error; }
+  return listUsers().filter((user) => {
+    return (user.campaignIds || []).includes(campaignId) || campaign.gmId === user.id;
+  });
 }
 
 export function getCampaignMember(campaignId, userId) {
@@ -346,15 +361,96 @@ export function setCampaignTemplates(campaignId, templateIds) {
 
 export function campaignsForUser(user) {
   if (!user) return [];
-  if (user.role === 'admin') return listCampaigns();
   const ids = new Set(user.campaignIds || []);
-  return listCampaigns().filter((campaign) => ids.has(campaign.id));
+  return listCampaigns().filter((campaign) => ids.has(campaign.id) || campaign.gmId === user.id);
 }
 
 export function userCanAccessCampaign(user, campaignId) {
   if (!user) return false;
-  if (user.role === 'admin') return true;
-  return (user.campaignIds || []).includes(campaignId);
+  if ((user.campaignIds || []).includes(campaignId)) return true;
+  const campaign = getCampaign(campaignId);
+  return Boolean(campaign && campaign.gmId === user.id);
+}
+
+/**
+ * Enregistre à la volée une campagne accédée directement par URL (la salle
+ * est créée par ensureRoom côté store sans passer par l'admin). L'administrateur
+ * qui partage le lien est ajouté comme membre pour conserver l'accès ; les
+ * autres utilisateurs doivent être explicitement associés.
+ * Met aussi à jour l'objet `user` passé (copie publique) pour que les vérifications
+ * d'accès suivantes voient le nouvel appartenance.
+ */
+export function ensureCampaignForAccess(campaignId, user) {
+  if (getCampaign(campaignId)) return;
+  registerCampaign({ id: campaignId, name: campaignId });
+  if (user?.role === 'admin') {
+    const admin = state.users.find((u) => u.id === user.id);
+    if (admin && !admin.campaignIds.includes(campaignId)) {
+      admin.campaignIds = [...admin.campaignIds, campaignId];
+      // Met à jour la copie publique passée en paramètre (session courante).
+      user.campaignIds = [...admin.campaignIds];
+      scheduleSave();
+    }
+  }
+}
+
+/**
+ * Ajoute l'administrateur bootstrap comme membre d'une campagne s'il ne l'est
+ * pas déjà (utilisé pour la campagne de démonstration au premier démarrage).
+ * Ne remplace pas les membres existants.
+ */
+export function ensureUserCampaignMembership(userId, campaignId) {
+  const user = state.users.find((u) => u.id === userId);
+  if (!user) return;
+  if (!(user.campaignIds || []).includes(campaignId)) {
+    user.campaignIds = [...(user.campaignIds || []), campaignId];
+    scheduleSave();
+  }
+}
+
+/**
+ * Indique si l'utilisateur est le Maître du jeu de cette campagne.
+ * Le MJ est désigné par `campaign.gmId`. Tant qu'aucun MJ n'est assigné
+ * (gmId null), l'administrateur conserve les droits MJ par rétrocompatibilité,
+ * mais uniquement s'il est membre de la campagne. Dans la campagne d'un autre
+ * MJ, l'administrateur est un simple joueur.
+ */
+export function isCampaignGm(user, campaignId) {
+  if (!user) return false;
+  const campaign = getCampaign(campaignId);
+  if (!campaign) return false;
+  if (!campaign.gmId) return user.role === 'admin' && (user.campaignIds || []).includes(campaignId);
+  return campaign.gmId === user.id;
+}
+
+/** Assigne (ou retire, si gmId est null) le Maître du jeu d'une campagne.
+ * N'importe quel utilisateur peut être assigné : son rôle passe automatiquement
+ * à « mj » (et retombe à « user » si on le retire et qu'il ne dirige plus aucune campagne). */
+export function setCampaignGm(campaignId, gmId) {
+  const campaign = getCampaign(campaignId);
+  if (!campaign) { const error = new Error('Campagne introuvable'); error.status = 404; throw error; }
+  const normalized = gmId === null ? null : String(gmId || '').trim();
+  if (gmId !== null && !normalized) { const error = new Error('MJ invalide'); error.status = 400; throw error; }
+  const previousGmId = campaign.gmId;
+  if (normalized) {
+    const gm = state.users.find((u) => u.id === normalized);
+    if (!gm) { const error = new Error('Utilisateur introuvable'); error.status = 404; throw error; }
+    // Le MJ doit pouvoir accéder à la campagne.
+    if (!gm.campaignIds.includes(campaignId)) gm.campaignIds = [...gm.campaignIds, campaignId];
+    // Promotion automatique : un simple joueur assigné comme MJ reçoit le rôle.
+    if (gm.role === 'user') gm.role = 'mj';
+  }
+  campaign.gmId = normalized;
+  // Rétrogradation : si l'ancien MJ n'est plus MJ nulle part, il redevient joueur.
+  if (previousGmId && previousGmId !== normalized) {
+    const previousGm = state.users.find((u) => u.id === previousGmId);
+    if (previousGm && previousGm.role === 'mj') {
+      const stillGmSomewhere = state.campaigns.some((c) => c.gmId === previousGmId);
+      if (!stillGmSomewhere) previousGm.role = 'user';
+    }
+  }
+  scheduleSave();
+  return { ...campaign, templateIds: [...(campaign.templateIds || [])] };
 }
 
 // ---------------------------------------------------------------------------

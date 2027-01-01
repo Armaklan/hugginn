@@ -63,8 +63,9 @@ async function render(element) {
 }
 
 function sidebarElement(role, callbacks) {
+  const isGm = role === 'admin';
   return React.createElement(ScenePanel, {
-    room: role === 'admin' ? room : { ...room, scenes: scenes.filter((scene) => scene.visibility === 'public') },
+    room: { ...room, isGm, scenes: isGm ? scenes : scenes.filter((scene) => scene.visibility === 'public') },
     user: user(role), presence: [], onSceneSettings: () => undefined,
     onJoinScene: callbacks.join, onCreateScene: callbacks.create,
     onEditScene: callbacks.edit, onActivateScene: callbacks.activate,

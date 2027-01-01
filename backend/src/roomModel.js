@@ -132,17 +132,18 @@ export function getScene(state, sceneId) {
 }
 
 /** Les scènes publiques sont visibles dans la campagne ; une scène privée
- * n’est visible que par l’administrateur qui l’a créée. */
-export function canAccessScene(user, scene, fullAccess = false) {
+ * n’est visible que par le MJ qui l’a créée. `isGm` indique si l'utilisateur
+ * est le Maître du jeu de cette campagne (voir isCampaignGm dans auth.js). */
+export function canAccessScene(user, scene, fullAccess = false, isGm = false) {
   if (!scene) return false;
   // Une clé API identifie un outil externe, pas un administrateur : elle peut
   // lire les scènes publiques, mais ne donne jamais accès aux scènes privées.
   if (scene.visibility === 'public') return Boolean(user) || fullAccess;
-  return Boolean(user && user.role === 'admin' && scene.ownerId === user.id);
+  return Boolean(user && isGm && scene.ownerId === user.id);
 }
 
-export function canManageScene(user, scene, fullAccess = false) {
-  return user?.role === 'admin' && canAccessScene(user, scene, fullAccess);
+export function canManageScene(user, scene, fullAccess = false, isGm = false) {
+  return Boolean(isGm) && canAccessScene(user, scene, fullAccess, isGm);
 }
 
 export function sceneSummary(scene) {
@@ -156,21 +157,22 @@ export function sceneSummary(scene) {
   };
 }
 
-/** Applique les champs gmOnly aux fiches et aux templates projetés. */
-export function projectCharacter(character, user) {
+/** Applique les champs gmOnly aux fiches et aux templates projetés.
+ * `isGm` indique si l'utilisateur est le MJ de la campagne. */
+export function projectCharacter(character, user, isGm = false) {
   const copy = clone(character);
-  const canEdit = user?.role === 'admin' || Boolean(user && copy.ownerId && copy.ownerId === user.id);
+  const canEdit = isGm || Boolean(user && copy.ownerId && copy.ownerId === user.id);
   const projectedCharacter = { ...copy, ownerId: copy.ownerId || null, canEdit };
   if (!copy.sheet) return projectedCharacter;
-  const projected = projectSheetData(copy.sheet, copy.values, user?.role === 'admin');
+  const projected = projectSheetData(copy.sheet, copy.values, isGm);
   // Les états actifs ne sont pas filtrés : toute personne pouvant éditer la
   // fiche peut les modifier, y compris ceux posés par le MJ.
   return { ...projectedCharacter, sheet: projected.schema, values: projected.values };
 }
 
-export function projectTemplate(template, user) {
+export function projectTemplate(template, user, isGm = false) {
   const copy = clone(template);
-  const projected = projectSheetData(copy.schema, null, user?.role === 'admin');
+  const projected = projectSheetData(copy.schema, null, isGm);
   return { ...copy, schema: projected.schema };
 }
 
@@ -185,16 +187,17 @@ export function musicTrackSummary(track) {
  * Projette une salle pour un utilisateur donné. Seules les scènes accessibles
  * sont listées et seul le tableau blanc de la scène courante est exposé.
  * allowFallback est utilisé par le temps réel lorsqu’une scène devient privée.
+ * isGm indique si l'utilisateur est le MJ de cette campagne.
  */
-export function projectRoom(state, user, { sceneId = null, fullAccess = false, allowFallback = false } = {}) {
-  const accessibleScenes = state.scenes.filter((scene) => canAccessScene(user, scene, fullAccess));
+export function projectRoom(state, user, { sceneId = null, fullAccess = false, allowFallback = false, isGm = false } = {}) {
+  const accessibleScenes = state.scenes.filter((scene) => canAccessScene(user, scene, fullAccess, isGm));
   let current = null;
 
   if (sceneId) {
     const requested = findScene(state, sceneId);
     if (!requested) {
       if (!allowFallback) throw httpError(404, 'Scène introuvable');
-    } else if (canAccessScene(user, requested, fullAccess)) {
+    } else if (canAccessScene(user, requested, fullAccess, isGm)) {
       current = requested;
     } else if (!allowFallback) {
       // Ne pas confirmer l’existence d’une scène privée à un autre utilisateur.
@@ -204,11 +207,11 @@ export function projectRoom(state, user, { sceneId = null, fullAccess = false, a
 
   if (!current) {
     const active = findScene(state, state.activeSceneId);
-    current = active && canAccessScene(user, active, fullAccess) ? active : accessibleScenes[0] || null;
+    current = active && canAccessScene(user, active, fullAccess, isGm) ? active : accessibleScenes[0] || null;
   }
 
   const active = findScene(state, state.activeSceneId);
-  const activeSceneId = active && canAccessScene(user, active, fullAccess) ? active.id : null;
+  const activeSceneId = active && canAccessScene(user, active, fullAccess, isGm) ? active.id : null;
   const base = {
     id: state.id,
     name: state.name,
@@ -217,7 +220,7 @@ export function projectRoom(state, user, { sceneId = null, fullAccess = false, a
     updatedAt: state.updatedAt,
     activeSceneId,
     scenes: accessibleScenes.map(sceneSummary),
-    characters: state.characters.map((character) => projectCharacter(character, user)),
+    characters: state.characters.map((character) => projectCharacter(character, user, isGm)),
     messages: clone(state.messages),
     rolls: clone(state.rolls),
     // yjsState (état binaire de l'édition collaborative) reste interne au
@@ -230,6 +233,8 @@ export function projectRoom(state, user, { sceneId = null, fullAccess = false, a
     // partagée par toute la campagne comme les messages et les jets.
     musicTracks: state.musicTracks.map(musicTrackSummary),
     musicPlayback: clone(state.musicPlayback),
+    // Indique au frontend si l'utilisateur courant est le MJ de cette campagne.
+    isGm: Boolean(isGm),
   };
 
   if (!current) {

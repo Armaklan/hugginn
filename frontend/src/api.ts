@@ -98,6 +98,18 @@ export const updateCharacterRequest = (roomId: string, id: string, patch: Partia
   apiRequest<Character>(`/api/rooms/${encodeURIComponent(roomId)}/characters/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
 export const getCampaignMembers = (roomId: string) =>
   apiRequest<User[]>(`/api/rooms/${encodeURIComponent(roomId)}/members`);
+/** MJ : liste de tous les comptes associables à la campagne (hors admin global). */
+export const getAvailableUsers = (roomId: string) =>
+  apiRequest<User[]>(`/api/rooms/${encodeURIComponent(roomId)}/available-users`);
+/** MJ : remplace les membres de la campagne. */
+export const setRoomMembers = (roomId: string, userIds: string[]) =>
+  apiRequest<User[]>(`/api/rooms/${encodeURIComponent(roomId)}/members`, { method: 'PUT', body: JSON.stringify({ userIds }) });
+/** MJ : liste de tous les templates valides du catalogue. */
+export const getAvailableTemplates = (roomId: string) =>
+  apiRequest<CharacterTemplate[]>(`/api/rooms/${encodeURIComponent(roomId)}/available-templates`);
+/** MJ : remplace les templates associés à la campagne. */
+export const setRoomTemplates = (roomId: string, templateIds: string[]) =>
+  apiRequest<Campaign>(`/api/rooms/${encodeURIComponent(roomId)}/templates`, { method: 'PUT', body: JSON.stringify({ templateIds }) });
 export const assignCharacterOwnerRequest = (roomId: string, id: string, ownerId: string | null) =>
   apiRequest<Character>(`/api/rooms/${encodeURIComponent(roomId)}/characters/${encodeURIComponent(id)}/owner`, { method: 'PATCH', body: JSON.stringify({ ownerId }) });
 
@@ -187,9 +199,9 @@ export const meRequest = () => apiRequest<{ user: User; campaigns: Campaign[] }>
 // --- Administration ---
 
 export const adminOverview = () => apiRequest<AdminOverview>('/api/admin/overview');
-export const adminCreateUser = (payload: { displayName: string; login?: string; password?: string }) =>
+export const adminCreateUser = (payload: { displayName: string; login?: string; password?: string; role?: string }) =>
   apiRequest<{ user: User; generatedPassword: string | null }>('/api/admin/users', { method: 'POST', body: JSON.stringify(payload) });
-export const adminUpdateUser = (userId: string, patch: { login?: string; displayName?: string; resetPassword?: boolean }) =>
+export const adminUpdateUser = (userId: string, patch: { login?: string; displayName?: string; resetPassword?: boolean; role?: string }) =>
   apiRequest<{ user: User; generatedPassword: string | null }>(`/api/admin/users/${userId}`, { method: 'PATCH', body: JSON.stringify(patch) });
 export const adminDeleteUser = (userId: string) => apiRequest<{ id: string }>(`/api/admin/users/${userId}`, { method: 'DELETE' });
 export const adminCreateCampaign = (payload: { id: string; name: string }) =>
@@ -199,6 +211,8 @@ export const adminUpdateCampaign = (campaignId: string, patch: { name?: string }
 export const adminDeleteCampaign = (campaignId: string) => apiRequest<{ id: string }>(`/api/admin/campaigns/${campaignId}`, { method: 'DELETE' });
 export const adminSetCampaignMembers = (campaignId: string, userIds: string[]) =>
   apiRequest<User[]>(`/api/admin/campaigns/${campaignId}/members`, { method: 'PUT', body: JSON.stringify({ userIds }) });
+export const adminSetCampaignGm = (campaignId: string, gmId: string | null) =>
+  apiRequest<Campaign>(`/api/admin/campaigns/${campaignId}/gm`, { method: 'PUT', body: JSON.stringify({ gmId }) });
 export const adminSetCampaignTemplates = (campaignId: string, templateIds: string[]) =>
   apiRequest<Campaign>(`/api/admin/campaigns/${campaignId}/templates`, { method: 'PUT', body: JSON.stringify({ templateIds }) });
 export const adminGetTemplate = (templateId: string) =>

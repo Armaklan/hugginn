@@ -80,12 +80,13 @@ test('cycle de vie complet des fiches dynamiques, droits MJ, WebSocket et snapsh
   });
   await waitForHealth(port);
   const adminToken = await login(port, 'chef', 'secret-admin');
+  const adminId = (await api(port, '/api/auth/me', { token: adminToken })).body.user.id;
   assert.equal((await api(port, '/api/admin/campaigns', { method: 'POST', token: adminToken, body: { id: 'sheet', name: 'Campagne des feuilles' } })).status, 201);
   const createdUser = await api(port, '/api/admin/users', { method: 'POST', token: adminToken, body: { displayName: 'Léa' } });
   const playerToken = await login(port, createdUser.body.user.login, createdUser.body.generatedPassword);
   const otherUser = await api(port, '/api/admin/users', { method: 'POST', token: adminToken, body: { displayName: 'Bob' } });
   const otherToken = await login(port, otherUser.body.user.login, otherUser.body.generatedPassword);
-  assert.equal((await api(port, '/api/admin/campaigns/sheet/members', { method: 'PUT', token: adminToken, body: { userIds: [createdUser.body.user.id, otherUser.body.user.id] } })).status, 200);
+  assert.equal((await api(port, '/api/admin/campaigns/sheet/members', { method: 'PUT', token: adminToken, body: { userIds: [adminId, createdUser.body.user.id, otherUser.body.user.id] } })).status, 200);
 
   const imported = await api(port, '/api/admin/templates', { method: 'POST', token: adminToken, body: { name: 'Fabula Ultima', schema: example } });
   assert.equal(imported.status, 201);
@@ -221,7 +222,7 @@ test('cycle de vie complet des fiches dynamiques, droits MJ, WebSocket et snapsh
   assert.equal((await api(port, '/api/rooms/sheet/members', { token: otherToken })).status, 403);
   const members = await api(port, '/api/rooms/sheet/members', { token: adminToken });
   assert.equal(members.status, 200);
-  assert.deepEqual(members.body.map((user) => user.id).sort(), [createdUser.body.user.id, otherUser.body.user.id].sort());
+  assert.deepEqual(members.body.map((user) => user.id).sort(), [adminId, createdUser.body.user.id, otherUser.body.user.id].sort());
 
   otherSocket = (await connect(port, 'sheet', otherToken, 'Bob')).ws;
   const ownerDenied = nextMessage(otherSocket, (message) => message.type === 'error' && /associés/.test(message.error), 'Refus WebSocket du non-propriétaire non reçu');
@@ -233,7 +234,7 @@ test('cycle de vie complet des fiches dynamiques, droits MJ, WebSocket et snapsh
   // Un membre de campagne est associable avant même sa toute première connexion.
   const offlineUser = await api(port, '/api/admin/users', { method: 'POST', token: adminToken, body: { displayName: 'Joueur hors ligne' } });
   assert.equal(offlineUser.status, 201);
-  assert.equal((await api(port, '/api/admin/campaigns/sheet/members', { method: 'PUT', token: adminToken, body: { userIds: [createdUser.body.user.id, otherUser.body.user.id, offlineUser.body.user.id] } })).status, 200);
+  assert.equal((await api(port, '/api/admin/campaigns/sheet/members', { method: 'PUT', token: adminToken, body: { userIds: [adminId, createdUser.body.user.id, otherUser.body.user.id, offlineUser.body.user.id] } })).status, 200);
   const allMembers = await api(port, '/api/rooms/sheet/members', { token: adminToken });
   assert.equal(allMembers.status, 200);
   assert.ok(allMembers.body.some((user) => user.id === offlineUser.body.user.id));
@@ -430,6 +431,7 @@ test('la mise à jour d\'un template migre les fiches existantes en conservant l
   });
   await waitForHealth(port);
   const adminToken = await login(port, 'chef', 'secret-admin');
+  const adminId = (await api(port, '/api/auth/me', { token: adminToken })).body.user.id;
 
   const v1 = {
     format: 'hugginn.character-sheet', version: 1, id: 'systeme', name: 'Système v1',
@@ -446,6 +448,7 @@ test('la mise à jour d\'un template migre les fiches existantes en conservant l
   assert.equal(imported.status, 201);
   const templateId = imported.body.id;
   assert.equal((await api(port, '/api/admin/campaigns', { method: 'POST', token: adminToken, body: { id: 'testmig', name: 'Test migration' } })).status, 201);
+  await api(port, '/api/admin/campaigns/testmig/members', { method: 'PUT', token: adminToken, body: { userIds: [adminId] } });
   await api(port, '/api/admin/campaigns/testmig/templates', { method: 'PUT', token: adminToken, body: { templateIds: [templateId] } });
 
   const created = await api(port, '/api/rooms/testmig/characters', { method: 'POST', token: adminToken, body: { templateId, name: 'Lyra' } });
@@ -525,10 +528,12 @@ test('avatar modifiable par le propriétaire avec validation du format', { timeo
   });
   await waitForHealth(port);
   const adminToken = await login(port, 'chef', 'secret-admin');
+  const adminId = (await api(port, '/api/auth/me', { token: adminToken })).body.user.id;
 
   const imported = await api(port, '/api/admin/templates', { method: 'POST', token: adminToken, body: { name: 'Fabula Ultima', schema: example } });
   const templateId = imported.body.id;
   await api(port, '/api/admin/campaigns', { method: 'POST', token: adminToken, body: { id: 'avatarcamp', name: 'Campagne avatar' } });
+  await api(port, '/api/admin/campaigns/avatarcamp/members', { method: 'PUT', token: adminToken, body: { userIds: [adminId] } });
   await api(port, '/api/admin/campaigns/avatarcamp/templates', { method: 'PUT', token: adminToken, body: { templateIds: [templateId] } });
   const created = await api(port, '/api/rooms/avatarcamp/characters', { method: 'POST', token: adminToken, body: { templateId, name: 'Lyra' } });
   const characterId = created.body.id;
@@ -558,7 +563,7 @@ test('avatar modifiable par le propriétaire avec validation du format', { timeo
   // Un joueur non associé ne peut pas changer l'avatar.
   const user = await api(port, '/api/admin/users', { method: 'POST', token: adminToken, body: { displayName: 'Bob' } });
   const userToken = await login(port, user.body.user.login, user.body.generatedPassword);
-  await api(port, '/api/admin/campaigns/avatarcamp/members', { method: 'PUT', token: adminToken, body: { userIds: [user.body.user.id] } });
+  await api(port, '/api/admin/campaigns/avatarcamp/members', { method: 'PUT', token: adminToken, body: { userIds: [adminId, user.body.user.id] } });
   const forbidden = await api(port, `/api/rooms/avatarcamp/characters/${characterId}`, { method: 'PATCH', token: userToken, body: { avatar: png } });
   assert.equal(forbidden.status, 403);
 });

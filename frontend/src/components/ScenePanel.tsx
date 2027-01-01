@@ -13,7 +13,7 @@ interface ScenePanelProps {
 }
 
 export default function ScenePanel({ room, user, presence, onJoinScene, onCreateScene, onEditScene, onActivateScene, onSceneSettings }: ScenePanelProps) {
-  const isAdmin = user.role === 'admin';
+  const isAdmin = room.isGm;
   const currentLive = room.sceneId && room.sceneId === room.activeSceneId;
   return (
     <div className="scene-panel">

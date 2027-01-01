@@ -238,8 +238,10 @@ export interface RoomState {
   notes: JournalNote[];
   /** Bibliothèque musicale de la campagne (métadonnées seulement). */
   musicTracks: MusicTrack[];
-  /** Lecture diffusée à toute la campagne par l'administrateur. */
+  /** Lecture diffusée à toute la campagne par le MJ. */
   musicPlayback: MusicPlayback;
+  /** Indique si l'utilisateur courant est le MJ de cette campagne. */
+  isGm: boolean;
 }
 
 export interface Presence {
@@ -286,7 +288,7 @@ export interface SnackbarMessage {
 
 // --- Authentification et administration ---
 
-export type UserRole = 'admin' | 'user';
+export type UserRole = 'admin' | 'mj' | 'user';
 
 export interface User {
   id: string;
@@ -302,6 +304,8 @@ export interface Campaign {
   id: string;
   name: string;
   templateIds: string[];
+  /** Identifiant du Maître du jeu assigné à cette campagne (null si aucun). */
+  gmId: string | null;
   createdAt: string;
 }
 

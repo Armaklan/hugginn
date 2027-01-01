@@ -29,7 +29,7 @@ interface MusicPanelProps {
 const makePendingId = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 
 export default function MusicPanel({ room, user, volume, onVolumeChange, audioBlocked, onEnableAudio, onUpload, onPlay, onStop, onRename, onDelete, onNotify }: MusicPanelProps) {
-  const isAdmin = user.role === 'admin';
+  const isAdmin = room.isGm;
   const tracks = room.musicTracks ?? [];
   const playback = room.musicPlayback ?? { trackId: null, playing: false, startedAt: null, startedBy: null };
   const currentTrack = playback.playing ? tracks.find((track) => track.id === playback.trackId) ?? null : null;

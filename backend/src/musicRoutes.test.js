@@ -77,11 +77,12 @@ test('routes musique : droits admin, diffusion WebSocket et streaming audio', { 
   await waitForHealth(port);
 
   const adminToken = await login(port, 'chef', 'secret-admin');
+  const adminId = (await api(port, '/api/auth/me', { token: adminToken })).body.user.id;
   // Un compte joueur associé à la campagne de démonstration « aldor ».
   const created = await api(port, '/api/admin/users', { method: 'POST', token: adminToken, body: { displayName: 'Alice', login: 'alice', password: 'mot-de-passe-alice' } });
   assert.equal(created.status, 201);
   const playerId = created.body.user.id;
-  const members = await api(port, '/api/admin/campaigns/aldor/members', { method: 'PUT', token: adminToken, body: { userIds: [playerId] } });
+  const members = await api(port, '/api/admin/campaigns/aldor/members', { method: 'PUT', token: adminToken, body: { userIds: [adminId, playerId] } });
   assert.equal(members.status, 200);
   const playerToken = await login(port, 'alice', 'mot-de-passe-alice');
 
@@ -133,7 +134,7 @@ test('routes musique : droits admin, diffusion WebSocket et streaming audio', { 
       if (message.type === 'error') { playerSocket.ws.off('message', handler); resolve(message); }
     });
   });
-  assert.match(errorMessage.error, /Réservé à l’administrateur/);
+  assert.match(errorMessage.error, /Réservé au Maître du jeu/);
 
   // Arrêt via la route REST, puis renommage.
   const stopped = await api(port, '/api/rooms/aldor/music/playback', { method: 'PUT', token: adminToken, body: { playing: false } });

@@ -25,7 +25,8 @@ function Root() {
 
   if (route.name === 'campaign' || route.name === 'character' || route.name === 'journal') {
     // Liens fixes : accessibles une fois authentifié ET autorisé.
-    const allowed = user.role === 'admin' || campaigns.some((c) => c.id === route.campaignId);
+    // Everyone (y compris l'admin) ne voit que les campagnes dont il est membre ou MJ.
+    const allowed = campaigns.some((c) => c.id === route.campaignId);
     if (!allowed) {
       return (
         <div className="auth-page"><div className="auth-card">

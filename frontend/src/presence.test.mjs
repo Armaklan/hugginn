@@ -58,6 +58,7 @@ const room = {
   id: 'aldor', name: 'Aldor', sceneId: 'main', scene: 'Crypte', chapter: '', sceneVisibility: 'public', activeSceneId: 'main', scenes: [],
   revision: 1, createdAt: '', updatedAt: '', board: {}, elements: [], characters: [character], messages: [], rolls: [], notes: [],
   musicTracks: [], musicPlayback: { trackId: null, playing: false, startedAt: null, startedBy: null },
+  isGm: false,
 };
 const user = { id: 'user-1', login: 'lea', displayName: 'Léa', role: 'user', campaignIds: ['aldor'], createdAt: '' };
 const noop = () => undefined;
@@ -135,6 +136,7 @@ test('les raccourcis F1 à F7 sont exposés dans le rail (le panel Carte n’a p
 test('le panel Musique affiche le volume pour tous et la bibliothèque, avec les actions admin réservées au MJ', () => {
   const withTrack = {
     ...room,
+    isGm: false,
     musicTracks: [{ id: 'track-1', name: 'Ambiance crypte', mimeType: 'audio/mpeg', size: 2048, addedBy: 'Chef', createdAt: '' }],
     musicPlayback: { trackId: 'track-1', playing: true, startedAt: '', startedBy: 'Chef' },
   };
@@ -146,7 +148,8 @@ test('le panel Musique affiche le volume pour tous et la bibliothèque, avec les
   assert.equal(playerView.querySelector('.music-enable-audio'), null, 'pas de bouton de déblocage sans blocage autoplay');
 
   const admin = { ...user, role: 'admin' };
-  const adminView = fragment(rail('music', ['music'], withTrack, admin));
+  const adminRoom = { ...withTrack, isGm: true };
+  const adminView = fragment(rail('music', ['music'], adminRoom, admin));
   assert.ok(adminView.querySelector('.music-dropzone'), 'le dépôt de fichier est visible pour le MJ');
   assert.ok(adminView.querySelector('.music-track-actions'), 'les actions de diffusion sont visibles pour le MJ');
 });

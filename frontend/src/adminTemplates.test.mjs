@@ -35,7 +35,7 @@ const adminStubPlugin = {
       contents: [
         'adminCreateCampaign', 'adminCreateTemplate', 'adminCreateUser', 'adminDeleteCampaign',
         'adminDeleteTemplate', 'adminDeleteUser', 'adminGetTemplate', 'adminOverview',
-        'adminSetCampaignMembers', 'adminSetCampaignTemplates', 'adminUpdateCampaign',
+        'adminSetCampaignGm', 'adminSetCampaignMembers', 'adminSetCampaignTemplates', 'adminUpdateCampaign',
         'adminUpdateTemplate', 'adminUpdateUser',
       ].map((name) => `export const ${name} = (...args) => globalThis.__adminApiStub.${name}(...args);`).join('\n'),
     }));
@@ -95,7 +95,7 @@ function installStubs({ valid }) {
       return { ...template(), name: payload.name };
     },
   };
-  for (const name of ['adminCreateCampaign', 'adminCreateTemplate', 'adminCreateUser', 'adminDeleteCampaign', 'adminDeleteTemplate', 'adminDeleteUser', 'adminSetCampaignMembers', 'adminSetCampaignTemplates', 'adminUpdateCampaign', 'adminUpdateUser']) {
+  for (const name of ['adminCreateCampaign', 'adminCreateTemplate', 'adminCreateUser', 'adminDeleteCampaign', 'adminDeleteTemplate', 'adminDeleteUser', 'adminSetCampaignGm', 'adminSetCampaignMembers', 'adminSetCampaignTemplates', 'adminUpdateCampaign', 'adminUpdateUser']) {
     globalThis.__adminApiStub[name] = async () => ({});
   }
   return { updates };

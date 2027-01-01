@@ -632,14 +632,13 @@ export function createCharacter(roomId, template, payload = {}) {
   });
 }
 
-export function updateCharacter(roomId, characterId, patch, { user = null } = {}) {
+export function updateCharacter(roomId, characterId, patch, { user = null, isGm = false } = {}) {
   return mutateRoom(roomId, (state) => {
     const index = state.characters.findIndex((entry) => entry.id === characterId);
     if (index === -1) throw httpError(404, 'Personnage introuvable');
     const previous = state.characters[index];
-    const isAdmin = user?.role === 'admin';
     const isOwner = Boolean(user && previous.ownerId && previous.ownerId === user.id);
-    if (!isAdmin && !isOwner) {
+    if (!isGm && !isOwner) {
       throw httpError(403, 'Vous ne pouvez modifier que les personnages qui vous sont associés');
     }
     if (previous.sheet) {
@@ -647,7 +646,6 @@ export function updateCharacter(roomId, characterId, patch, { user = null } = {}
       // création : le patch est alors validé contre le nouveau schéma.
       const { character: current } = migrateCharacter(previous);
       const schema = validateSheetSchema(current.sheet);
-      const isGm = isAdmin;
       if (!isGm && patch.values && typeof patch.values === 'object') {
         const hidden = getHiddenElementIds(schema);
         if (Object.keys(patch.values).some((id) => hidden.has(id))) {
@@ -683,8 +681,8 @@ export function updateCharacter(roomId, characterId, patch, { user = null } = {}
   });
 }
 
-export function assignCharacterOwner(roomId, characterId, ownerId, playerName, { user = null } = {}) {
-  if (user?.role !== 'admin') throw httpError(403, 'Réservé à l’administrateur de la campagne');
+export function assignCharacterOwner(roomId, characterId, ownerId, playerName, { user = null, isGm = false } = {}) {
+  if (!isGm) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
   const normalizedOwnerId = ownerId === null ? null : String(ownerId || '').trim();
   if (ownerId !== null && !normalizedOwnerId) throw httpError(400, 'Joueur associé invalide');
   return mutateRoom(roomId, (state) => {
