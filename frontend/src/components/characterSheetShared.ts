@@ -18,6 +18,9 @@ export interface CharacterSheetSharedProps {
   assignableUsers?: User[];
   assignableUsersLoading?: boolean;
   onAssignOwner?: (ownerId: string | null) => Promise<void>;
+  /** MJ uniquement : suppression de la fiche (bouton corbeille du header en lecture). */
+  canDelete?: boolean;
+  onDelete?: () => void;
   /** Présent dans la table seulement : la vue détachée ne se détache pas elle-même. */
   roomId?: string;
   onPopoutError?: () => void;

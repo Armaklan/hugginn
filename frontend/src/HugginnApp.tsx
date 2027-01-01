@@ -17,7 +17,7 @@ import CharacterCreateModal from './components/CharacterCreateModal';
 import CampaignMembersModal from './components/CampaignMembersModal';
 import CampaignTemplatesModal from './components/CampaignTemplatesModal';
 import SceneModal from './components/SceneModal';
-import { activateSceneRequest, apiRequest, assignCharacterOwnerRequest, createCharacterRequest, createElement, createSceneRequest, deleteElementRequest, deleteMusicTrackRequest, deleteNoteRequest, fetchMusicAudioUrl, getAvailableTemplates, getAvailableUsers, getCampaignMembers, getCharacterTemplates, getRoom, patchElementsRequest, renameMusicTrackRequest, replaceElementsRequest, rollRequest, saveNoteRequest, setMusicPlaybackRequest, setRoomMembers, setRoomTemplates, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateSceneRequest, uploadImageRequest, uploadMusicTrackRequest, type NotePayload } from './api';
+import { activateSceneRequest, apiRequest, assignCharacterOwnerRequest, createCharacterRequest, createElement, createSceneRequest, deleteCharacterRequest, deleteElementRequest, deleteMusicTrackRequest, deleteNoteRequest, deleteSceneRequest, fetchMusicAudioUrl, getAvailableTemplates, getAvailableUsers, getCampaignMembers, getCharacterTemplates, getRoom, patchElementsRequest, renameMusicTrackRequest, replaceElementsRequest, rollRequest, saveNoteRequest, setMusicPlaybackRequest, setRoomMembers, setRoomTemplates, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateSceneRequest, uploadImageRequest, uploadMusicTrackRequest, type NotePayload } from './api';
 import type { ScenePayload } from './api';
 import { isValidDiceColor } from './diceColors';
 import { clampVolume, loadMusicVolume, saveMusicVolume } from './musicUtils';
@@ -991,6 +991,17 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     notify(`Personnage « ${character.name} » créé.`, 'success');
   }, [roomId, notify]);
 
+  /** MJ : suppression d'un personnage. Retrait optimiste local puis message
+   *  WebSocket (repli HTTP) ; la confirmation et la fermeture de la fiche
+   *  ouverte sont gérées par l'appelant. Comme deleteNote, une erreur serveur
+   *  est notifiée sans rollback : la prochaine diffusion resynchronise. */
+  const deleteCharacter = useCallback((id: string) => {
+    setRoom((current) => current ? { ...current, characters: current.characters.filter((entry) => entry.id !== id) } : current);
+    if (!send({ type: 'character:delete', id })) {
+      deleteCharacterRequest(roomId, id).catch((error) => notify(error.message, 'error'));
+    }
+  }, [send, roomId, notify]);
+
   // --- Macros JavaScript du MJ (panel Macro, F8) ---
 
   const requestMacroPrompt = useCallback((request: MacroPromptRequest): Promise<unknown> => {
@@ -1138,6 +1149,28 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       notify(`Scène « ${scene.name} » activée pour toute la campagne.`, 'success');
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Activation impossible.', 'error');
+    }
+  }, [send, roomId, receiveRoom, notify]);
+
+  const handleDeleteScene = useCallback(async (sceneId: string) => {
+    const scene = roomRef.current?.scenes.find((entry) => entry.id === sceneId);
+    if (!scene) return;
+    if (!window.confirm(`Supprimer définitivement la scène « ${scene.name} » et son tableau blanc ?`)) return;
+    // Par WebSocket, la diffusion serveur replace les clients qui consultaient
+    // la scène supprimée (repli sur la scène active) : rien à faire ici.
+    if (send({ type: 'scene:delete', sceneId })) return;
+    try {
+      await deleteSceneRequest(roomId, sceneId);
+      // Repli HTTP : pas de diffusion, on resynchronise. Si la scène supprimée
+      // était celle consultée, l'URL ?scene= ne répond plus (404) : on recharge
+      // sans scène pour atterrir sur la scène active.
+      try {
+        receiveRoom(await getRoom(roomId, roomRef.current?.sceneId));
+      } catch {
+        receiveRoom(await getRoom(roomId));
+      }
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Suppression impossible.', 'error');
     }
   }, [send, roomId, receiveRoom, notify]);
 
@@ -1359,6 +1392,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         onCreateScene={() => setSceneModal({ mode: 'create' })}
         onEditScene={(sceneId) => setSceneModal({ mode: 'edit', sceneId })}
         onActivateScene={handleActivateScene}
+        onDeleteScene={handleDeleteScene}
         onSceneSettings={() => {
           if (room.sceneId && isGm) setSceneModal({ mode: 'edit', sceneId: room.sceneId });
           else notify(room.sceneVisibility === 'private' ? 'Cette scène est privée.' : 'Cette scène est visible par tous dans la navigation.');
@@ -1401,6 +1435,13 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       onPopoutError={() => notify('Le navigateur a bloqué la fenêtre. Utilisez Ctrl/Cmd + clic sur « Détacher » pour ouvrir un onglet.', 'error')}
       canEdit={isGm || activeCharacter.canEdit === true || Boolean(activeCharacter.ownerId && activeCharacter.ownerId === user.id)}
       canAssign={isGm}
+      canDelete={isGm}
+      onDelete={() => {
+        if (!window.confirm(`Supprimer définitivement le personnage « ${activeCharacter.name} » ?`)) return;
+        deleteCharacter(activeCharacter.id);
+        setModal(null);
+        setActiveCharacterId(null);
+      }}
       assignableUsers={campaignMembers}
       assignableUsersLoading={campaignMembersLoading}
       onAssignOwner={(ownerId) => assignOwner(activeCharacter.id, ownerId)}

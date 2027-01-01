@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, Check, Dices, ShieldX, X } from 'lucide-react';
 import {
-  assignCharacterOwnerRequest, getCampaignMembers, getRoom, rollRequest,
+  assignCharacterOwnerRequest, deleteCharacterRequest, getCampaignMembers, getRoom, rollRequest,
   socketUrl, updateCharacterRequest,
 } from '../api';
 import { navigate } from '../router';
@@ -215,6 +215,14 @@ export default function CharacterPopoutPage({ roomId, characterId, user }: {
       character={character}
       canEdit={isGm || character.canEdit === true || Boolean(character.ownerId && character.ownerId === user.id)}
       canAssign={isGm}
+      canDelete={isGm}
+      onDelete={() => {
+        if (!window.confirm(`Supprimer définitivement le personnage « ${character.name} » ?`)) return;
+        // La diffusion qui suit affiche l'écran « Personnage introuvable » de
+        // cette vue détachée, comme pour une suppression faite ailleurs.
+        deleteCharacterRequest(roomId, character.id)
+          .catch((error) => notify(errorMessage(error), 'error'));
+      }}
       assignableUsers={campaignMembers}
       assignableUsersLoading={campaignMembersLoading}
       onAssignOwner={(ownerId) => assignOwner(character.id, ownerId)}

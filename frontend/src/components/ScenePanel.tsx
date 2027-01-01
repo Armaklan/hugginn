@@ -1,4 +1,4 @@
-import { Eye, EyeOff, Play, Plus, Settings2 } from 'lucide-react';
+import { Eye, EyeOff, Play, Plus, Settings2, Trash2 } from 'lucide-react';
 import type { Presence, RoomState, User } from '../types';
 
 interface ScenePanelProps {
@@ -9,10 +9,11 @@ interface ScenePanelProps {
   onCreateScene: () => void;
   onEditScene: (sceneId: string) => void;
   onActivateScene: (sceneId: string) => void;
+  onDeleteScene: (sceneId: string) => void;
   onSceneSettings: () => void;
 }
 
-export default function ScenePanel({ room, user, presence, onJoinScene, onCreateScene, onEditScene, onActivateScene, onSceneSettings }: ScenePanelProps) {
+export default function ScenePanel({ room, user, presence, onJoinScene, onCreateScene, onEditScene, onActivateScene, onDeleteScene, onSceneSettings }: ScenePanelProps) {
   const isAdmin = room.isGm;
   const currentLive = room.sceneId && room.sceneId === room.activeSceneId;
   return (
@@ -57,6 +58,12 @@ export default function ScenePanel({ room, user, presence, onJoinScene, onCreate
                   disabled={privateScene}
                   onClick={() => onActivateScene(scene.id)}
                 ><Play size={12} /></button>
+                <button
+                  className="icon-button tiny danger"
+                  title={room.scenes.length <= 1 ? 'Impossible de supprimer la dernière scène de la campagne' : `Supprimer « ${scene.name} » et son tableau blanc`}
+                  disabled={room.scenes.length <= 1}
+                  onClick={() => onDeleteScene(scene.id)}
+                ><Trash2 size={12} /></button>
               </div>}
             </div>
           );

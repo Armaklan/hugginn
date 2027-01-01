@@ -159,6 +159,9 @@ export const revokeRoomInvite = (roomId: string) =>
   apiRequest<{ ok: boolean }>(`/api/rooms/${encodeURIComponent(roomId)}/invite`, { method: 'DELETE' });
 export const assignCharacterOwnerRequest = (roomId: string, id: string, ownerId: string | null) =>
   apiRequest<Character>(`/api/rooms/${encodeURIComponent(roomId)}/characters/${encodeURIComponent(id)}/owner`, { method: 'PATCH', body: JSON.stringify({ ownerId }) });
+/** MJ : supprime un personnage de la campagne. */
+export const deleteCharacterRequest = (roomId: string, id: string) =>
+  apiRequest<{ id: string }>(`/api/rooms/${encodeURIComponent(roomId)}/characters/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
 /** Repli HTTP quand le WebSocket est coupé : persiste la couleur de dés du compte. */
 export const updateDiceColorRequest = (color: string) =>
@@ -198,6 +201,9 @@ export const updateSceneRequest = (roomId: string, sceneId: string, patch: Parti
   apiRequest<SceneSummary>(`/api/rooms/${roomId}/scenes/${sceneId}`, { method: 'PATCH', body: JSON.stringify(patch) });
 export const activateSceneRequest = (roomId: string, sceneId: string) =>
   apiRequest<RoomState>(`/api/rooms/${roomId}/scenes/${sceneId}/activate`, { method: 'POST' });
+/** MJ : supprime une scène et son tableau blanc (refusé pour la dernière scène). */
+export const deleteSceneRequest = (roomId: string, sceneId: string) =>
+  apiRequest<{ id: string; deletedNoteIds: string[]; activeSceneId: string | null }>(`/api/rooms/${roomId}/scenes/${sceneId}`, { method: 'DELETE' });
 
 // --- Musiques de campagne ---
 

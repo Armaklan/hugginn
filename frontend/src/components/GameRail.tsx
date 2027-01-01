@@ -67,6 +67,8 @@ interface GameRailProps {
   onCreateScene: () => void;
   onEditScene: (sceneId: string) => void;
   onActivateScene: (sceneId: string) => void;
+  /** MJ : supprime une scène et son tableau blanc. */
+  onDeleteScene: (sceneId: string) => void;
   onSceneSettings: () => void;
   onSearch: () => void;
   onExit: () => void;
@@ -227,7 +229,7 @@ function PlayersPanel({ presence, self, user, isGm, onInvite, onManageMembers, o
   </div>;
 }
 
-export default function GameRail({ room, user, presence, self, unreadRolls, unreadMessages, activePanel, openPanels, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, onInvite, onManageMembers, onManageTemplates, onSaveNote, onDeleteNote, onCreateNote, activeCard, cardNote, onPatchCard, onDeleteCard, selectedNoteId, onSelectNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onSceneSettings, onSearch, onExit, onAdmin, musicVolume, onMusicVolume, audioBlocked, onEnableAudio, onUploadMusic, onPlayMusic, onStopMusic, onRenameMusic, onDeleteMusic, onRunMacro }: GameRailProps) {
+export default function GameRail({ room, user, presence, self, unreadRolls, unreadMessages, activePanel, openPanels, onPanel, onRoll, onDiceColor, onSendMessage, onOpenCharacter, onCreateCharacter, onInvite, onManageMembers, onManageTemplates, onSaveNote, onDeleteNote, onCreateNote, activeCard, cardNote, onPatchCard, onDeleteCard, selectedNoteId, onSelectNote, onNotify, onJoinScene, onCreateScene, onEditScene, onActivateScene, onDeleteScene, onSceneSettings, onSearch, onExit, onAdmin, musicVolume, onMusicVolume, audioBlocked, onEnableAudio, onUploadMusic, onPlayMusic, onStopMusic, onRenameMusic, onDeleteMusic, onRunMacro }: GameRailProps) {
   // Boutons du rail : uniquement les panels à raccourci visibles pour ce rôle
   // (Macro est réservé au MJ). Le panel Carte n'a pas de bouton — il s'ouvre
   // uniquement en cliquant une carte du tableau.
@@ -393,7 +395,7 @@ export default function GameRail({ room, user, presence, self, unreadRolls, unre
           {tab.id === 'characters' && <CharactersPanel room={room} onOpenCharacter={onOpenCharacter} onCreateCharacter={onCreateCharacter} />}
           {tab.id === 'journal' && <JournalPanel roomId={room.id} notes={room.notes ?? []} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onCreateNote={onCreateNote} onSave={onSaveNote} onDelete={onDeleteNote} selectedNoteId={selectedNoteId} onSelectNote={onSelectNote} onNotify={onNotify} />}
           {tab.id === 'card' && <CardPanel key={activeCard?.id ?? 'no-card'} roomId={room.id} card={activeCard} note={cardNote} userName={user.displayName} userColor={user.diceColor || '#d7b46a'} onSaveProjection={onSaveNote} onPatchCard={onPatchCard} onDeleteCard={onDeleteCard} onNotify={onNotify} />}
-          {tab.id === 'scenes' && <ScenePanel room={room} user={user} presence={visiblePresence} onJoinScene={onJoinScene} onCreateScene={onCreateScene} onEditScene={onEditScene} onActivateScene={onActivateScene} onSceneSettings={onSceneSettings} />}
+          {tab.id === 'scenes' && <ScenePanel room={room} user={user} presence={visiblePresence} onJoinScene={onJoinScene} onCreateScene={onCreateScene} onEditScene={onEditScene} onActivateScene={onActivateScene} onDeleteScene={onDeleteScene} onSceneSettings={onSceneSettings} />}
           {tab.id === 'players' && <PlayersPanel presence={visiblePresence} self={self} user={user} isGm={room.isGm} onInvite={onInvite} onManageMembers={onManageMembers} onManageTemplates={onManageTemplates} onDiceColor={onDiceColor} />}
           {tab.id === 'music' && <MusicPanel room={room} user={user} volume={musicVolume} onVolumeChange={onMusicVolume} audioBlocked={audioBlocked} onEnableAudio={onEnableAudio} onUpload={onUploadMusic} onPlay={onPlayMusic} onStop={onStopMusic} onRename={onRenameMusic} onDelete={onDeleteMusic} onNotify={onNotify} />}
           {tab.id === 'macro' && <MacroPanel userId={user.id} onRun={onRunMacro} onNotify={onNotify} />}

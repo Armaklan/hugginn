@@ -69,15 +69,17 @@ function sidebarElement(role, callbacks) {
     user: user(role), presence: [], onSceneSettings: () => undefined,
     onJoinScene: callbacks.join, onCreateScene: callbacks.create,
     onEditScene: callbacks.edit, onActivateScene: callbacks.activate,
+    onDeleteScene: callbacks.remove,
   });
 }
 
 function callbacks() {
-  const events = { joined: [], created: 0, edited: [], activated: [] };
+  const events = { joined: [], created: 0, edited: [], activated: [], removed: [] };
   events.join = (id) => events.joined.push(id);
   events.create = () => { events.created += 1; };
   events.edit = (id) => events.edited.push(id);
   events.activate = (id) => events.activated.push(id);
+  events.remove = (id) => events.removed.push(id);
   return events;
 }
 
@@ -94,7 +96,7 @@ test('un joueur navigue parmi les scènes visibles sans contrôles administrateu
   await view.unmount();
 });
 
-test('un admin crée, modifie et active les scènes, mais pas une scène privée', async () => {
+test('un admin crée, modifie, active et supprime les scènes, mais pas une scène privée', async () => {
   const events = callbacks();
   const view = await render(sidebarElement('admin', events));
   assert.equal(view.container.querySelectorAll('.scene-nav-item').length, 3);
@@ -111,6 +113,29 @@ test('un admin crée, modifie et active les scènes, mais pas une scène privée
   assert.equal(events.created, 1);
   await act(async () => { items[2].querySelector('.scene-nav-actions .icon-button').dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
   assert.deepEqual(events.edited, ['secret']);
+  // Suppression : un bouton corbeille par scène, actif tant qu'il en reste d'autres.
+  const deleteButtons = items.map((item) => item.querySelector('.scene-nav-actions .icon-button.danger'));
+  assert.ok(deleteButtons.every(Boolean));
+  assert.equal(deleteButtons[0].disabled, false);
+  await act(async () => { deleteButtons[1].dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
+  assert.deepEqual(events.removed, ['public-2']);
+  await view.unmount();
+});
+
+test('la dernière scène de la campagne ne peut pas être supprimée', async () => {
+  const events = callbacks();
+  const view = await render(React.createElement(ScenePanel, {
+    room: { ...room, isGm: true, scenes: [scenes[0]] },
+    user: user('admin'), presence: [], onSceneSettings: () => undefined,
+    onJoinScene: events.join, onCreateScene: events.create, onEditScene: events.edit,
+    onActivateScene: events.activate, onDeleteScene: events.remove,
+  }));
+  const deleteButton = view.container.querySelector('.scene-nav-actions .icon-button.danger');
+  assert.ok(deleteButton);
+  assert.equal(deleteButton.disabled, true);
+  assert.match(deleteButton.title, /dernière scène/i);
+  await act(async () => { deleteButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
+  assert.deepEqual(events.removed, []);
   await view.unmount();
 });
 

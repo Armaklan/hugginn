@@ -67,6 +67,7 @@
 .admin-item-main strong{color:#e6e2ef;font-size:13px}
 .admin-item-sub{color:var(--muted);font-size:10px}
 .admin-item-actions{display:flex;align-items:center;gap:5px}
+.icon-button.danger{color:#c47b72}
 .icon-button.danger:hover{color:#e0a399;background:#c47b7218}
 .admin-inline-form{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .admin-inline-form input{height:32px;padding:0 10px;color:#e7e7ed;background:#12141b;border:1px solid var(--purple);border-radius:6px;outline:0;font-size:12px}

@@ -201,6 +201,27 @@ test('les libellés de mode sont retirés et Éditer est placé dans le header d
   }
 });
 
+test('le bouton de suppression de fiche est réservé au MJ et n’apparaît qu’en lecture', async () => {
+  // Sans canDelete : pas de corbeille, même pour quelqu’un qui peut éditer.
+  const withoutDelete = await render(modal(makeCharacter(false)));
+  assert.equal(withoutDelete.container.querySelector('.modal-header .icon-button.danger'), null);
+  await withoutDelete.unmount();
+
+  // MJ : la corbeille apparaît dans le header en lecture et déclenche onDelete.
+  const deleted = [];
+  const view = await render(modal(makeCharacter(false), { canDelete: true, onDelete: () => deleted.push('lyra-dynamic') }));
+  const button = view.container.querySelector('.modal-header .icon-button.danger');
+  assert.ok(button, 'le bouton Supprimer doit être visible dans le header pour le MJ');
+  assert.equal(button.getAttribute('aria-label'), 'Supprimer le personnage');
+  await act(async () => { button.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+  assert.deepEqual(deleted, ['lyra-dynamic']);
+
+  // En mode édition, la corbeille est retirée, comme le bouton Éditer.
+  await startEdit(view);
+  assert.equal(view.container.querySelector('.modal-header .icon-button.danger'), null);
+  await view.unmount();
+});
+
 test('les modifications en édition sont enregistrées automatiquement et « Terminer » revient en lecture', async () => {
   const saves = [];
   const view = await render(modal(makeCharacter(false), { onSave: async (patch) => { saves.push(patch); } }));

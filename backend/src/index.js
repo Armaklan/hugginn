@@ -4,8 +4,8 @@ import cors from 'cors';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
   getRoom, getRoomForUser, addElement, updateElement, deleteElement, updateBoard,
-  replaceElements, patchElements, addMessage, addRoll, createCharacter, updateCharacter, assignCharacterOwner, upsertNote, deleteNote,
-  createScene, updateScene, activateScene, flush, setTemplateCatalogProvider, DATA_DIR,
+  replaceElements, patchElements, addMessage, addRoll, createCharacter, updateCharacter, assignCharacterOwner, deleteCharacter, upsertNote, deleteNote,
+  createScene, updateScene, activateScene, deleteScene, flush, setTemplateCatalogProvider, DATA_DIR,
   addMusicTrack, renameMusicTrack, deleteMusicTrack, setMusicPlayback, getMusicTrackAudio, parseMusicDataUrl,
 } from './store.js';
 import { canAccessScene, canManageScene, getScene, httpError, musicTrackSummary, projectCharacter, projectTemplate } from './roomModel.js';
@@ -340,6 +340,21 @@ app.post('/api/rooms/:roomId/scenes/:sceneId/activate', (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+app.delete('/api/rooms/:roomId/scenes/:sceneId', (req, res, next) => {
+  try {
+    const scene = sceneForRequest(req, req.params.sceneId);
+    requireSceneManager(req, scene);
+    const result = deleteScene(roomId(req), scene.id);
+    for (const noteId of result.deletedNoteIds || []) destroyJournalDoc(roomId(req), noteId);
+    // La diffusion notifie les clients qui consultaient la scène supprimée :
+    // le repli de projectRoom les replace sur la scène active ou la première
+    // scène accessible, avec un message scene:changed.
+    broadcastCampaignState(roomId(req));
+    broadcastPresence(roomId(req));
+    res.json(result);
+  } catch (error) { next(error); }
+});
+
 // --- Tableau blanc de la scène courante ou de ?scene=<id> -------------------
 
 app.get('/api/rooms/:roomId', (req, res, next) => {
@@ -563,6 +578,14 @@ app.patch('/api/rooms/:roomId/characters/:characterId/owner', (req, res, next) =
     res.json(projectCharacter(character, req.user, isGm));
   } catch (error) { next(error); }
 });
+app.delete('/api/rooms/:roomId/characters/:characterId', (req, res, next) => {
+  try {
+    const isGm = requestIsGm(req);
+    const result = deleteCharacter(roomId(req), req.params.characterId, { user: req.user, isGm });
+    broadcastCampaignState(roomId(req));
+    res.json(result);
+  } catch (error) { next(error); }
+});
 app.post('/api/rooms/:roomId/notes', (req, res, next) => {
   try {
     const note = upsertNote(roomId(req), req.body || {}, req.user?.displayName);
@@ -659,7 +682,7 @@ app.get('/api/openapi.json', (req, res) => res.json({
     '/api/auth/me': { get: { summary: 'Profil et campagnes accessibles', responses: { 200: { description: 'Utilisateur courant' } } } },
     '/api/rooms/{roomId}': { get: { summary: 'Lire la campagne et le board de la scène courante (?scene=<id> pour une autre scène)', responses: { 200: { description: 'Projection filtrée de la campagne' } } } },
     '/api/rooms/{roomId}/scenes': { get: { summary: 'Lister les scènes visibles', responses: { 200: { description: 'Scènes accessibles' } } }, post: { summary: 'Créer une scène (MJ)', responses: { 201: { description: 'Scène créée' } } } },
-    '/api/rooms/{roomId}/scenes/{sceneId}': { patch: { summary: 'Modifier le nom, le chapitre ou la visibilité (MJ)', responses: { 200: { description: 'Scène modifiée' } } } },
+    '/api/rooms/{roomId}/scenes/{sceneId}': { patch: { summary: 'Modifier le nom, le chapitre ou la visibilité (MJ)', responses: { 200: { description: 'Scène modifiée' } } }, delete: { summary: 'Supprimer une scène et son tableau blanc (MJ) — refusé pour la dernière scène de la campagne ; si la scène était active, une autre scène publique prend le relais ; les notes des cartes qu’elle contenait sont supprimées si aucune scène restante ne les référence', responses: { 200: { description: 'Scène supprimée' } } } },
     '/api/rooms/{roomId}/scenes/{sceneId}/activate': { post: { summary: 'Activer une scène publique et déplacer tous les joueurs (MJ)', responses: { 200: { description: 'Scène activée' } } } },
     '/api/rooms/{roomId}/elements': { post: { summary: 'Ajouter un élément à la scène (jeton, note, forme, carte, dessin, cadran… ou lien : type "link" avec data.from/data.to désignant deux éléments existants)', responses: { 201: { description: 'Élément créé' } } }, put: { summary: 'Remplacer les éléments de la scène (les liens dont une extrémité disparaît sont supprimés)', responses: { 200: { description: 'Scène mise à jour' } } } },
     '/api/rooms/{roomId}/elements/{elementId}': { patch: { summary: 'Modifier un élément de la scène (pour un lien : label, color, curve, arrowFrom/arrowTo, dashed, strokeWidth, fontSize dans data)', responses: { 200: { description: 'Élément modifié' } } }, delete: { summary: 'Supprimer un élément de la scène (ses liens attachés sont supprimés en cascade)', responses: { 200: { description: 'Élément supprimé' } } } },
@@ -683,7 +706,7 @@ app.get('/api/openapi.json', (req, res) => res.json({
     '/api/invite/{token}/redeem': { post: { summary: 'Rejoindre la campagne via une invitation (utilisateur déjà connecté)', responses: { 200: { description: 'Campagne rejointe, personnage éventuel' } } } },
     '/api/rooms/{roomId}/character-templates': { get: { summary: 'Lister les templates associés à la campagne', responses: { 200: { description: 'Templates associés avec leur schéma projeté selon les droits' } } } },
     '/api/rooms/{roomId}/characters': { post: { summary: 'Créer un personnage depuis un template associé', responses: { 201: { description: 'Personnage créé et associé à son créateur joueur' } } } },
-    '/api/rooms/{roomId}/characters/{characterId}': { patch: { summary: 'Modifier une fiche (valeurs, états actifs, avatar, statut) par son propriétaire ou le MJ', responses: { 200: { description: 'Personnage modifié' } } } },
+    '/api/rooms/{roomId}/characters/{characterId}': { patch: { summary: 'Modifier une fiche (valeurs, états actifs, avatar, statut) par son propriétaire ou le MJ', responses: { 200: { description: 'Personnage modifié' } } }, delete: { summary: 'Supprimer un personnage (MJ)', responses: { 200: { description: 'Personnage supprimé' } } } },
     '/api/rooms/{roomId}/characters/{characterId}/owner': { patch: { summary: 'Associer ou dissocier un personnage (MJ)', responses: { 200: { description: 'Association ownerId mise à jour' } } } },
     '/api/rooms/{roomId}/notes': { post: { summary: 'Créer un bloc-note collaboratif du journal', responses: { 201: { description: 'Note créée' } } } },
     '/api/rooms/{roomId}/notes/{noteId}': { patch: { summary: 'Modifier un bloc-note du journal', responses: { 200: { description: 'Note modifiée' } } }, delete: { summary: 'Supprimer un bloc-note du journal', responses: { 200: { description: 'Note supprimée' } } } },
@@ -693,7 +716,7 @@ app.get('/api/openapi.json', (req, res) => res.json({
     '/api/rooms/{roomId}/music/playback': { put: { summary: 'Lancer ou arrêter la lecture diffusée à toute la campagne { trackId, playing } (MJ)', responses: { 200: { description: 'Lecture mise à jour' } } } },
   },
 }));
-app.get('/api/docs', (req, res) => res.type('html').send(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>API Hugginn</title><style>body{background:#11131a;color:#eee;font:15px system-ui;max-width:900px;margin:50px auto;padding:0 24px;line-height:1.6}code,pre{background:#222633;color:#d7b46a;padding:3px 7px;border-radius:5px}pre{padding:18px;overflow:auto}a{color:#b99cff}</style></head><body><h1>Hugginn API</h1><p>API REST pour lire et modifier une table. La salle de démonstration est <code>aldor</code>.</p><h2>Authentification</h2><pre>POST /api/auth/login   { "login": "...", "password": "..." }\nGET  /api/auth/me      (en-tête Authorization: Bearer &lt;jeton&gt;)</pre><p>Les routes <code>/api/rooms/*</code> exigent une session ayant accès à la campagne, ou la clé <code>x-api-key</code>. Les scènes privées ne sont projetées que pour le MJ qui les a créées. Les droits d'administration dans une campagne appartiennent au MJ assigné à celle-ci (<code>campaign.gmId</code>) ; à défaut, l'administrateur global les conserve.</p><h2>Rôles</h2><p>Trois rôles : <strong>administrateur</strong> (gestion globale : utilisateurs, campagnes, templates, assignation des MJ), <strong>MJ</strong> (tous les droits d'administration dans sa campagne), <strong>joueur</strong> (participation simple). Dans la campagne d'un autre MJ, l'administrateur est simple joueur.</p><h2>Scènes</h2><pre>GET   /api/rooms/aldor/scenes\nPOST  /api/rooms/aldor/scenes\nPATCH /api/rooms/aldor/scenes/{id}\nPOST  /api/rooms/aldor/scenes/{id}/activate\nGET   /api/rooms/aldor?scene={id}</pre><p>Spécification OpenAPI : <a href="/api/openapi.json">/api/openapi.json</a></p></body></html>`));
+app.get('/api/docs', (req, res) => res.type('html').send(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>API Hugginn</title><style>body{background:#11131a;color:#eee;font:15px system-ui;max-width:900px;margin:50px auto;padding:0 24px;line-height:1.6}code,pre{background:#222633;color:#d7b46a;padding:3px 7px;border-radius:5px}pre{padding:18px;overflow:auto}a{color:#b99cff}</style></head><body><h1>Hugginn API</h1><p>API REST pour lire et modifier une table. La salle de démonstration est <code>aldor</code>.</p><h2>Authentification</h2><pre>POST /api/auth/login   { "login": "...", "password": "..." }\nGET  /api/auth/me      (en-tête Authorization: Bearer &lt;jeton&gt;)</pre><p>Les routes <code>/api/rooms/*</code> exigent une session ayant accès à la campagne, ou la clé <code>x-api-key</code>. Les scènes privées ne sont projetées que pour le MJ qui les a créées. Les droits d'administration dans une campagne appartiennent au MJ assigné à celle-ci (<code>campaign.gmId</code>) ; à défaut, l'administrateur global les conserve.</p><h2>Rôles</h2><p>Trois rôles : <strong>administrateur</strong> (gestion globale : utilisateurs, campagnes, templates, assignation des MJ), <strong>MJ</strong> (tous les droits d'administration dans sa campagne), <strong>joueur</strong> (participation simple). Dans la campagne d'un autre MJ, l'administrateur est simple joueur.</p><h2>Scènes</h2><pre>GET    /api/rooms/aldor/scenes\nPOST   /api/rooms/aldor/scenes\nPATCH  /api/rooms/aldor/scenes/{id}\nDELETE /api/rooms/aldor/scenes/{id}\nPOST   /api/rooms/aldor/scenes/{id}/activate\nGET    /api/rooms/aldor?scene={id}</pre><p>Spécification OpenAPI : <a href="/api/openapi.json">/api/openapi.json</a></p></body></html>`));
 
 app.use((error, req, res, next) => {
   console.error(error);
@@ -804,6 +827,17 @@ wss.on('connection', (ws, request) => {
           moveAllClientsToScene(room, scene.id, presence.name);
           break;
         }
+        case 'scene:delete': {
+          const isGm = isCampaignGm(ws.user, room);
+          if (!isGm) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
+          const scene = sceneForSocket(ws, message.sceneId);
+          if (!canManageScene(ws.user, scene, false, isGm)) throw httpError(404, 'Scène introuvable');
+          const result = deleteScene(room, scene.id);
+          for (const noteId of result.deletedNoteIds || []) destroyJournalDoc(room, noteId);
+          broadcastCampaignState(room);
+          broadcastPresence(room);
+          break;
+        }
         case 'cursor': {
           if (!ws.sceneId) break;
           const current = roomClients.get(room).get(ws);
@@ -891,6 +925,10 @@ wss.on('connection', (ws, request) => {
           broadcastCampaignState(room); break;
         }
         case 'character:update': updateCharacter(room, message.id, message.patch || {}, { user: ws.user, isGm: isCampaignGm(ws.user, room) }); broadcastCampaignState(room); break;
+        case 'character:delete':
+          deleteCharacter(room, message.id, { user: ws.user, isGm: isCampaignGm(ws.user, room) });
+          broadcastCampaignState(room);
+          break;
         case 'note:upsert': {
           const author = roomClients.get(room).get(ws);
           upsertNote(room, message.note || {}, author?.name);

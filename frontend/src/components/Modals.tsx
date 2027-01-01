@@ -136,6 +136,8 @@ interface CharacterModalProps {
   onRoll: (formula: string) => void;
   canEdit?: boolean;
   canAssign?: boolean;
+  canDelete?: boolean;
+  onDelete?: () => void;
   assignableUsers?: User[];
   assignableUsersLoading?: boolean;
   onAssignOwner?: (ownerId: string | null) => Promise<void>;
@@ -165,6 +167,7 @@ export function CharacterModal(props: CharacterModalProps) {
 function LegacyCharacterModal({
   character, onClose, onSave, onRoll, canEdit, mode, onStartEdit, onExitEdit,
   canAssign, assignableUsers = [], assignableUsersLoading = false, onAssignOwner,
+  canDelete, onDelete,
   roomId, onPopoutError,
 }: CharacterSheetSharedProps) {
   const [draft, setDraft] = useState(character);
@@ -292,7 +295,7 @@ function LegacyCharacterModal({
   };
 
   return <ModalShell title={draft.name} eyebrow={`NIVEAU ${draft.level} · ${draft.class.toUpperCase()}`} onClose={saving ? () => undefined : requestClose} wide
-    headerActions={<><CharacterHeaderActions characterId={character.id} roomId={roomId} mode={mode} canEdit={canEdit} busy={saving} onStartEdit={onStartEdit} onPopoutError={onPopoutError} />
+    headerActions={<><CharacterHeaderActions characterId={character.id} roomId={roomId} mode={mode} canEdit={canEdit} busy={saving} onStartEdit={onStartEdit} onPopoutError={onPopoutError} canDelete={canDelete} onDelete={onDelete} />
       {canAssign && onAssignOwner && <CharacterOwnerButton character={character} users={assignableUsers} loading={assignableUsersLoading} onAssign={onAssignOwner} />}</>}>
     <div className="character-sheet">
       <div className="sheet-hero">

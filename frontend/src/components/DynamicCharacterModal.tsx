@@ -166,6 +166,7 @@ export default function DynamicCharacterModal({
   character, sheet, initialValues, onClose, onSave, onRoll,
   canEdit, mode, onStartEdit, onExitEdit,
   canAssign, assignableUsers = [], assignableUsersLoading = false, onAssignOwner,
+  canDelete, onDelete,
   roomId, onPopoutError,
 }: DynamicCharacterModalProps) {
   const [draft, setDraft] = useState<SheetValues>(() => copy(initialValues));
@@ -548,7 +549,7 @@ export default function DynamicCharacterModal({
   </section>)}</div>;
 
   return <ModalShell title={displayName} titleContent={headerNameEditor} eyebrow={character.templateName || sheet.name} onClose={busy ? () => undefined : requestClose} wide
-    headerActions={<><CharacterHeaderActions characterId={character.id} roomId={roomId} mode={mode} canEdit={canEdit} busy={busy} onStartEdit={onStartEdit} onPopoutError={onPopoutError} />
+    headerActions={<><CharacterHeaderActions characterId={character.id} roomId={roomId} mode={mode} canEdit={canEdit} busy={busy} onStartEdit={onStartEdit} onPopoutError={onPopoutError} canDelete={canDelete} onDelete={onDelete} />
       {canAssign && onAssignOwner && <CharacterOwnerButton character={character} users={assignableUsers} loading={assignableUsersLoading} onAssign={onAssignOwner} />}
       {canEdit && sheetStates.length > 0 && <button type="button" className="secondary-button compact character-state-apply-button"
         disabled={busy || availableStates.length === 0}

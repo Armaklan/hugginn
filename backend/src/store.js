@@ -555,6 +555,39 @@ export function activateScene(roomId, sceneId) {
   });
 }
 
+export function deleteScene(roomId, sceneId) {
+  return mutateRoom(roomId, (state) => {
+    const scene = state.scenes.find((entry) => entry.id === sceneId);
+    if (!scene) throw httpError(404, 'Scène introuvable');
+    if (state.scenes.length <= 1) {
+      throw httpError(400, 'Impossible de supprimer la dernière scène de la campagne');
+    }
+    state.scenes = state.scenes.filter((entry) => entry.id !== sceneId);
+    // La scène active supprimée est remplacée par une scène publique restante,
+    // comme lorsqu'une scène active devient privée (updateScene).
+    if (state.activeSceneId === sceneId) {
+      state.activeSceneId = state.scenes.find((entry) => entry.visibility === 'public')?.id || null;
+    }
+    // Ramasse-miettes : une note carte n'est conservée que si un élément carte
+    // la référence dans une scène restante (même règle que replaceElements).
+    const referencedNoteIds = new Set();
+    for (const entry of state.scenes) {
+      for (const element of entry.elements || []) {
+        if (element && element.type === 'card' && element.data?.noteId) referencedNoteIds.add(element.data.noteId);
+      }
+    }
+    const deletedNoteIds = [];
+    state.notes = state.notes.filter((note) => {
+      if (note.kind === 'card' && !referencedNoteIds.has(note.id)) {
+        deletedNoteIds.push(note.id);
+        return false;
+      }
+      return true;
+    });
+    return { id: sceneId, deletedNoteIds, activeSceneId: state.activeSceneId };
+  });
+}
+
 // --- Données partagées par toute la campagne ---------------------------------
 
 export function addMessage(roomId, message) {
@@ -693,6 +726,16 @@ export function assignCharacterOwner(roomId, characterId, ownerId, playerName, {
     character.player = normalizedOwnerId ? String(playerName || 'Joueur').trim().slice(0, 60) : 'Non associé';
     state.characters[index] = character;
     return clone(character);
+  });
+}
+
+export function deleteCharacter(roomId, characterId, { user = null, isGm = false } = {}) {
+  if (!isGm) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
+  return mutateRoom(roomId, (state) => {
+    const index = state.characters.findIndex((entry) => entry.id === characterId);
+    if (index === -1) throw httpError(404, 'Personnage introuvable');
+    state.characters = state.characters.filter((entry) => entry.id !== characterId);
+    return { id: characterId };
   });
 }
 
