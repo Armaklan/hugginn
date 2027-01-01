@@ -9,6 +9,7 @@ import { applyTheme, DEFAULT_THEME } from '../themes';
 import type { Character, DiceRoll, Presence, RoomState, ToastMessage, User } from '../types';
 import { CharacterModal } from '../components/Modals';
 import DiceThrowLayer from '../components/DiceThrowLayer';
+import RavenMark from '../components/RavenMark';
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Opération impossible.';
 
@@ -208,7 +209,7 @@ export default function CharacterPopoutPage({ roomId, characterId, user }: {
       {loadError ? <><ShieldX size={30} /><h1>Fiche indisponible</h1><p>{loadError}</p><div>
         <button className="secondary-button" onClick={() => window.location.reload()}>Réessayer</button>
         <button className="primary-button" onClick={() => navigate(`/campaign/${encodeURIComponent(roomId)}`)}>Retour à la campagne</button>
-      </div></> : <div className="app-loading"><div className="loading-brand"><span>◆</span><h1>HUGGINN</h1></div><p>Ouverture de la fiche…</p><div className="loading-line"><span /></div></div>}
+      </div></> : <div className="app-loading"><div className="loading-brand"><RavenMark size={48} /><h1>HUGGINN</h1></div><p>Ouverture de la fiche…</p><div className="loading-line"><span /></div></div>}
     </div>;
   }
 

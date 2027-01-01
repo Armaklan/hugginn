@@ -3,6 +3,7 @@ import { AlertCircle, Check, KeyRound, LogIn, Swords, User, UserPlus } from 'luc
 import { getInviteInfo, loginWithInvite, redeemInvite, registerWithInvite, storeToken, type InviteInfo, type InviteRedeemResult } from '../api';
 import { useAuth } from '../auth';
 import { navigate } from '../router';
+import RavenMark from '../components/RavenMark';
 
 type Mode = 'login' | 'register';
 
@@ -95,7 +96,7 @@ export default function InvitePage({ token }: { token: string }) {
 
   if (loadError) {
     return <div className="auth-page"><div className="auth-card">
-      <div className="auth-brand"><div className="brand-mark"><span className="brand-raven">◆</span><span className="brand-mark-small">✦</span></div><h1>HUGGINN</h1></div>
+      <div className="auth-brand"><div className="brand-mark"><RavenMark size={44} /></div><h1>HUGGINN</h1></div>
       <p className="auth-error"><AlertCircle size={15} />{loadError}</p>
       <p className="auth-hint">Ce lien d'invitation est invalide, a été régénéré ou révoqué par le Maître du jeu. Demandez-lui un nouveau lien.</p>
       <button className="secondary-button" onClick={() => navigate('/')}>Retour à l'accueil</button>
@@ -110,7 +111,7 @@ export default function InvitePage({ token }: { token: string }) {
     <div className="auth-page">
       <div className="auth-card">
         <div className="auth-brand">
-          <div className="brand-mark"><span className="brand-raven">◆</span><span className="brand-mark-small">✦</span></div>
+          <div className="brand-mark"><RavenMark size={44} /></div>
           <h1>HUGGINN</h1>
           <p>Votre table, votre histoire</p>
         </div>

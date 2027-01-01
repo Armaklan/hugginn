@@ -10,9 +10,10 @@ import InvitePage from './pages/InvitePage';
 import HugginnApp from './HugginnApp';
 import CharacterPopoutPage from './pages/CharacterPopoutPage';
 import JournalPopoutPage from './pages/JournalPopoutPage';
+import RavenMark from './components/RavenMark';
 
 function LoadingScreen() {
-  return <div className="app-loading"><div className="loading-brand"><span>◆</span><h1>HUGGINN</h1></div><p>Ouverture de votre table…</p><div className="loading-line"><span /></div></div>;
+  return <div className="app-loading"><div className="loading-brand"><RavenMark size={48} /><h1>HUGGINN</h1></div><p>Ouverture de votre table…</p><div className="loading-line"><span /></div></div>;
 }
 
 function Root() {

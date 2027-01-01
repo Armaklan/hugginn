@@ -4,6 +4,7 @@ import { deleteNoteRequest, getRoom, saveNoteProjectionRequest, socketUrl } from
 import { navigate } from '../router';
 import { applyTheme, DEFAULT_THEME } from '../themes';
 import type { JournalNote, RoomState, ToastMessage, User } from '../types';
+import RavenMark from '../components/RavenMark';
 
 // Crepe/Milkdown est lourd : l'éditeur n'est chargé qu'à l'ouverture du journal.
 const JournalEditor = lazy(() => import('../components/JournalEditor'));
@@ -150,7 +151,7 @@ export default function JournalPopoutPage({ roomId, noteId, user }: {
   }
 
   if (!room) {
-    return <div className="character-popout-state"><div className="app-loading"><div className="loading-brand"><span>◆</span><h1>HUGGINN</h1></div><p>Ouverture du journal…</p><div className="loading-line"><span /></div></div></div>;
+    return <div className="character-popout-state"><div className="app-loading"><div className="loading-brand"><RavenMark size={48} /><h1>HUGGINN</h1></div><p>Ouverture du journal…</p><div className="loading-line"><span /></div></div></div>;
   }
 
   if (deleted || !note) {

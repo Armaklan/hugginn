@@ -39,6 +39,7 @@ import type { BoardCenterRequest, BoardElement, Camera, Character, CharacterTemp
 import { appendFolderIfMissing, applyAssignment, type FolderActions } from './folders';
 import { applyTheme, DEFAULT_THEME, type ThemeCustom } from './themes';
 import './styles.css';
+import RavenMark from './components/RavenMark';
 
 type ModalType = 'invite' | 'character-create' | 'element' | 'link' | 'members' | 'templates' | 'dice-systems' | 'theme' | null;
 type Point = { x: number; y: number };
@@ -1517,7 +1518,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
     window.addEventListener('keydown', handler); return () => window.removeEventListener('keydown', handler);
   }, [selectedIds, deleteElements, groupSelection, ungroupSelection, toggleGroupSelection, toggleLockSelection, arrangeSelection, undo, redo, modal, searchOpen, closeSearch, handlePanel, copySelection, pasteClipboard]);
 
-  if (!room) return <div className="app-loading"><div className="loading-brand"><span>◆</span><h1>HUGGINN</h1></div><p>Ouverture de votre table…</p><div className="loading-line"><span /></div></div>;
+  if (!room) return <div className="app-loading"><div className="loading-brand"><RavenMark size={48} /><h1>HUGGINN</h1></div><p>Ouverture de votre table…</p><div className="loading-line"><span /></div></div>;
 
   const editingElement = room.elements.find((element) => element.id === editingElementId);
   const activeCard = activeCardId ? room.elements.find((element) => element.id === activeCardId && element.type === 'card') ?? null : null;

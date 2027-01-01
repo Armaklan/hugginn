@@ -1,1 +1,48 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#7c5cbf"/><path d="M14 43 25 17l8 12 7-16 10 30-18-9z" fill="#fff"/><circle cx="32" cy="32" r="3" fill="#7c5cbf"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    
+    <linearGradient id="goldBorder" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f7d046" />
+      <stop offset="50%" stop-color="#f2a224" />
+      <stop offset="100%" stop-color="#d4620a" />
+    </linearGradient>
+
+    
+    <linearGradient id="beakLine" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f5c644" />
+      <stop offset="100%" stop-color="#d4620a" />
+    </linearGradient>
+  </defs>
+
+  
+  <rect x="0" y="0" width="512" height="512" rx="115" ry="115" fill="#ddd6fe" />
+
+  
+  <g transform="translate(260, 260) scale(1.22) translate(-256, -256)">
+    
+    <path d="M 146 410
+             C 150 355, 168 290, 189 246
+             C 167 195, 185 130, 250 128
+             C 295 127, 326 149, 344 173
+             L 432 192
+             L 346 218
+             C 332 252, 310 278, 282 292
+             C 316 322, 324 378, 308 426
+             C 276 382, 232 380, 210 416
+             Z" fill="#070a14" stroke="url(#goldBorder)" stroke-width="6.5" stroke-linejoin="round" stroke-linecap="round" />
+
+    
+    <polygon points="244,185 322,216 286,280" fill="#182536" opacity="0.7" />
+
+    
+    <polygon points="212,262 280,292 238,348" fill="#1e2f44" opacity="0.75" />
+
+    
+    <path d="M 346 191 L 424 193" fill="none" stroke="url(#beakLine)" stroke-width="3.5" stroke-linecap="round" />
+
+    
+    <polygon points="274,174 303,182 294,199 266,186" fill="#f5d042" />
+    
+    <circle cx="288" cy="187" r="3" fill="#070a14" />
+  </g>
+</svg>

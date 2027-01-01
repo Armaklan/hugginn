@@ -1,6 +1,7 @@
 import { ChevronRight, Crown, LogOut, Shield, Swords } from 'lucide-react';
 import { useAuth } from '../auth';
 import { navigate } from '../router';
+import RavenMark from '../components/RavenMark';
 
 export default function CampaignSelectPage() {
   const { user, campaigns, logout } = useAuth();
@@ -10,7 +11,7 @@ export default function CampaignSelectPage() {
       <div className="campaign-select">
         <header className="campaign-select-header">
           <div className="auth-brand compact">
-            <div className="brand-mark"><span className="brand-raven">◆</span><span className="brand-mark-small">✦</span></div>
+            <div className="brand-mark"><RavenMark size={36} /></div>
             <h1>HUGGINN</h1>
           </div>
           <div className="campaign-select-user">

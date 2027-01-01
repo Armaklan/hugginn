@@ -9,6 +9,7 @@ import {
   adminUpdateTemplate, adminUpdateUser,
 } from '../api';
 import type { AdminOverview, Campaign, CharacterTemplate, User } from '../types';
+import RavenMark from '../components/RavenMark';
 
 type Tab = 'campaigns' | 'users' | 'templates';
 
@@ -54,7 +55,7 @@ export default function AdminPage() {
     <div className="admin-page">
       <header className="admin-header">
         <div className="auth-brand compact">
-          <div className="brand-mark"><span className="brand-raven">◆</span><span className="brand-mark-small">✦</span></div>
+          <div className="brand-mark"><RavenMark size={36} /></div>
           <h1>HUGGINN</h1>
           <span className="admin-badge"><Shield size={13} />Administration</span>
         </div>

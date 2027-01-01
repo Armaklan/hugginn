@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { AlertCircle, KeyRound, LogIn, User } from 'lucide-react';
 import { useAuth } from '../auth';
+import RavenMark from '../components/RavenMark';
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -27,7 +28,7 @@ export default function LoginPage() {
     <div className="auth-page">
       <div className="auth-card">
         <div className="auth-brand">
-          <div className="brand-mark"><span className="brand-raven">◆</span><span className="brand-mark-small">✦</span></div>
+          <div className="brand-mark"><RavenMark size={44} /></div>
           <h1>HUGGINN</h1>
           <p>Votre table, votre histoire</p>
         </div>
