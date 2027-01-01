@@ -1,4 +1,4 @@
-import { ChevronRight, LogOut, Shield, Swords } from 'lucide-react';
+import { ChevronRight, Crown, LogOut, Shield, Swords } from 'lucide-react';
 import { useAuth } from '../auth';
 import { navigate } from '../router';
 
@@ -36,6 +36,7 @@ export default function CampaignSelectPage() {
                   <strong>{campaign.name}</strong>
                   <span>/{campaign.id}</span>
                 </div>
+                {campaign.isGm && <span className="campaign-card-gm" title="Vous êtes le Maître du jeu de cette campagne"><Crown size={12} />MJ</span>}
                 <ChevronRight size={18} />
               </button>
             ))}

@@ -376,6 +376,10 @@ export interface Campaign {
   templateIds: string[];
   /** Identifiant du Maître du jeu assigné à cette campagne (null si aucun). */
   gmId: string | null;
+  /** Vrai si l'utilisateur connecté est le MJ de cette campagne. Projeté par le
+   *  serveur dans les listes de campagnes de l'utilisateur (login, /api/auth/me) ;
+   *  absent des listings d'administration. */
+  isGm?: boolean;
   createdAt: string;
 }
 

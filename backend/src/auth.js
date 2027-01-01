@@ -416,7 +416,11 @@ export function setCampaignTemplates(campaignId, templateIds) {
 export function campaignsForUser(user) {
   if (!user) return [];
   const ids = new Set(user.campaignIds || []);
-  return listCampaigns().filter((campaign) => ids.has(campaign.id) || campaign.gmId === user.id);
+  return listCampaigns()
+    .filter((campaign) => ids.has(campaign.id) || campaign.gmId === user.id)
+    // « isGm » suit la même règle que les droits MJ (isCampaignGm) : le serveur
+    // reste l'autorité, le client ne fait qu'afficher l'indicateur.
+    .map((campaign) => ({ ...campaign, isGm: isCampaignGm(user, campaign.id) }));
 }
 
 export function userCanAccessCampaign(user, campaignId) {

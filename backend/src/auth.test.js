@@ -291,3 +291,50 @@ test('couleur de dés via la route de repli PATCH /api/auth/me/dice-color', { ti
   assert.match(invalid.body.error, /Couleur de dés invalide \(format #rrggbb attendu\)/);
   assert.equal((await api(port, '/api/auth/me', { token: adminToken })).body.user.diceColor, '#a1b2c3');
 });
+
+test('projection isGm : le listing de campagnes indique celles dont on est le MJ', { timeout: 20000 }, async (t) => {
+  const { port } = await startServer(t);
+
+  const adminLogin = await login(port, 'chef', 'secret-admin');
+  const adminToken = adminLogin.body.token;
+  const adminId = adminLogin.body.user.id;
+
+  // Deux joueuses : Léa sera MJ de « dragon », Max simple membre.
+  const lea = (await api(port, '/api/admin/users', { method: 'POST', token: adminToken, body: { displayName: 'Léa MJ' } })).body;
+  const max = (await api(port, '/api/admin/users', { method: 'POST', token: adminToken, body: { displayName: 'Max Joueur' } })).body;
+
+  // Campagne avec un MJ assigné : Léa est MJ sans être membre (l'affectation
+  // MJ suffit à y donner accès), Max et l'admin sont membres.
+  await api(port, '/api/admin/campaigns', { method: 'POST', token: adminToken, body: { id: 'dragon', name: 'La Forge du Dragon' } });
+  assert.equal((await api(port, '/api/admin/campaigns/dragon/gm', { method: 'PUT', token: adminToken, body: { gmId: lea.user.id } })).status, 200);
+  await api(port, '/api/admin/campaigns/dragon/members', { method: 'PUT', token: adminToken, body: { userIds: [max.user.id, adminId] } });
+
+  // Campagne sans MJ assigné : l'admin membre conserve les droits MJ par
+  // rétrocompatibilité, Max reste simple joueur.
+  await api(port, '/api/admin/campaigns', { method: 'POST', token: adminToken, body: { id: 'sans-mj', name: 'Sans MJ' } });
+  await api(port, '/api/admin/campaigns/sans-mj/members', { method: 'PUT', token: adminToken, body: { userIds: [max.user.id, adminId] } });
+
+  // Connexions après le montage : les réponses de login portent déjà l'indicateur.
+  const leaLogin = await login(port, lea.user.login, lea.generatedPassword);
+  const maxLogin = await login(port, max.user.login, max.generatedPassword);
+  const leaToken = leaLogin.body.token;
+  const maxToken = maxLogin.body.token;
+
+  const campainOf = (body, id) => body.campaigns.find((c) => c.id === id);
+
+  // La réponse de login porte déjà l'indicateur.
+  assert.equal(campainOf(leaLogin.body, 'dragon').isGm, true, 'le MJ assigné est MJ, même non membre');
+  assert.equal(campainOf(maxLogin.body, 'dragon').isGm, false, 'un membre simple n\'est pas MJ');
+
+  const leaMe = await api(port, '/api/auth/me', { token: leaToken });
+  assert.equal(campainOf(leaMe.body, 'dragon').isGm, true);
+  assert.equal(campainOf(leaMe.body, 'sans-mj'), undefined, 'Léa n\'a pas accès à l\'autre campagne');
+
+  const maxMe = await api(port, '/api/auth/me', { token: maxToken });
+  assert.equal(campainOf(maxMe.body, 'dragon').isGm, false);
+  assert.equal(campainOf(maxMe.body, 'sans-mj').isGm, false, 'membre simple d\'une campagne sans MJ assigné');
+
+  const adminMe = await api(port, '/api/auth/me', { token: adminToken });
+  assert.equal(campainOf(adminMe.body, 'dragon').isGm, false, 'dans la campagne d\'un autre MJ, l\'admin est simple joueur');
+  assert.equal(campainOf(adminMe.body, 'sans-mj').isGm, true, 'sans MJ assigné, l\'admin membre garde les droits MJ');
+});
