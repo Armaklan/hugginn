@@ -295,6 +295,8 @@ function percentileDice(value: number): ThrowDieSpec[] {
 export function describeRollDice(roll: RollLike, maxDice = MAX_ANIMATED_DICE): { dice: ThrowDieSpec[]; overflow: number } {
   const specs: ThrowDieSpec[] = [];
   const groups = roll.groups || [];
+  // Les opérateurs g/l et >/< ne filtrent pas les résultats bruts : tous les
+  // dés lancés sont animés, le détail du panel indique ceux qui comptent.
   for (const group of groups) {
     for (const result of group.results) {
       if (group.sides === 100) {

@@ -140,6 +140,16 @@ test('describeRollDice décompose les groupes multi-dés avec leurs signes', () 
   ]);
 });
 
+test('describeRollDice anime tous les dés bruts des jets avec conservation ou comptage', () => {
+  const roll = {
+    groups: [{ count: 3, sides: 10, sign: 1, results: [4, 9, 7], operator: 'g', operand: 1, keptResults: [9], total: 9 }],
+    results: [4, 9, 7],
+  };
+  const { dice, overflow } = describeRollDice(roll);
+  assert.equal(overflow, 0);
+  assert.deepEqual(dice.map((die) => [die.sides, die.value, die.label]), [[10, 4, '4'], [10, 9, '9'], [10, 7, '7']]);
+});
+
 test('describeRollDice transforme un d100 en deux d10 (dizaines + unités)', () => {
   const roll = (value) => ({ groups: [{ count: 1, sides: 100, sign: 1, results: [value] }] });
   assert.deepEqual(describeRollDice(roll(47)).dice.map((die) => [die.value, die.label]), [[5, '40'], [7, '7']]);

@@ -1,0 +1,404 @@
+{
+  "format": "hugginn.character-sheet",
+  "version": 1,
+  "id": "lames-cruelles-sang-vertueux",
+  "name": "Lames cruelles, Sang vertueux",
+  "description": "Fiche communautaire non officielle pour Lames cruelles, Sang vertueux (Righteous Blood, Ruthless Blades), d’après l’aperçu officiel Osprey et la présentation francophone de Barbu Inc. Les rangs d’arts martiaux et de compétences indiquent le nombre de d10 à lancer ; à la création, ils sont généralement limités à 3. Les TN de défense sont calculées comme 5 + rang + modificateur. Les blessures restantes ont un maximum de 3 aux niveaux 1–3, 4 au niveau 4 et 5 à partir du niveau 7. Les boutons des arts et compétences utilisent {rang}d10g1 pour les rangs ≥ 1 ; les armes utilisent l’art martial choisi. À rang 0 ou si des malus ramènent le réservoir à 0d10, utiliser l’action « Test à 0 / malus à 0 » (2d10l1) : les réservoirs vides sont refusés. L’action « Réservoir manuel » couvre les bonus et malus. Les techniques, contres, excentricités et équipements sont à recopier depuis le livret.",
+  "authors": ["Communauté Hugginn"],
+  "summary": {
+    "name": "name",
+    "subtitle": "concept",
+    "level": "niveau",
+    "hitPoints": "blessures",
+    "resources": ["blessures", "aura_sombre"]
+  },
+  "sections": [
+    {
+      "id": "identite",
+      "title": "Identité",
+      "tab": "Principale",
+      "columns": 3,
+      "elements": [
+        { "id": "name", "label": "Nom du personnage", "type": "text", "required": true, "default": "Nouvel expert du jianghu" },
+        { "id": "concept", "label": "Concept / archétype", "type": "text", "placeholder": "Ex. : sabreur errant, médecin de secte" },
+        { "id": "niveau", "label": "Niveau", "type": "number", "min": 1, "max": 9, "integer": true, "default": 1 },
+        { "id": "xp", "label": "Points d’expérience (XP)", "type": "number", "min": 0, "max": 9999, "integer": true, "default": 0 },
+        { "id": "occupation", "label": "Occupation", "type": "text" },
+        { "id": "ecole", "label": "École / secte / clan", "type": "text" }
+      ]
+    },
+    {
+      "id": "arts_martiaux",
+      "title": "Arts martiaux — rang = nombre de d10",
+      "tab": "Principale",
+      "columns": 3,
+      "elements": [
+        { "id": "arts_externes", "label": "Arts externes (External Martial Arts)", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{arts_externes}d10g1", "description": "Kung-fu traditionnel et utilisation des armes. À la création, respecter la limite de 3 rangs." },
+        { "id": "arts_internes", "label": "Arts internes (Internal Martial Arts)", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{arts_internes}d10g1", "description": "Utilisation du chi pour produire des effets extraordinaires. À la création, respecter la limite de 3 rangs." },
+        { "id": "arts_legerete", "label": "Arts de légèreté (Lightness Martial Arts)", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{arts_legerete}d10g1", "description": "Sauts, course sur les toits, escalade et déplacements extraordinaires. À la création, respecter la limite de 3 rangs." }
+      ]
+    },
+    {
+      "id": "defenses_rangs",
+      "title": "Défenses — rangs et modificateurs",
+      "tab": "Principale",
+      "columns": 3,
+      "elements": [
+        { "id": "esquive_rang", "label": "Rang d’Esquive (Evade)", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "description": "Rang de défense ; la TN est calculée dans la section suivante." },
+        { "id": "vigueur_rang", "label": "Rang de Vigueur (Hardiness)", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "description": "Rang de défense ; la TN est calculée dans la section suivante." },
+        { "id": "astuce_rang", "label": "Rang d’Astuce (Wits)", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "description": "Rang de défense ; la TN est calculée dans la section suivante." },
+        { "id": "esquive_mod", "label": "Modificateur d’Esquive", "type": "number", "min": -10, "max": 10, "integer": true, "default": 0, "description": "Bonus, malus ou drainage temporaire en points de TN." },
+        { "id": "vigueur_mod", "label": "Modificateur de Vigueur", "type": "number", "min": -10, "max": 10, "integer": true, "default": 0, "description": "Bonus, malus ou drainage temporaire en points de TN." },
+        { "id": "astuce_mod", "label": "Modificateur d’Astuce", "type": "number", "min": -10, "max": 10, "integer": true, "default": 0, "description": "Bonus, malus ou drainage temporaire en points de TN." }
+      ]
+    },
+    {
+      "id": "defenses_tn",
+      "title": "Défenses — TN calculées (5 + rang + modificateur)",
+      "tab": "Principale",
+      "columns": 3,
+      "elements": [
+        { "id": "esquive", "label": "Esquive — TN", "type": "computed", "formula": "5 + esquive_rang + esquive_mod", "description": "Valeur à atteindre pour toucher ou éviter selon la situation." },
+        { "id": "vigueur", "label": "Vigueur — TN", "type": "computed", "formula": "5 + vigueur_rang + vigueur_mod", "description": "Valeur à atteindre pour surmonter la robustesse du personnage." },
+        { "id": "astuce", "label": "Astuce — TN", "type": "computed", "formula": "5 + astuce_rang + astuce_mod", "description": "Valeur à atteindre pour surmonter sa résistance mentale." }
+      ]
+    },
+    {
+      "id": "etat",
+      "title": "Aura, blessures, résistance et alcool",
+      "tab": "Principale",
+      "columns": 4,
+      "elements": [
+        { "id": "blessures_max", "label": "Blessures max. (Max Wounds)", "type": "computed", "formula": "if(niveau >= 7, 5, if(niveau >= 4, 4, 3))", "description": "3 aux niveaux 1–3, 4 au niveau 4, puis 5 à partir du niveau 7." },
+        { "id": "blessures", "label": "Blessures restantes", "type": "resource", "max": { "formula": "blessures_max" }, "starts": "full", "color": "#d47b6d", "description": "Capacité restante avant la mort ; retrancher 1 par blessure subie." },
+        { "id": "blessures_subies", "label": "Blessures subies", "type": "computed", "formula": "blessures_max - blessures", "description": "Maximum de blessures moins les blessures restantes." },
+        { "id": "resistance", "label": "Résistance (Resist)", "type": "computed", "formula": "if(niveau >= 9, 3, if(niveau >= 7, 2, if(niveau >= 4, 1, 0)))", "description": "Blessures absorbées contre un adversaire de niveau inférieur : 1 au niveau 4, 2 au niveau 7, 3 au niveau 9." },
+        { "id": "aura_mort", "label": "Aura de mort (Killing Aura)", "type": "computed", "formula": "niveau", "description": "Égale au niveau du personnage, de 1 à 9." },
+        { "id": "aura_sombre", "label": "Ténèbres de l’aura (Darkness)", "type": "resource", "min": 0, "starts": "empty", "default": 0, "color": "#6f42c1", "description": "Score sans maximum : nombre de morts attribuées au personnage, à ajuster selon le MJ." },
+        { "id": "limite_alcool", "label": "Limite d’alcool (catties)", "type": "computed", "formula": "niveau", "description": "Une catty de baijiu par niveau ; au-delà, effectuer un test de Boire." },
+        { "id": "alcool_absorbe", "label": "Alcool absorbé (catties)", "type": "number", "min": 0, "max": 99, "integer": true, "default": 0, "description": "À comparer à la limite d’alcool ; réinitialiser selon le repos et le déroulement de la scène." }
+      ]
+    },
+    {
+      "id": "rappel_regles",
+      "title": "Rappel des jets",
+      "tab": "Principale",
+      "columns": 1,
+      "elements": [
+        {
+          "id": "rappel_jets",
+          "label": "Règles essentielles",
+          "type": "longtext",
+          "wide": true,
+          "default": "**Test de compétence ou d’art martial** : pour un rang ≥ 1, le bouton de la fiche lance `{rang}d10g1` et conserve **le seul dé le plus haut**. Réussite si le résultat est supérieur ou égal à la TN (6 par défaut) ; un 10 est une réussite totale. Plafond souple : 7d10 ; jamais plus de 10d10.\n\n**Rang 0 ou réservoir réduit à 0 par des malus** : utiliser l’action **Test à 0 / malus à 0**, qui lance `2d10l1` et garde le plus bas. Pour un réservoir modifié positif, utiliser **Réservoir manuel**.\n\n**Défenses** : la TN vaut 5 + le rang de défense + les modificateurs. **Initiative** : test opposé de Vitesse. **Alcool** : au-delà de la limite, un test de Boire est requis pour chaque catty supplémentaire."
+        }
+      ]
+    },
+    {
+      "id": "competences_specialisees",
+      "title": "Compétences spécialisées (Specialist Skills)",
+      "tab": "Compétences",
+      "columns": 5,
+      "elements": [
+        { "id": "medecine_alchimie", "label": "Médecine et alchimie", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{medecine_alchimie}d10g1" },
+        { "id": "meditation", "label": "Méditation", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{meditation}d10g1" },
+        { "id": "survie", "label": "Survie", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{survie}d10g1" },
+        { "id": "talent", "label": "Talent artistique", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{talent}d10g1" },
+        { "id": "metier", "label": "Métier / artisanat (Trade)", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{metier}d10g1" }
+      ]
+    },
+    {
+      "id": "competences_non_conventionnelles",
+      "title": "Compétences non conventionnelles (Unorthodox Skills)",
+      "tab": "Compétences",
+      "columns": 5,
+      "elements": [
+        { "id": "deguisement", "label": "Déguisement", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{deguisement}d10g1" },
+        { "id": "boire", "label": "Boire / tenir l’alcool", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{boire}d10g1" },
+        { "id": "jeu_argent", "label": "Jeu d’argent", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{jeu_argent}d10g1" },
+        { "id": "arts_magiques", "label": "Arts magiques", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{arts_magiques}d10g1" },
+        { "id": "larcin", "label": "Vol / discrétion (Theft)", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{larcin}d10g1" }
+      ]
+    },
+    {
+      "id": "competences_mentales",
+      "title": "Compétences mentales (Mental Skills)",
+      "tab": "Compétences",
+      "columns": 5,
+      "elements": [
+        { "id": "commandement", "label": "Commandement", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{commandement}d10g1" },
+        { "id": "detection", "label": "Détection", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{detection}d10g1" },
+        { "id": "empathie", "label": "Empathie", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{empathie}d10g1" },
+        { "id": "persuasion", "label": "Persuasion", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{persuasion}d10g1" },
+        { "id": "raisonnement", "label": "Raisonnement", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{raisonnement}d10g1" }
+      ]
+    },
+    {
+      "id": "competences_physiques",
+      "title": "Compétences physiques (Physical Skills)",
+      "tab": "Compétences",
+      "columns": 5,
+      "elements": [
+        { "id": "athletisme", "label": "Athlétisme", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{athletisme}d10g1" },
+        { "id": "endurance", "label": "Endurance", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{endurance}d10g1" },
+        { "id": "force", "label": "Force (Muscle)", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{force}d10g1" },
+        { "id": "equitation", "label": "Équitation (Ride)", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{equitation}d10g1" },
+        { "id": "vitesse", "label": "Vitesse", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{vitesse}d10g1" }
+      ]
+    },
+    {
+      "id": "competences_connaissances",
+      "title": "Connaissances (Knowledge Skills)",
+      "tab": "Compétences",
+      "columns": 5,
+      "elements": [
+        { "id": "institutions", "label": "Institutions", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{institutions}d10g1" },
+        { "id": "jianghu", "label": "Jianghu", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{jianghu}d10g1" },
+        { "id": "personnes_lieux", "label": "Personnes et lieux", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{personnes_lieux}d10g1" },
+        { "id": "religion", "label": "Religion", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{religion}d10g1" },
+        { "id": "arts_erudits", "label": "Arts et savoirs lettrés", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0, "roll": "{arts_erudits}d10g1" }
+      ]
+    },
+    {
+      "id": "competences_libres",
+      "title": "Spécialisations et compétences libres",
+      "tab": "Compétences",
+      "columns": 1,
+      "elements": [
+        {
+          "id": "competences_libres",
+          "label": "Arts exotiques, talents particuliers ou compétences d’occupation",
+          "type": "table",
+          "maxRows": 30,
+          "roll": { "label": "Test", "expression": "{libre_rang}d10g1" },
+          "columns": [
+            { "id": "libre_nom", "label": "Nom / spécialisation", "type": "text" },
+            { "id": "libre_rang", "label": "Rang", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0 },
+            { "id": "libre_description", "label": "Usage / source", "type": "longtext", "detail": true }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "techniques_signature",
+      "title": "Techniques signatures (Signature Abilities)",
+      "tab": "Techniques",
+      "columns": 1,
+      "elements": [
+        {
+          "id": "techniques",
+          "label": "Techniques signatures",
+          "type": "table",
+          "maxRows": 30,
+          "columns": [
+            { "id": "technique_nom", "label": "Nom", "type": "text" },
+            { "id": "technique_ecole", "label": "École / art martial", "type": "text" },
+            { "id": "technique_mecanique", "label": "Effet et mécanique", "type": "longtext", "detail": true },
+            { "id": "technique_source", "label": "Source / page", "type": "text", "detail": true }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "contres",
+      "title": "Contres (Counters)",
+      "tab": "Techniques",
+      "columns": 1,
+      "elements": [
+        {
+          "id": "contres",
+          "label": "Contres",
+          "type": "table",
+          "maxRows": 20,
+          "columns": [
+            { "id": "contre_nom", "label": "Nom", "type": "text" },
+            { "id": "contre_declencheur", "label": "Déclencheur", "type": "text" },
+            { "id": "contre_description", "label": "Effet et mécanique", "type": "longtext", "detail": true }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "excentricites",
+      "title": "Excentricités et déviation de feu",
+      "tab": "Techniques",
+      "columns": 1,
+      "elements": [
+        {
+          "id": "excentricites",
+          "label": "Excentricités (Eccentricities)",
+          "type": "table",
+          "maxRows": 30,
+          "columns": [
+            { "id": "excentricite_nom", "label": "Nom", "type": "text" },
+            { "id": "excentricite_type", "label": "Type", "type": "select", "options": [
+              { "value": "standard", "label": "Excentricité" },
+              { "value": "profonde", "label": "Excentricité profonde" },
+              { "value": "feu", "label": "Déviation de feu" },
+              { "value": "acupuncture", "label": "Blocage de points d’acupuncture" }
+            ], "default": "standard" },
+            { "id": "excentricite_description", "label": "Effet / description", "type": "longtext", "detail": true }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "armes",
+      "title": "Armes",
+      "tab": "Inventaire",
+      "columns": 1,
+      "elements": [
+        {
+          "id": "armes",
+          "label": "Armes et armes exotiques",
+          "type": "table",
+          "maxRows": 30,
+          "roll": { "label": "Attaque", "expression": "{arme_art}d10g1" },
+          "columns": [
+            { "id": "arme_nom", "label": "Nom", "type": "text" },
+            { "id": "arme_art", "label": "Art martial utilisé", "type": "select", "optionsFrom": "arts_martiaux", "default": "arts_externes" },
+            { "id": "arme_categorie", "label": "Catégorie", "type": "select", "options": [
+              { "value": "melee", "label": "Mêlée" },
+              { "value": "distance", "label": "Distance" },
+              { "value": "rare", "label": "Rare" },
+              { "value": "unique", "label": "Unique" },
+              { "value": "autre", "label": "Autre" }
+            ], "default": "melee" },
+            { "id": "arme_degats", "label": "Dégâts / effets", "type": "text" },
+            { "id": "arme_notes", "label": "Propriétés / source", "type": "longtext", "detail": true }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "equipement",
+      "title": "Équipement et richesse",
+      "tab": "Inventaire",
+      "columns": 1,
+      "elements": [
+        {
+          "id": "equipement",
+          "label": "Équipement",
+          "type": "table",
+          "maxRows": 100,
+          "columns": [
+            { "id": "item_nom", "label": "Objet", "type": "text" },
+            { "id": "item_quantite", "label": "Quantité", "type": "number", "min": 0, "max": 999, "integer": true, "default": 1 },
+            { "id": "item_notes", "label": "Notes", "type": "text", "detail": true }
+          ]
+        },
+        { "id": "richesse", "label": "Richesse / monnaie", "type": "text" },
+        { "id": "proprietes", "label": "Propriétés / titres", "type": "text" }
+      ]
+    },
+    {
+      "id": "ressources_sociales",
+      "title": "Ressources sociales",
+      "tab": "Background",
+      "columns": 1,
+      "elements": [
+        {
+          "id": "ressources_sociales",
+          "label": "Ressources sociales (Social Resources)",
+          "type": "table",
+          "maxRows": 20,
+          "columns": [
+            { "id": "social_nom", "label": "Nom / réseau", "type": "text" },
+            { "id": "social_niveau", "label": "Niveau", "type": "number", "min": 0, "max": 10, "integer": true, "default": 0 },
+            { "id": "social_description", "label": "Description / avantages", "type": "longtext", "detail": true }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "grudges",
+      "title": "Rancunes et vengeances (Grudges)",
+      "tab": "Background",
+      "columns": 1,
+      "elements": [
+        {
+          "id": "grudges",
+          "label": "Rancunes",
+          "type": "table",
+          "maxRows": 20,
+          "columns": [
+            { "id": "grudge_nom", "label": "Personne / groupe", "type": "text" },
+            { "id": "grudge_motif", "label": "Motif", "type": "text" },
+            { "id": "grudge_statut", "label": "Statut", "type": "select", "options": [
+              { "value": "active", "label": "Active" },
+              { "value": "apaisee", "label": "Apaisée" },
+              { "value": "reglee", "label": "Réglée" }
+            ], "default": "active" },
+            { "id": "grudge_notes", "label": "Notes / bonus de vengeance", "type": "longtext", "detail": true }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "relations",
+      "title": "Alliés, rivaux et serviteurs",
+      "tab": "Background",
+      "columns": 1,
+      "elements": [
+        {
+          "id": "relations",
+          "label": "Relations",
+          "type": "table",
+          "maxRows": 50,
+          "columns": [
+            { "id": "relation_nom", "label": "Nom", "type": "text" },
+            { "id": "relation_type", "label": "Type", "type": "select", "options": [
+              { "value": "allie", "label": "Allié" },
+              { "value": "rival", "label": "Rival" },
+              { "value": "serviteur", "label": "Serviteur" },
+              { "value": "contact", "label": "Contact" },
+              { "value": "famille", "label": "Famille" },
+              { "value": "autre", "label": "Autre" }
+            ], "default": "allie" },
+            { "id": "relation_description", "label": "Lien / notes", "type": "longtext", "detail": true }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "background",
+      "title": "Histoire et notes",
+      "tab": "Background",
+      "columns": 1,
+      "elements": [
+        { "id": "histoire", "label": "Histoire / backstory", "type": "longtext", "wide": true },
+        { "id": "personnalite", "label": "Personnalité, croyances et code d’honneur", "type": "longtext", "wide": true },
+        { "id": "langues", "label": "Langues / dialectes", "type": "text" },
+        { "id": "notes", "label": "Notes", "type": "longtext", "wide": true }
+      ]
+    },
+    {
+      "id": "mj",
+      "title": "Maître du jeu",
+      "gmOnly": true,
+      "tab": "Background",
+      "columns": 1,
+      "elements": [
+        { "id": "gm_notes", "label": "Notes du MJ", "type": "longtext", "wide": true },
+        { "id": "gm_secrets", "label": "Secrets et intrigues", "type": "longtext", "wide": true }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "id": "test_rang_zero",
+      "label": "Test à 0 / malus à 0",
+      "description": "Lorsque le réservoir est de 0d10 : lancer 2d10 et conserver le plus bas (2d10l1).",
+      "expression": "2d10l1"
+    },
+    {
+      "id": "test_reservoir_manuel",
+      "label": "Réservoir manuel",
+      "description": "Saisir le nombre total de d10 après bonus/malus (1 à 10), puis conserver le meilleur dé.",
+      "expression": "{des}d10g1",
+      "params": [
+        { "id": "des", "label": "Nombre de d10", "type": "number", "min": 1, "max": 10, "integer": true, "default": 1 }
+      ]
+    }
+  ]
+}

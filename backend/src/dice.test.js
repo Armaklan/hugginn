@@ -155,3 +155,66 @@ test('dés explosifs : notation abrégée et formules invalides refusées', () =
   assert.throws(() => rollDice('e'), /Formule invalide/);
   assert.throws(() => rollDice('1d6e2'), /Formule invalide/);
 });
+
+test('les suffixes g et l conservent les dés demandés sans perdre les résultats bruts', () => {
+  const highest = rollDice('3d10g1', sequence([4, 9, 7]));
+  assert.deepEqual(highest.results, [4, 9, 7]);
+  assert.deepEqual(highest.groups[0].keptResults, [9]);
+  assert.equal(highest.groups[0].operator, 'g');
+  assert.equal(highest.groups[0].operand, 1);
+  assert.equal(highest.groups[0].total, 9);
+  assert.equal(highest.total, 9);
+  assert.equal(highest.formula, '3d10g1');
+
+  const lowest = rollDice('3d10l2', sequence([9, 2, 5]));
+  assert.deepEqual(lowest.results, [9, 2, 5]);
+  assert.deepEqual(lowest.groups[0].keptResults, [2, 5]);
+  assert.equal(lowest.groups[0].operator, 'l');
+  assert.equal(lowest.groups[0].operand, 2);
+  assert.equal(lowest.total, 7);
+
+  const ties = rollDice('4d10g2', sequence([8, 8, 3, 8]));
+  assert.deepEqual(ties.groups[0].keptResults, [8, 8], 'les égalités conservent exactement le nombre demandé');
+  assert.equal(ties.total, 16);
+});
+
+test('les comparaisons comptent les dés avec des seuils stricts', () => {
+  const above = rollDice('3d10>7', sequence([7, 8, 10]));
+  assert.deepEqual(above.results, [7, 8, 10]);
+  assert.deepEqual(above.groups[0].matchedResults, [8, 10], '7 n’est pas supérieur à 7');
+  assert.equal(above.groups[0].operator, '>');
+  assert.equal(above.groups[0].operand, 7);
+  assert.equal(above.total, 2);
+
+  const below = rollDice('3d10<6', sequence([5, 6, 1]));
+  assert.deepEqual(below.groups[0].matchedResults, [5, 1], '6 n’est pas inférieur à 6');
+  assert.equal(below.groups[0].operator, '<');
+  assert.equal(below.groups[0].operand, 6);
+  assert.equal(below.total, 2);
+  assert.equal(rollDice('3d10>7', sequence([1, 2, 3])).total, 0);
+  assert.equal(rollDice('3d10<6', sequence([6, 7, 8])).total, 0);
+});
+
+test('les nouveaux opérateurs se combinent aux groupes, signes et modificateurs', () => {
+  const mixed = rollDice('2d6+3d10g1-1', sequence([4, 5, 2, 9, 7]));
+  assert.equal(mixed.formula, '2d6+3d10g1-1');
+  assert.equal(mixed.total, 17, '4 + 5 + max(2, 9, 7) - 1');
+
+  const subtracted = rollDice('1d20-3d10l2', sequence([10, 9, 2, 5]));
+  assert.equal(subtracted.total, 3, '10 - (2 + 5)');
+
+  const counted = rollDice('3d10>7+2', sequence([8, 7, 9]));
+  assert.equal(counted.total, 4, '2 dés comptés + 2');
+
+  const explosive = rollDice('2d6eg1', sequence([6, 1, 4]));
+  assert.deepEqual(explosive.results, [6, 1, 4]);
+  assert.deepEqual(explosive.groups[0].keptResults, [6]);
+  assert.equal(explosive.total, 6);
+  assert.equal(explosive.formula, '2d6eg1');
+});
+
+test('les opérateurs de conservation et de comptage refusent les paramètres invalides', () => {
+  for (const formula of ['0d10', '0d10g1', '3d10g0', '3d10g4', '3d10l0', '3d10l4', '3d10g', '3d10>', '3d10<', '3d10>>7', '3d10g1e']) {
+    assert.throws(() => rollDice(formula), /Formule invalide/, formula);
+  }
+});

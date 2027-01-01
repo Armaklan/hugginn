@@ -146,15 +146,28 @@ export interface ChatMessage {
   createdAt: string;
 }
 
+export type DiceRollOperator = 'g' | 'l' | '>' | '<';
+
 export interface DiceRollGroup {
   count: number;
   sides: number;
   sign: number;
+  /** Tous les résultats bruts, y compris les dés non conservés et les relances. */
   results: number[];
   /** Dés explosifs (suffixes « e »/« E ») : 'once' = une relance si maximum,
    *  'repeat' = relance tant que le maximum sort. results contient alors plus
    *  de valeurs que count (relances comprises). */
   explosive?: 'once' | 'repeat';
+  /** Opérateur facultatif : g/l conservent des dés, >/< comptent les réussites. */
+  operator?: DiceRollOperator;
+  /** Nombre de dés conservés ou seuil de comparaison. */
+  operand?: number;
+  /** Valeurs conservées pour g/l, dans l’ordre de sélection. */
+  keptResults?: number[];
+  /** Valeurs qui satisfont la comparaison >/<. */
+  matchedResults?: number[];
+  /** Contribution avant sign pour un groupe avec opérateur ; absente sinon et sur les anciens jets. */
+  total?: number;
 }
 
 export interface DiceRoll {

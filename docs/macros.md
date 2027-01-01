@@ -70,7 +70,7 @@ Tous les paramètres sont optionnels. Pour les modales de saisie, **annuler inte
 | Fonction | Description |
 | --- | --- |
 | `api.notify(message, kind)` | Affiche une notification (`'info'` par défaut, `'success'` ou `'error'`). |
-| `api.roll(formule)` | Lance un jet de dés (`'1d20 + 5'`), avec la même animation 3D que le panel Dés. |
+| `api.roll(formule)` | Lance un jet de dés (`'1d20 + 5'`, `'3d10g1'`, `'3d10>7'`…), avec la même animation 3D que le panel Dés. |
 | `api.sendChat(texte)` | Envoie un message dans le chat de la campagne. |
 | `api.log(...args)` | Écrit dans la console du navigateur (préfixe `[Macro]`). |
 

@@ -94,9 +94,19 @@ function rollDetail(roll: DiceRoll): string {
   if (roll.groups?.length) {
     const parts = roll.groups.map((group, index) => {
       const sign = group.sign < 0 ? '− ' : index > 0 ? '+ ' : '';
-      // Suffixe explosif rappelé dans le détail (les relances apparaissent dans les résultats).
-      const suffix = group.explosive === 'once' ? 'e' : group.explosive === 'repeat' ? 'E' : '';
-      return `${sign}${group.count}d${group.sides}${suffix} [${group.results.join(', ')}]`;
+      // Suffixes rappelés dans le détail ; les résultats bruts restent tous visibles.
+      const explosive = group.explosive === 'once' ? 'e' : group.explosive === 'repeat' ? 'E' : '';
+      const operation = group.operator && group.operand !== undefined ? `${group.operator}${group.operand}` : '';
+      const base = `${sign}${group.count}d${group.sides}${explosive}${operation} [${group.results.join(', ')}]`;
+      if (group.operator === 'g' || group.operator === 'l') {
+        const kept = group.keptResults ?? [];
+        return `${base} → ${kept.length === 1 ? 'conservé' : 'conservés'} [${kept.join(', ')}]`;
+      }
+      if (group.operator === '>' || group.operator === '<') {
+        const matched = group.matchedResults ?? [];
+        return `${base} → ${matched.length} réussite${matched.length > 1 ? 's' : ''}${matched.length ? ` [${matched.join(', ')}]` : ''}`;
+      }
+      return base;
     });
     if (roll.modifier) parts.push(`${roll.modifier > 0 ? '+ ' : '− '}${Math.abs(roll.modifier)}`);
     return parts.join(' ');
@@ -164,6 +174,7 @@ function DicePanel({ room, onRoll }: { room: RoomState; onRoll: (formula: string
       <div className="dice-quick-grid">{dice.map((value) => <button key={value} onClick={() => { setFormula(`1d${value}`); onRoll(`1d${value}`); }} className={value === 20 ? 'd20' : ''}><span className={`die-shape die-${value}`}>{value === 20 ? '⬡' : value === 100 ? '⬢' : '◇'}</span><span>d{value}</span></button>)}</div>
       <form className="dice-form" onSubmit={submitRoll}><input value={formula} onChange={(event) => setFormula(event.target.value)} aria-label="Formule de dés" spellCheck={false} /><button type="submit" className="roll-button"><Dices size={16} />Lancer</button></form>
       <div className="dice-form-hint">Ex. <button type="button" onClick={() => setFormula('2d6 + 3')}>2d6 + 3</button> · <button type="button" onClick={() => setFormula('1d20 + 5')}>1d20 + 5</button> · <button type="button" onClick={() => setFormula('1d10 + 1d8')}>1d10 + 1d8</button> · <button type="button" onClick={() => setFormula('1d6e')} title="Dé explosif : sur un maximum, une relance ajoutée">1d6e</button> · <button type="button" onClick={() => setFormula('1d6E')} title="Explosif à répétition : relance tant que le maximum sort">1d6E</button></div>
+      <div className="dice-form-hint">Conservation / comptage : <button type="button" onClick={() => setFormula('3d10g1')} title="Lancer 3d10 et conserver le meilleur dé">3d10g1</button> · <button type="button" onClick={() => setFormula('3d10l2')} title="Lancer 3d10 et conserver les 2 moins bons dés">3d10l2</button> · <button type="button" onClick={() => setFormula('3d10>7')} title="Compter les dés strictement supérieurs à 7">{'3d10>7'}</button> · <button type="button" onClick={() => setFormula('3d10<6')} title="Compter les dés strictement inférieurs à 6">{'3d10<6'}</button></div>
       {lastRoll && !showHistory && <div className="last-roll" key={lastRoll.id}><div className="last-roll-top"><span>DERNIER JET</span><span>{lastRoll.author}</span></div><div className="last-roll-result"><strong>{lastRoll.total}</strong><div><span>{lastRoll.formula}</span><small>{rollDetail(lastRoll)}</small></div><Sparkles size={17} /></div></div>}
       {!showHistory && previousRolls.length > 0 && <div className="roll-history roll-history-recent">{previousRolls.map(renderRollRow)}</div>}
       {showHistory && <div className="roll-history">{recentRolls.slice(0, 12).map(renderRollRow)}{room.rolls.length === 0 && <p className="empty-copy">Aucun jet pour le moment.</p>}</div>}

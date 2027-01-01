@@ -248,6 +248,10 @@ Un élément peut avoir un `roll`, et le template peut déclarer des `actions` g
 
 Les références entre accolades sont résolues au moment du clic, y compris avec les modifications pas encore enregistrées. Avec `dex: 8` et `intu: 10`, le jet d'initiative devient `1d8 + 1d10 + ...`. L'exemple Fabula utilise un élément `computed` (`init_armure`) qui agrège le malus d'initiative de l'armure équipée via `tableSumIf` (voir « Comparaisons, conditions et agrégats de table »). Les boutons d'actions sont affichés **dans l'en-tête de la fiche, à droite de l'avatar et du récapitulatif**, au-dessus des onglets.
 
+Les formules de jets acceptent aussi la **conservation** et le **comptage de dés** : `3d10g1` conserve le meilleur dé, `3d10l2` conserve les 2 moins bons, `3d10>7` compte les dés strictement supérieurs à 7 et `3d10<6` ceux strictement inférieurs à 6. Les suffixes `g`/`l` somment les dés conservés ; `>`/`<` donnent un nombre de réussites. Les résultats bruts restent disponibles dans `results` et `groups[].results` pour le détail et l’animation 3D, tandis que `groups[].keptResults`, `groups[].matchedResults` et `groups[].total` décrivent le calcul. Un réservoir de 0 dé est refusé.
+
+L’exemple [`examples/lames-cruelles-sang-vertueux.json`](../examples/lames-cruelles-sang-vertueux.json) utilise `{rang}d10g1` sur les arts et compétences, un jet d’arme basé sur l’art martial choisi, une action `2d10l1` pour un réservoir RBRB réduit à zéro et une action paramétrée pour saisir un réservoir modifié.
+
 ### Actions paramétrées (modale intermédiaire)
 
 Une action peut déclarer des **`params`** : au clic, une modale demande leur saisie avant de lancer le jet, au lieu de rouler immédiatement. Les paramètres acceptent les types `text`, `number`, `select` et `boolean` (un `select` accepte `options` ou `optionsFrom`, comme les colonnes de table) :
