@@ -10,6 +10,7 @@ import InvitePage from './pages/InvitePage';
 import HugginnApp from './HugginnApp';
 import CharacterPopoutPage from './pages/CharacterPopoutPage';
 import JournalPopoutPage from './pages/JournalPopoutPage';
+import DocumentationPage from './pages/DocumentationPage';
 import RavenMark from './components/RavenMark';
 
 function LoadingScreen() {
@@ -25,6 +26,10 @@ function Root() {
   useEffect(() => {
     if (!inCampaign) applyTheme(DEFAULT_THEME);
   }, [inCampaign]);
+
+  // Documentation publique : elle reste accessible pendant le chargement de
+  // la session et aux visiteurs anonymes.
+  if (route.name === 'docs') return <DocumentationPage slug={route.slug} />;
 
   if (status === 'loading') return <LoadingScreen />;
 

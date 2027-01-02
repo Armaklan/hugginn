@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
-import { AlertCircle, KeyRound, LogIn, User } from 'lucide-react';
+import { AlertCircle, BookOpen, KeyRound, LogIn, User } from 'lucide-react';
 import { useAuth } from '../auth';
 import RavenMark from '../components/RavenMark';
+import DocLink from '../components/DocLink';
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -48,6 +49,7 @@ export default function LoginPage() {
           </button>
         </form>
         <p className="auth-hint">Les comptes sont créés par le Maître du jeu. Le compte administrateur est défini au premier démarrage du serveur.</p>
+        <DocLink to="/docs" newTab className="auth-documentation-link"><BookOpen size={14} />Consulter la documentation</DocLink>
       </div>
     </div>
   );

@@ -2,7 +2,7 @@
  *  des layouts de panels et du volume musical. Les macros s'exécutent dans le
  *  navigateur du MJ et passent par les API de la table, validées par le serveur.
  *  Le code d'une macro est le corps d'une fonction async recevant `api`
- *  (voir docs/macros.md). */
+ *  (voir le guide des macros). */
 
 export interface MacroDefinition {
   id: string;
@@ -62,7 +62,7 @@ export function saveMacros(storage: Pick<Storage, 'setItem'>, userId: string, ma
 }
 
 /** Macros d'exemple semées au premier lancement du panel. Elles supposent les
- *  champs du template Fabula Ultima (examples/fabula-ultima.json) : la ressource
+ *  champs du template Fabula Ultima : la ressource
  *  « fabula » et le nombre « xp ». Elles restent modifiables et supprimables. */
 export function exampleMacros(now = new Date().toISOString()): MacroDefinition[] {
   return [

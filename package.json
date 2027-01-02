@@ -2,6 +2,7 @@
   "name": "hugginn",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Table de jeu de rôle collaborative en temps réel",
   "scripts": {
     "dev": "concurrently -k \"npm run dev --workspace=backend\" \"npm run dev --workspace=frontend\"",

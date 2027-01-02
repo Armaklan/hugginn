@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Loader2, Pencil, Play, Plus, Save, Trash2, X } from 'lucide-react';
 import { exampleMacros, loadMacros, newMacroId, saveMacros, type MacroDefinition } from '../macroStorage';
+import DocLink from './DocLink';
 
 interface MacroPanelProps {
   userId: string;
@@ -18,7 +19,7 @@ interface EditorState {
 }
 
 const DEFAULT_CODE = [
-  '// Corps d\'une fonction async recevant `api` (voir docs/macros.md).',
+  '// Corps d\'une fonction async recevant `api` (voir le guide des macros).',
   '// Exemple :',
   '// const cibles = await api.selectCharacters({ title: \'Cibles\' });',
   '// for (const c of cibles) await api.addResource(c.id, \'fabula\', 1);',
@@ -94,7 +95,7 @@ export default function MacroPanel({ userId, onRun, onNotify }: MacroPanelProps)
           <input id="macro-editor-description" className="macro-editor-input" value={editor.description} placeholder="Ce que fait la macro…" onChange={(event) => setEditor({ ...editor, description: event.target.value })} />
           <label className="field-label" htmlFor="macro-editor-code">CODE JAVASCRIPT — CORPS D’UNE FONCTION ASYNC (api)</label>
           <textarea id="macro-editor-code" className="macro-editor-code" value={editor.code} rows={14} spellCheck={false} onChange={(event) => setEditor({ ...editor, code: event.target.value })} />
-          <p className="macro-hint">L’objet <code>api</code> est documenté dans <code>docs/macros.md</code>. Une chaîne retournée s’affiche en notification. Annuler une modale de saisie interrompt la macro.</p>
+          <p className="macro-hint">L’objet <code>api</code> est documenté dans <DocLink to="/docs/macros" newTab>le guide des macros</DocLink>. Une chaîne retournée s’affiche en notification. Annuler une modale de saisie interrompt la macro.</p>
           <div className="macro-editor-actions">
             <button type="button" className="secondary-button" onClick={() => setEditor(null)}><X size={14} />Annuler</button>
             <button type="button" className="primary-button" onClick={saveEditor}><Save size={14} />Enregistrer</button>
@@ -110,7 +111,7 @@ export default function MacroPanel({ userId, onRun, onNotify }: MacroPanelProps)
         <span>MACROS <b>{macros.length}</b></span>
         <button className="icon-button tiny" title="Nouvelle macro" aria-label="Nouvelle macro" onClick={() => setEditor({ id: null, name: '', description: '', code: DEFAULT_CODE })}><Plus size={14} /></button>
       </div>
-      <p className="macro-hint">Scripts JavaScript exécutés dans la partie avec vos droits MJ. API documentée dans <code>docs/macros.md</code>.</p>
+      <p className="macro-hint">Scripts JavaScript exécutés dans la partie avec vos droits MJ. API documentée dans <DocLink to="/docs/macros" newTab>le guide des macros</DocLink>.</p>
       <div className="macro-list">
         {macros.map((macro) => <div key={macro.id} className="macro-row">
           <div className="macro-row-main">

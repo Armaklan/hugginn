@@ -39,7 +39,7 @@ return `${cibles.length} personnage(s) : +1 point Fabula.`;
 | `api.getCharacters()` | Copie du tableau des personnages de la campagne. |
 | `api.getCharacter(id)` | Copie d'un personnage (`undefined` si absent). |
 
-Les objets retournés sont des **copies** : les modifier ne change pas la table. Pour modifier une fiche, utilisez les fonctions de modification ci-dessous. Les valeurs d'une fiche dynamique sont dans `personnage.values`, indexées par l'identifiant des éléments du template (voir [character-sheets.md](./character-sheets.md)) : un champ `number` est un nombre, une `resource` est un objet `{ current: number }`.
+Les objets retournés sont des **copies** : les modifier ne change pas la table. Pour modifier une fiche, utilisez les fonctions de modification ci-dessous. Les valeurs d'une fiche dynamique sont dans `personnage.values`, indexées par l'identifiant des éléments du template (voir le [guide des feuilles de personnage](./character-sheets.md)) : un champ `number` est un nombre, une `resource` est un objet `{ current: number }`.
 
 ### Modification des fiches
 
@@ -74,7 +74,7 @@ Tous les paramètres sont optionnels. Pour les modales de saisie, **annuler inte
 | `api.sendChat(texte)` | Envoie un message dans le chat de la campagne. |
 | `api.log(...args)` | Écrit dans la console du navigateur (préfixe `[Macro]`). |
 
-`roll` et `sendChat` réutilisent les actions des panels : mêmes permissions, replis HTTP et notifications.
+`roll` et `sendChat` réutilisent les actions des panels : mêmes permissions, replis HTTP et notifications. Les jetons déclaratifs et leurs modificateurs sont décrits dans le [guide des systèmes de dés](./dice-systems.md).
 
 ## Exemples complets
 

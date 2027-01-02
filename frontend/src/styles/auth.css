@@ -18,6 +18,8 @@
 .auth-error button{display:grid;place-items:center;margin-left:auto;padding:2px;color:inherit;background:transparent;border:0}
 .auth-submit{min-height:42px;margin-top:4px;font-size:13px}
 .auth-hint{margin:18px 0 0;color:var(--text-muted);font-size:10px;line-height:1.6;text-align:center}
+.auth-documentation-link{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:14px;color:var(--accent-soft);font-size:11px}
+.auth-documentation-link:hover{color:var(--accent-pale-2)}
 .auth-optional{color:var(--text-muted);font-size:9px;font-style:normal;font-weight:400}
 
 /* --- Choix de campagne --- */

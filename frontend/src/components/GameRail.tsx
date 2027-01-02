@@ -17,6 +17,7 @@ import CardPanel from './CardPanel';
 import CharactersPanel from './CharactersPanel';
 import MusicPanel from './MusicPanel';
 import MacroPanel from './MacroPanel';
+import DocLink from './DocLink';
 
 export type RailPanel = PanelId;
 
@@ -425,6 +426,7 @@ export default function GameRail({ room, user, presence, self, unreadRolls, unre
       </button>)}
       <span className="game-rail-divider" />
       <button className="game-rail-button" title="Rechercher (Ctrl+Espace)" aria-label="Rechercher" onClick={onSearch}><Search size={18} strokeWidth={1.8} /></button>
+      <DocLink to="/docs" newTab className="game-rail-button" title="Documentation" aria-label="Documentation"><BookOpen size={18} strokeWidth={1.8} /></DocLink>
       {onAdmin && <button className="game-rail-button" title="Administration" aria-label="Administration" onClick={onAdmin}><Shield size={18} strokeWidth={1.8} /></button>}
       <button className="game-rail-button" title="Quitter la campagne" aria-label="Quitter la campagne" onClick={onExit}><LogOut size={18} strokeWidth={1.8} /></button>
     </nav>

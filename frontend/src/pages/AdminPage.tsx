@@ -10,6 +10,7 @@ import {
 } from '../api';
 import type { AdminOverview, Campaign, CharacterTemplate, User } from '../types';
 import RavenMark from '../components/RavenMark';
+import DocLink from '../components/DocLink';
 
 type Tab = 'campaigns' | 'users' | 'templates';
 
@@ -459,8 +460,8 @@ function TemplatesTab({ overview, run }: { overview: AdminOverview; run: (action
           {!editingId && <button type="button" className="secondary-button compact" onClick={() => fileRef.current?.click()}><Plus size={15} />Fichier JSON…</button>}
           <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const file = e.target.files?.[0]; if (file) importFile(file); e.target.value = ''; }} />
         </div>
-        <textarea value={jsonText} onChange={(e) => setJsonText(e.target.value)} placeholder={'Collez un template « hugginn.character-sheet » version 1…\nExemple complet : examples/fabula-ultima.json'} rows={editingId ? 20 : 6} />
-        <p className="admin-form-hint">Sections, éléments typés, listes de valeurs, formules et jets sont validés à l'import. Documentation : <code>docs/character-sheets.md</code>.</p>
+        <textarea value={jsonText} onChange={(e) => setJsonText(e.target.value)} placeholder={'Collez un template « hugginn.character-sheet » version 1…\nExemple complet disponible dans le guide des feuilles de personnage'} rows={editingId ? 20 : 6} />
+        <p className="admin-form-hint">Sections, éléments typés, listes de valeurs, formules et jets sont validés à l'import. Documentation : <DocLink to="/docs/character-sheets" newTab>guide des feuilles de personnage</DocLink>.</p>
         {jsonError && <p className="auth-error"><AlertCircle size={15} />{jsonError}</p>}
         <button type="submit" className="primary-button compact" disabled={!jsonText.trim() || loadingTemplate}>
           {editingId ? <><Check size={15} />Enregistrer les modifications</> : <><FileJson size={15} />Importer le template</>}

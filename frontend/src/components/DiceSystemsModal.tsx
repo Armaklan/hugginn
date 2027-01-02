@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Check, Dices, FileJson, Plus, X } from 'lucide-react';
+import { BookOpen, Check, Dices, FileJson, Plus, X } from 'lucide-react';
 import type { DiceSystem } from '../types';
 import { ModalShell } from './ModalShell';
+import DocLink from './DocLink';
 
 interface DiceSystemsModalProps {
   /** Systèmes de la campagne (manuels + contribués par les templates). */
@@ -82,6 +83,7 @@ export default function DiceSystemsModal({ systems, onClose, onSave }: DiceSyste
         Les formules utilisent les rôles des dés et les opérations + - * / %, les comparaisons (== != &lt; &lt;= &gt; &gt;=)
         et les fonctions abs, min, max, floor, ceil, round, clamp, if.
       </p>
+      <p className="admin-form-hint dice-systems-doc-link"><DocLink to="/docs/dice-systems" newTab><BookOpen size={13} />Consulter le guide des systèmes de dés</DocLink></p>
       {contributed.length > 0 && <div className="admin-members-list">
         {contributed.map((system) => (
           <div key={system.id} className="admin-member-row">

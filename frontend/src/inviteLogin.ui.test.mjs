@@ -49,7 +49,7 @@ const apiStubPlugin = {
 const pageStubPlugin = {
   name: 'page-stub',
   setup(build) {
-    build.onResolve({ filter: /(HugginnApp|CampaignSelectPage|AdminPage|CharacterPopoutPage|JournalPopoutPage)$/ }, (args) => ({
+    build.onResolve({ filter: /(HugginnApp|CampaignSelectPage|AdminPage|CharacterPopoutPage|JournalPopoutPage|DocumentationPage)$/ }, (args) => ({
       path: args.path,
       namespace: 'page-stub',
     }));

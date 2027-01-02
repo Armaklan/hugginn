@@ -2,7 +2,7 @@
 
 Hugginn accepte des templates JSON au format **`hugginn.character-sheet`, version 1**. Un template décrit la structure de la fiche ; les valeurs saisies par les joueurs sont stockées séparément dans chaque personnage.
 
-Un exemple complet est disponible dans [`examples/fabula-ultima.json`](../examples/fabula-ultima.json). Il peut être importé depuis **Administration → Templates de personnages → Fichier JSON**.
+Un exemple complet est disponible dans [le template Fabula Ultima](../examples/fabula-ultima.json). Il peut être importé depuis **Administration → Templates de personnages → Fichier JSON**.
 
 ## Principe
 
@@ -250,7 +250,7 @@ Les références entre accolades sont résolues au moment du clic, y compris ave
 
 Les formules de jets acceptent aussi la **conservation** et le **comptage de dés** : `3d10g1` conserve le meilleur dé, `3d10l2` conserve les 2 moins bons, `3d10>7` compte les dés strictement supérieurs à 7 et `3d10<6` ceux strictement inférieurs à 6. Les suffixes `g`/`l` somment les dés conservés ; `>`/`<` donnent un nombre de réussites. Les résultats bruts restent disponibles dans `results` et `groups[].results` pour le détail et l’animation 3D, tandis que `groups[].keptResults`, `groups[].matchedResults` et `groups[].total` décrivent le calcul. Un réservoir de 0 dé est refusé.
 
-L’exemple [`examples/lames-cruelles-sang-vertueux.json`](../examples/lames-cruelles-sang-vertueux.json) utilise `{rang}d10g1` sur les arts et compétences, un jet d’arme basé sur l’art martial choisi, une action `2d10l1` pour un réservoir RBRB réduit à zéro et une action paramétrée pour saisir un réservoir modifié.
+L’exemple [Lames cruelles, sang vertueux](../examples/lames-cruelles-sang-vertueux.json) utilise `{rang}d10g1` sur les arts et compétences, un jet d’arme basé sur l’art martial choisi, une action `2d10l1` pour un réservoir RBRB réduit à zéro et une action paramétrée pour saisir un réservoir modifié.
 
 ### Actions paramétrées (modale intermédiaire)
 
@@ -273,36 +273,11 @@ Une action peut déclarer des **`params`** : au clic, une modale demande leur sa
 
 ## Systèmes de dés déclaratifs (`diceSystems`)
 
-Un template peut déclarer une clé **`diceSystems`** : des systèmes de dés qui **rejoignent automatiquement la campagne** quand le template y est associé (panel Paramètres → « Gérer les templates »), et qui en sont retirés quand l'association est retirée ou que le template est supprimé. Leur mise à jour resynchronise les campagnes concernées. Le MJ peut aussi saisir ses propres systèmes dans le panel Paramètres (« Systèmes de dés ») — en cas de collision d'identifiant, le système manuel puis le premier template associé l'emportent.
+Un template peut déclarer une clé **`diceSystems`** : ses systèmes rejoignent automatiquement la campagne quand le template y est associé, et en sont retirés quand l’association est retirée ou que le template est supprimé. Leur mise à jour resynchronise les campagnes concernées.
 
-Chaque système définit un **jeton** utilisable dans les formules de jets (panel Dés, `/roll`, actions de fiche) :
+Le MJ peut aussi saisir ses propres systèmes dans **Paramètres → Systèmes de dés**. Une déclaration manuelle qui collisionne avec un système fourni par un template est refusée. Lors de la synchronisation des templates, le système manuel est conservé et les contributions dupliquées sont ignorées : le premier template associé conserve l’identifiant.
 
-```json
-"diceSystems": [
-  {
-    "id": "dQin",
-    "label": "Qin — Yin/Yang",
-    "dice": [
-      { "role": "yin",  "count": 1, "sides": 10, "min": 0, "color": "#000000", "label": "Yin" },
-      { "role": "yang", "count": 1, "sides": 10, "min": 0, "color": "#ffffff", "label": "Yang" }
-    ],
-    "result": "abs(yin - yang)",
-    "flags": [
-      { "id": "critique",   "label": "Réussite critique", "when": "(yin == yang) * (yin > 0)" },
-      { "id": "maladresse", "label": "Maladresse",          "when": "(yin == yang) * (yin == 0)" }
-    ]
-  }
-]
-```
-
-- **`id`** : le jeton, `d` suivi d'une lettre puis lettres/chiffres/`_`/`-` (ex. `dQin`). Un « d » suivi d'une lettre ne peut pas être une formule classique : il n'y a jamais d'ambiguïté. Le jeton s'utilise seul ou suivi de **modificateurs signés** (`dQin+2`, `dQin-1`, et les expressions de fiches résolues type `dQin+{attribut}+{bonus}` → `dQin+2+0`), ajoutés au résultat. Un jeton inconnu est refusé avec un message explicite.
-- **`dice[]`** : 1 à 10 groupes de dés. `role` (identifiant unique) nommera le dé dans les formules ; `count` (1 à 10, défaut 1) ; `sides` (2 à 1000) ; **`min`** : `1` (défaut, faces 1..N) ou **`0` (faces 0..N-1 — le 0 vaut 0 et non 10**, ex. les d10 de Qin ; le résultat 0 s'anime sur la face N avec le libellé « 0 ») ; `color` (`#rrggbb`, facultative) colore les dés 3D du groupe ; `label` (facultatif) s'affiche dans le détail du jet.
-- **`result`** : formule donnant le **total** du jet. Les références sont les **rôles** des dés, chacun valant la **somme de ses dés**. Le langage est le parseur arithmétique **sans `eval`** des fiches : `+ - * / %`, parenthèses, comparaisons (`== != < <= > >=`, qui valent 1 ou 0) et fonctions `floor`, `ceil`, `round`, `abs`, `min`, `max`, `clamp`, `if(condition, siVrai, siFaux)`. La **multiplication sert de « et » logique** entre comparaisons (ex. `(yin == yang) * (yin > 0)`).
-- **`flags[]`** (facultatif) : drapeaux affichés dans le détail du jet quand leur formule `when` est **non nulle** — critiques, dominance Yin/Yang, etc. `id` unique, `label` libre.
-
-Les dés du système s'animent en 3D à leurs couleurs, et le jet stocké porte `system` (le jeton), des groupes avec `role`/`label`/`color`/`zeroBased`, et `flags` (drapeaux actifs). Hors système, les formules acceptent aussi un suffixe de **couleur imposée** par groupe : `1d10#000000+1d10#ffffff`.
-
-L'exemple complet est [`examples/qin.json`](../examples/qin.json) : une fiche Qin : Les Royaumes Combattants qui couvre le système — les 5 Aspects (Métal, Eau, Terre, Bois, Feu) avec bouton de jet sur chacun, les caractéristiques dérivées calculées (Corps, Esprit, Équilibre, Résistance, Défense passive), le **Souffle vital** et le **Chi** en ressources dont les maxima reproduisent les tables officielles (le Chi étant en plus multipliable via un champ « Multiplicateur Chi » pour représenter simplement l'influence des talents), les Talents et armes en tables avec jet de ligne (`dQin+{aspect}+{niveau}+{malus}`), les blessures en états à malus cumulables, et le système `dQin` (2d10 Yin noir / Yang blanc à faces 0-9, différence absolue, doubles = réussite critique, double 0 = maladresse) avec une action paramétrée `dQin+{aspect}+{talent}+{modificateur}+{malus}`. Un test dédié (`backend/src/qinTemplate.test.js`) vérifie les tables, le multiplicateur et les jets.
+La syntaxe JSON complète, les limites, les formules et les exemples de jets sont dans le [guide des systèmes de dés](./dice-systems.md). L’exemple de système Qin y est également présenté.
 
 ## États
 

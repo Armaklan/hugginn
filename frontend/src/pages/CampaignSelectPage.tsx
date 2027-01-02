@@ -1,7 +1,8 @@
-import { ChevronRight, Crown, LogOut, Shield, Swords } from 'lucide-react';
+import { BookOpen, ChevronRight, Crown, LogOut, Shield, Swords } from 'lucide-react';
 import { useAuth } from '../auth';
 import { navigate } from '../router';
 import RavenMark from '../components/RavenMark';
+import DocLink from '../components/DocLink';
 
 export default function CampaignSelectPage() {
   const { user, campaigns, logout } = useAuth();
@@ -16,6 +17,7 @@ export default function CampaignSelectPage() {
           </div>
           <div className="campaign-select-user">
             <span>Bonjour, <strong>{user?.displayName}</strong></span>
+            <DocLink to="/docs" newTab className="secondary-button compact"><BookOpen size={14} />Documentation</DocLink>
             {user?.role === 'admin' && <button className="secondary-button compact" onClick={() => navigate('/admin')}><Shield size={15} />Administration</button>}
             <button className="icon-button" title="Se déconnecter" onClick={() => logout()}><LogOut size={17} /></button>
           </div>

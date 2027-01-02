@@ -22,3 +22,4 @@
 /* Corps de la modale « Systèmes de dés » : .modal n'a pas de padding propre,
    chaque modale l'ajoute via son wrapper de contenu. */
 .dice-systems-body{padding:18px 23px 23px}
+.dice-systems-doc-link a{display:inline-flex;align-items:center;gap:5px}

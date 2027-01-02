@@ -29,7 +29,7 @@ export interface MacroApiDeps {
   requestPrompt: (request: MacroPromptRequest) => Promise<unknown>;
 }
 
-/** API exposée au code des macros (documentée dans docs/macros.md). */
+/** API exposée au code des macros (documentée dans le guide des macros). */
 export interface MacroApi {
   /** Utilisateur courant (le MJ qui exécute la macro). */
   readonly user: User;
