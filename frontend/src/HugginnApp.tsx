@@ -19,7 +19,7 @@ import CampaignTemplatesModal from './components/CampaignTemplatesModal';
 import DiceSystemsModal from './components/DiceSystemsModal';
 import ThemeModal from './components/ThemeModal';
 import SceneModal from './components/SceneModal';
-import { activateSceneRequest, apiRequest, assignCharacterFolderRequest, assignCharacterOwnerRequest, assignJournalNoteFolderRequest, assignMusicTrackFolderRequest, createCharacterFolderRequest, createCharacterRequest, createElement, createJournalFolderRequest, createMusicFolderRequest, createSceneRequest, deleteCharacterFolderRequest, deleteCharacterRequest, deleteElementRequest, deleteJournalFolderRequest, deleteMusicFolderRequest, deleteMusicTrackRequest, deleteNoteRequest, deleteSceneRequest, fetchMusicAudioUrl, getAvailableTemplates, getAvailableUsers, getCampaignMembers, getCharacterTemplates, getRoom, patchElementsRequest, renameCharacterFolderRequest, renameJournalFolderRequest, renameMusicFolderRequest, renameMusicTrackRequest, replaceElementsRequest, rollRequest, saveNoteRequest, setMusicPlaybackRequest, setRoomDiceSystems, setRoomMembers, setRoomTemplates, setThemeRequest, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateNoteVisibilityRequest, updateSceneRequest, uploadImageRequest, uploadMusicTrackRequest, type NotePayload } from './api';
+import { activateSceneRequest, apiRequest, assignCharacterFolderRequest, assignCharacterOwnerRequest, assignJournalNoteFolderRequest, assignMusicTrackFolderRequest, createCharacterFolderRequest, createCharacterRequest, createElement, createJournalFolderRequest, createMusicFolderRequest, createSceneRequest, deleteCharacterFolderRequest, deleteCharacterRequest, deleteElementRequest, deleteJournalFolderRequest, deleteMusicFolderRequest, deleteMusicTrackRequest, deleteNoteRequest, deleteSceneRequest, fetchMusicAudioUrl, fileToDataUrl, getAvailableTemplates, getAvailableUsers, getCampaignMembers, getCharacterTemplates, getRoom, importJournalRequest, patchElementsRequest, renameCharacterFolderRequest, renameJournalFolderRequest, renameMusicFolderRequest, renameMusicTrackRequest, replaceElementsRequest, rollRequest, saveNoteRequest, setMusicPlaybackRequest, setRoomDiceSystems, setRoomMembers, setRoomTemplates, setThemeRequest, socketUrl, updateBoardRequest, updateCharacterRequest, updateDiceColorRequest, updateElementRequest, updateNoteVisibilityRequest, updateSceneRequest, uploadImageRequest, uploadMusicTrackRequest, type NotePayload } from './api';
 import type { ScenePayload } from './api';
 import { isValidDiceColor } from './diceColors';
 import { clampVolume, loadMusicVolume, saveMusicVolume } from './musicUtils';
@@ -47,15 +47,6 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
 const makeId = () => typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'local-' + Date.now() + '-' + Math.random().toString(16).slice(2);
 /** Décalage appliqué aux éléments collés (Ctrl+V) par rapport à leur source. */
 const PASTE_OFFSET = 32;
-
-function fileToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error('Impossible de lire ce fichier'));
-    reader.readAsDataURL(file);
-  });
-}
 
 function ToolButton({ icon: Icon, label, active, onClick, disabled = false }: { icon: LucideIcon; label: string; active?: boolean; onClick: () => void; disabled?: boolean }) {
   return <button className={'tool-button ' + (active ? 'active' : '')} title={label} aria-label={label} aria-pressed={active} onClick={onClick} disabled={disabled}><Icon size={17} strokeWidth={1.8} /></button>;
@@ -1257,6 +1248,38 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
       : 'Journal public : visible par toute la campagne.', 'success');
   }, [isGm, roomId, notify]);
 
+  const importJournal = useCallback(async (file: File) => {
+    const isZip = /\.zip$/i.test(file.name);
+    if (!isZip && !/\.(md|markdown)$/i.test(file.name)) {
+      throw new Error('Choisissez un fichier .md, .markdown ou .zip.');
+    }
+    if (isZip && !isGm) throw new Error('L’import ZIP est réservé au MJ, car il crée un dossier de journals.');
+    const payload = isZip
+      ? { name: file.name, dataUrl: await fileToDataUrl(file) }
+      : { name: file.name, content: await file.text() };
+    const result = await importJournalRequest(roomId, payload);
+    // La diffusion WebSocket peut précéder la réponse REST : n'ajouter que
+    // les éléments absents et conserver un état plus récent déjà reçu.
+    setRoom((current) => {
+      if (!current) return current;
+      const notes = [...(current.notes || [])];
+      for (const note of result.notes) {
+        if (!notes.some((entry) => entry.id === note.id)) notes.push(note);
+      }
+      return {
+        ...current,
+        notes,
+        journalFolders: result.folder
+          ? appendFolderIfMissing(current.journalFolders ?? [], result.folder)
+          : current.journalFolders,
+      };
+    });
+    notify(result.folder
+      ? `${result.notes.length} journal${result.notes.length > 1 ? 'aux' : ''} importé${result.notes.length > 1 ? 's' : ''} dans le dossier « ${result.folder.name} » (${result.imageCount} image${result.imageCount > 1 ? 's' : ''}).`
+      : `Journal « ${result.notes[0]?.title || file.name} » importé.`, 'success');
+    return result;
+  }, [isGm, roomId, notify]);
+
   // Création immédiate : l'éditeur collaboratif a besoin de l'identifiant
   // serveur de la note pour ouvrir son canal Yjs.
   const createNote = useCallback(async (): Promise<JournalNote> => {
@@ -1573,7 +1596,7 @@ export default function HugginnApp({ roomId, user, onExit, onAdmin }: { roomId: 
         onManageTemplates={isGm ? openTemplatesManagement : undefined}
         onManageDiceSystems={isGm ? () => setModal('dice-systems') : undefined}
         onManageTheme={isGm ? () => setModal('theme') : undefined}
-        onSaveNote={saveNote} onDeleteNote={deleteNote} onCreateNote={createNote}
+        onSaveNote={saveNote} onDeleteNote={deleteNote} onCreateNote={createNote} onImportJournal={importJournal}
         journalMembers={campaignMembers} onSaveNoteVisibility={saveNoteVisibility}
         characterFolderActions={characterFolderActions} musicFolderActions={musicFolderActions} journalFolderActions={journalFolderActions}
         activeCard={activeCard} cardNote={activeCardNote} onPatchCard={patchCardData} onDeleteCard={(id) => deleteElements([id])}

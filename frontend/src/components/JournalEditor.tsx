@@ -4,7 +4,7 @@ import { Crepe } from '@milkdown/crepe';
 import { collab, collabServiceCtx } from '@milkdown/plugin-collab';
 import * as Y from 'yjs';
 import { createJournalProvider } from '../journalCollab';
-import type { NotePayload } from '../api';
+import { authenticatedFileUrl, fileToDataUrl, uploadImageRequest, type NotePayload } from '../api';
 import JournalPopoutLink from './JournalPopoutLink';
 import '@milkdown/crepe/theme/common/style.css';
 import '@milkdown/crepe/theme/frame-dark.css';
@@ -103,16 +103,37 @@ export default function JournalEditor(props: JournalEditorProps) {
     provider.awareness.setLocalStateField('user', { name: userName, color: userColor });
 
     let disposed = false;
-    let templateApplied = false;
+    let collabReady = false;
+    let collabConnected = false;
+    let initializationFailed = false;
 
-    const applyTemplate = () => {
-      if (disposed || templateApplied || !crepeRef.current) return;
-      templateApplied = true;
-      crepeRef.current.editor.action((ctx) => {
-        // N'amorce le fragment que s'il est vide : le contenu collaboratif
-        // déjà synchronisé reste prioritaire sur le markdown de projection.
-        ctx.get(collabServiceCtx).applyTemplate(initialContent);
-      });
+    const initializeCollab = () => {
+      // Un provider en attente du serveur n'a pas encore synced : ne surtout
+      // pas lier Crepe ni appliquer le template dans cet état.
+      if (disposed || collabConnected || initializationFailed || !collabReady || !provider.synced || !crepeRef.current) return;
+      const crepe = crepeRef.current;
+      try {
+        crepe.editor.action((ctx) => {
+          const service = ctx.get(collabServiceCtx);
+          service.bindDoc(doc).setAwareness(provider.awareness);
+          const meta = doc.getMap('hugginn');
+          // Contenu et marqueur forment un seul update Yjs. Le serveur ne
+          // libère les autres clients qu'après ce commit, même si le Markdown
+          // est vide ; un document déjà rempli n'est jamais écrasé.
+          doc.transact(() => {
+            if (meta.get('markdownInitialized') !== true) {
+              service.applyTemplate(initialContent);
+              meta.set('markdownInitialized', true);
+            }
+          });
+          service.connect();
+        });
+        collabConnected = true;
+      } catch (error) {
+        initializationFailed = true;
+        propsRef.current.onNotify?.(`Impossible d'initialiser le journal : ${error instanceof Error ? error.message : 'erreur inconnue'}`);
+        provider.destroy();
+      }
     };
 
     const onStatus = ({ status: next }: { status: 'connected' | 'disconnected' | 'connecting' }) => {
@@ -120,7 +141,7 @@ export default function JournalEditor(props: JournalEditorProps) {
       setStatus(next === 'connected' ? 'online' : next === 'disconnected' ? 'offline' : 'connecting');
     };
     const onSync = (synced: boolean) => {
-      if (synced) applyTemplate();
+      if (synced) initializeCollab();
     };
     const onClosed = () => {
       if (!disposed) setStatus('offline');
@@ -146,6 +167,20 @@ export default function JournalEditor(props: JournalEditorProps) {
           [Crepe.Feature.Frontmatter]: false,
           [Crepe.Feature.Mdx]: false,
         },
+        featureConfigs: {
+          [Crepe.Feature.ImageBlock]: {
+            // Le Markdown conserve l'URL standard sans jeton ; seul le DOM
+            // reçoit l'URL authentifiée nécessaire à la balise <img>.
+            proxyDomURL: authenticatedFileUrl,
+            // Les images collées/déposées dans un journal suivent aussi le
+            // stockage disque, plutôt qu'une URL blob éphémère.
+            onUpload: async (file: File) => {
+              const dataUrl = await fileToDataUrl(file);
+              const upload = await uploadImageRequest(propsRef.current.roomId, { name: file.name, dataUrl });
+              return upload.url;
+            },
+          },
+        },
       });
       crepeRef.current = crepe;
       crepe.editor.use(collab);
@@ -160,18 +195,17 @@ export default function JournalEditor(props: JournalEditorProps) {
         await crepe.create();
       } catch (error) {
         if (!disposed) propsRef.current.onNotify?.(`Impossible d'ouvrir l'éditeur : ${error instanceof Error ? error.message : 'erreur inconnue'}`);
+        provider.destroy();
         return;
       }
       if (disposed) {
         await crepe.destroy().catch(() => undefined);
         return;
       }
-      crepe.editor.action((ctx) => {
-        const service = ctx.get(collabServiceCtx);
-        service.bindDoc(doc).setAwareness(provider.awareness).connect();
-      });
-      // Le provider a pu synchroniser pendant la création de l'éditeur.
-      if (provider.synced) applyTemplate();
+      // create() a terminé le bind du contexte Milkdown ; le provider a pu
+      // synchroniser pendant cette création, d'où cet appel explicite.
+      collabReady = true;
+      initializeCollab();
     };
     void setup();
 

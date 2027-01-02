@@ -4,7 +4,8 @@ import { getStoredToken } from './api';
 
 /**
  * Canal Yjs des journals : même origine que le WebSocket de campagne,
- * chemin `/yjs`. Le provider se connecte à `/yjs/<noteId>?room=…&token=…`.
+ * chemin `/yjs`. Le provider se connecte à `/yjs/<noteId>?room=…&token=…`
+ * avec `hugginnInit=1` pour participer à l'initialisation unique du Markdown.
  */
 export function journalYjsServerUrl(): string {
   const configured = import.meta.env.VITE_WS_URL as string | undefined;
@@ -21,6 +22,6 @@ export function journalYjsServerUrl(): string {
 export function createJournalProvider(roomId: string, noteId: string, doc: Y.Doc): WebsocketProvider {
   const token = getStoredToken();
   return new WebsocketProvider(journalYjsServerUrl(), noteId, doc, {
-    params: { room: roomId, ...(token ? { token } : {}) },
+    params: { room: roomId, hugginnInit: '1', ...(token ? { token } : {}) },
   });
 }

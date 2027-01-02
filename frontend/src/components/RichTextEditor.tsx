@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Crepe } from '@milkdown/crepe';
 import { listenerConfigCtx } from '@milkdown/plugin-listener';
+import { authenticatedFileUrl } from '../api';
 import '@milkdown/crepe/theme/common/style.css';
 import '@milkdown/crepe/theme/frame-dark.css';
 
@@ -44,6 +45,7 @@ export default function RichTextEditor(props: RichTextEditorProps) {
       },
       featureConfigs: {
         [Crepe.Feature.Placeholder]: { text: propsRef.current.placeholder || '', mode: 'doc' },
+        [Crepe.Feature.ImageBlock]: { proxyDomURL: authenticatedFileUrl },
       },
     });
     crepeRef.current = crepe;

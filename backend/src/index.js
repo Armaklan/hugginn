@@ -16,9 +16,10 @@ import { canAccessNote, canAccessScene, canManageScene, getScene, httpError, mus
 import { rollFormula } from './dice.js';
 import { DEFAULT_ROOM_ID, createSeedRoom } from './seed.js';
 import { bootstrapAdmin, registerCampaign, listCampaigns, flushAuth, userCanAccessCampaign, ensureCampaignForAccess, ensureUserCampaignMembership, isCampaignGm, isValidDiceColor, setUserDiceColor, getCampaign, getCampaignTemplate, getCampaignMember, listCampaignMembers, listTemplates, findTemplate, listUsers, setCampaignMembers, setCampaignTemplates, setCampaignListener, generateCampaignInvite, revokeCampaignInvite, getCampaignInvite, resolveInviteToken, redeemCampaignInvite, createUser, createSession, authenticate } from './auth.js';
-import { authRouter, adminRouter, requireCampaignAccess, requireAuth, userFromToken } from './authRoutes.js';
+import { authRouter, adminRouter, requireCampaignAccess, requireAuth, userFromToken, extractToken } from './authRoutes.js';
 import { handleJournalYjsUpgrade, destroyJournalDoc, flushJournalCollab, revokeUnauthorizedJournalClients } from './journalCollab.js';
 import { saveRoomUpload, getRoomUpload } from './uploads.js';
+import { importJournal } from './journalImport.js';
 
 const app = express();
 const server = http.createServer(app);
@@ -684,6 +685,37 @@ app.patch('/api/rooms/:roomId/characters/:characterId/folder', (req, res, next) 
     res.json(result);
   } catch (error) { next(error); }
 });
+// --- Import de journals Markdown / ZIP -------------------------------------
+// Un Markdown crée un journal public. Une archive crée un dossier et un
+// journal par Markdown ; les images qu'elle contient sont uploadées sur disque
+// et leurs références relatives sont réécrites avant la mutation atomique.
+app.post('/api/rooms/:roomId/notes/import', async (req, res, next) => {
+  try {
+    const room = roomId(req);
+    const isGm = requestIsGm(req);
+    const result = await importJournal(room, req.body || {}, {
+      dataDir: DATA_DIR,
+      author: req.user?.displayName || cleanText(req.body?.author, 60) || 'Aventurier',
+      isGm,
+      // La décompression est asynchrone : recharger la session et les droits
+      // avant toute écriture, au cas où le MJ ou l'appartenance aurait changé.
+      reauthorize: () => {
+        if (req.apiKeyAccess) return false;
+        const currentUser = userFromToken(extractToken(req));
+        if (!currentUser || !userCanAccessCampaign(currentUser, room)) {
+          throw httpError(403, 'Vous n’avez pas accès à cette campagne');
+        }
+        return isCampaignGm(currentUser, room);
+      },
+    });
+    broadcastCampaignState(room);
+    res.status(201).json({
+      ...result,
+      notes: result.notes.map((note) => projectNote(note, isGm)),
+    });
+  } catch (error) { next(error); }
+});
+
 app.post('/api/rooms/:roomId/notes', (req, res, next) => {
   try {
     const room = roomId(req);
@@ -903,6 +935,7 @@ app.get('/api/openapi.json', (req, res) => res.json({
     '/api/rooms/{roomId}/music-folders': { post: { summary: 'Créer un dossier de musiques { name } (MJ)', responses: { 201: { description: 'Dossier créé' } } } },
     '/api/rooms/{roomId}/music-folders/{folderId}': { patch: { summary: 'Renommer un dossier de musiques { name } (MJ)', responses: { 200: { description: 'Dossier renommé' } } }, delete: { summary: 'Supprimer un dossier de musiques — ses pistes redeviennent « sans dossier » (MJ)', responses: { 200: { description: 'Dossier supprimé' } } } },
     '/api/rooms/{roomId}/music/{trackId}/folder': { patch: { summary: 'Ranger une piste dans un dossier { folderId } ou la retirer de tout dossier { folderId: null } (MJ)', responses: { 200: { description: 'Rangement mis à jour' } } } },
+    '/api/rooms/{roomId}/notes/import': { post: { summary: 'Importer un journal Markdown { name, content } ou une archive ZIP { name, dataUrl } — le ZIP (MJ) crée un dossier, un journal par Markdown et uploade les images en réécrivant leurs références', responses: { 201: { description: 'Journals importés, dossier éventuel et nombre d’images' }, 400: { description: 'Fichier ou archive invalide' }, 403: { description: 'Import ZIP réservé au MJ' } } } },
     '/api/rooms/{roomId}/notes': { post: { summary: 'Créer un bloc-note collaboratif du journal (visibility « public »/« private » et allowedUserIds : MJ uniquement)', responses: { 201: { description: 'Note créée' } } } },
     '/api/rooms/{roomId}/notes/{noteId}': { patch: { summary: 'Modifier un bloc-note du journal (titre, contenu ; visibilité et joueurs autorisés : MJ) — 404 si le journal privé n’est pas accessible', responses: { 200: { description: 'Note modifiée' } } }, delete: { summary: 'Supprimer un bloc-note du journal — 404 si le journal privé n’est pas accessible', responses: { 200: { description: 'Note supprimée' } } } },
     '/api/rooms/{roomId}/notes/{noteId}/folder': { patch: { summary: 'Ranger un bloc-note dans un dossier de journal { folderId } ou le retirer de tout dossier { folderId: null } (MJ) — refusé pour les notes de cartes', responses: { 200: { description: 'Rangement mis à jour' } } } },
@@ -957,7 +990,12 @@ server.on('upgrade', (request, socket, head) => {
       socket.destroy();
       return;
     }
-    handleJournalYjsUpgrade(request, socket, head, { roomId: room, noteId, access: { user, fullAccess: apiKeyOk, isGm } });
+    handleJournalYjsUpgrade(request, socket, head, {
+      roomId: room,
+      noteId,
+      access: { user, fullAccess: apiKeyOk, isGm },
+      templateAware: url.searchParams.get('hugginnInit') === '1',
+    });
     return;
   }
 

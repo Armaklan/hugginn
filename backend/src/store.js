@@ -825,6 +825,59 @@ export function upsertNote(roomId, payload = {}, author = 'Aventurier', { user =
   });
 }
 
+/**
+ * Importe plusieurs journals en une seule mutation. Pour une archive, le
+ * dossier et toutes ses notes sont créés ensemble : une erreur ne laisse ni
+ * dossier vide ni import partiel dans la salle. La création d'un dossier reste
+ * réservée au MJ, comme les autres dossiers de campagne.
+ */
+export function importJournalNotes(roomId, { folderName = null, notes = [] } = {}, { author = 'Aventurier', isGm = false } = {}) {
+  const hasFolder = folderName !== null && folderName !== undefined;
+  if (hasFolder && !isGm) throw httpError(403, 'Réservé au Maître du jeu de la campagne');
+  if (!Array.isArray(notes) || notes.length === 0) throw httpError(400, 'Aucun journal Markdown à importer');
+  const cleanedNotes = notes.map((entry) => {
+    const title = String(entry?.title || '').trim().slice(0, 120);
+    const content = String(entry?.content || '');
+    if (content.length > 100000) throw httpError(400, 'Un journal Markdown ne peut pas dépasser 100 000 caractères');
+    if (!title && !content.trim()) throw httpError(400, 'La note ne peut pas être vide');
+    return {
+      title: title || 'Sans titre',
+      content,
+      author: String(entry?.author || author).trim().slice(0, 60) || 'Aventurier',
+    };
+  });
+  const cleanedFolderName = hasFolder ? cleanFolderName(folderName) : null;
+  return mutateRoom(roomId, (state) => {
+    // normalizeFolders conserve au maximum 100 dossiers : refuser ici évite
+    // de créer un 101e dossier qui disparaîtrait à la prochaine relecture.
+    if (cleanedFolderName && state.journalFolders.length >= 100) {
+      throw httpError(400, 'La campagne a atteint la limite de 100 dossiers de journal');
+    }
+    const now = new Date().toISOString();
+    const created = cleanedNotes.map((entry) => ({
+      id: crypto.randomUUID(),
+      ...entry,
+      visibility: 'public',
+      allowedUserIds: [],
+      createdAt: now,
+      updatedAt: now,
+    }));
+    state.notes = [...state.notes, ...created];
+    let folder = null;
+    if (cleanedFolderName) {
+      folder = {
+        id: crypto.randomUUID(),
+        name: cleanedFolderName,
+        itemIds: created.map((note) => note.id),
+        createdAt: now,
+        updatedAt: now,
+      };
+      state.journalFolders = [...state.journalFolders, folder];
+    }
+    return { notes: clone(created), folder: clone(folder) };
+  });
+}
+
 export function deleteNote(roomId, noteId, { user = null, isGm = false, fullAccess = false } = {}) {
   return mutateRoom(roomId, (state) => {
     const note = state.notes.find((entry) => entry.id === noteId);
@@ -1052,6 +1105,9 @@ function createFolder(roomId, kind, name, { isGm = false } = {}) {
   const cleaned = cleanFolderName(name);
   return mutateRoom(roomId, (state) => {
     const key = folderCollection(state, kind);
+    if (state[key].length >= 100) {
+      throw httpError(400, 'La campagne a atteint la limite de 100 dossiers');
+    }
     const now = new Date().toISOString();
     const folder = { id: crypto.randomUUID(), name: cleaned, itemIds: [], createdAt: now, updatedAt: now };
     state[key] = [...state[key], folder];

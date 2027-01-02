@@ -28,7 +28,7 @@ const FILE_NAME_PATTERN = /^[a-z0-9-]{1,64}\.(png|jpg|webp|gif|svg)$/;
 const INVALID_FORMAT_MESSAGE = 'Format image invalide : PNG, JPEG, WebP, GIF ou SVG attendu';
 
 export function isImageDataUrl(value) {
-  return typeof value === 'string' && value.startsWith('data:image/');
+  return typeof value === 'string' && /^data:image\//i.test(value);
 }
 
 /** Valide une data URL image et retourne son type MIME et son contenu binaire. */
@@ -59,17 +59,34 @@ function writeUpload(dataDir, roomId, buffer, mimeType) {
   return fileName;
 }
 
-/** Enregistre une image sur disque et retourne métadonnées et URL standard. */
-export function saveRoomUpload(dataDir, roomId, payload = {}) {
-  const { mimeType, buffer } = parseImageDataUrl(payload.dataUrl);
-  const fileName = writeUpload(dataDir, roomId, buffer, mimeType);
+/** Type MIME déduit de l'extension d'un fichier image importé. */
+export function imageMimeTypeForFileName(fileName) {
+  const extension = String(fileName || '').split('.').pop()?.toLowerCase();
+  if (extension === 'jpeg') return 'image/jpeg';
+  return Object.entries(IMAGE_EXTENSIONS).find(([, ext]) => ext === extension)?.[0] || null;
+}
+
+/** Enregistre un binaire image déjà décodé (notamment depuis une archive ZIP). */
+export function saveRoomUploadBuffer(dataDir, roomId, buffer, mimeType, name = 'Image') {
+  const normalizedMime = String(mimeType || '').toLowerCase();
+  if (!IMAGE_EXTENSIONS[normalizedMime]) throw httpError(400, INVALID_FORMAT_MESSAGE);
+  const binary = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || []);
+  if (!binary.length) throw httpError(400, 'Image vide');
+  if (binary.length > UPLOAD_MAX_SIZE) throw httpError(400, 'Image invalide : 10 Mo maximum attendus');
+  const fileName = writeUpload(dataDir, roomId, binary, normalizedMime);
   return {
     id: fileName.replace(/\.[^.]+$/, ''),
     url: `/api/rooms/${roomId}/uploads/${fileName}`,
-    name: String(payload.name || '').trim().slice(0, 120) || 'Image',
-    mimeType,
-    size: buffer.length,
+    name: String(name || '').trim().slice(0, 120) || 'Image',
+    mimeType: normalizedMime,
+    size: binary.length,
   };
+}
+
+/** Enregistre une image sur disque et retourne métadonnées et URL standard. */
+export function saveRoomUpload(dataDir, roomId, payload = {}) {
+  const { mimeType, buffer } = parseImageDataUrl(payload.dataUrl);
+  return saveRoomUploadBuffer(dataDir, roomId, buffer, mimeType, payload.name);
 }
 
 /** Résout un fichier d'upload pour la route GET (nom strict, fichier existant). */
@@ -80,6 +97,12 @@ export function getRoomUpload(dataDir, roomId, fileName) {
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) throw httpError(404, 'Image introuvable');
   const extension = name.split('.').pop();
   return { filePath, mimeType: EXTENSION_MIME[extension] || 'application/octet-stream' };
+}
+
+/** Supprime un fichier nouvellement écrit lors d'un import annulé. */
+export function deleteRoomUpload(dataDir, roomId, fileName) {
+  const { filePath } = getRoomUpload(dataDir, roomId, fileName);
+  fs.rmSync(filePath, { force: true });
 }
 
 /**

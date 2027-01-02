@@ -22,6 +22,11 @@
 .journal-editor-root .milkdown .ProseMirror blockquote{border-left-color:var(--accent-muted);color:var(--text-copy-dim)}
 .journal-editor-root .milkdown .ProseMirror code{background:var(--editor-surface-low);color:var(--accent-pale-2)}
 .journal-editor-root .milkdown .ProseMirror hr{border-color:var(--line-strong)}
+.journal-editor-root .milkdown .ProseMirror img{max-width:100%;object-fit:contain}
+
+/* Import de journals : le bouton reste compact dans la barre d'actions. */
+.journal-import-button{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:0 0 auto;width:auto;margin:0}
+.journal-import-hint{margin:-3px 0 10px;color:var(--text-ghost);font-size:10px;line-height:1.45}
 
 /* Curseurs et sélections des autres éditeurs (y-prosemirror). */
 .ProseMirror-yjs-cursor{position:relative;word-break:normal;pointer-events:none;border-left:2px solid;margin-right:-1px;margin-left:-1px}

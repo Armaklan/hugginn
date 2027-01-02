@@ -14,14 +14,29 @@ import { getNote, setNoteYjsState } from './store.js';
  * L'état du document est persisté dans la note (`yjsState`, base64) au fil
  * de l'eau ; le markdown de la note reste une projection alimentée par les
  * clients (aperçu de liste, API REST).
+ *
+ * Les clients qui annoncent `hugginnInit=1` utilisent aussi le marqueur
+ * `hugginn.markdownInitialized`. Pour une note sans état initial, un seul de
+ * ces clients reçoit d'abord la synchronisation et écrit contenu + marqueur
+ * dans une transaction. Les autres attendent ce commit, ce qui évite une
+ * double application du Markdown. Les clients historiques sans ce paramètre
+ * conservent le protocole y-websocket habituel lorsqu'ils sont seuls, mais sont
+ * mis en attente pendant l'initialisation d'un client `hugginnInit` : leurs
+ * fragments ne peuvent jamais prouver ni libérer cette initialisation à leur place.
  */
 
 const messageSync = 0;
 const messageAwareness = 1;
+const TEMPLATE_MAP = 'hugginn';
+const TEMPLATE_KEY = 'markdownInitialized';
 const PERSIST_DEBOUNCE_MS = 1500;
+const parsedInitLease = Number(process.env.HUGGINN_YJS_INIT_LEASE_MS);
+const INITIALIZATION_LEASE_MS = Number.isFinite(parsedInitLease) && parsedInitLease > 0
+  ? parsedInitLease
+  : 30000;
 
 const yjsWss = new WebSocketServer({ noServer: true });
-/** `${roomId}/${noteId}` -> { roomId, noteId, doc, awareness, clients, saveTimer } */
+/** `${roomId}/${noteId}` -> document, présence, clients et timers de persistance/initialisation. */
 const docs = new Map();
 
 function send(ws, message) {
@@ -51,6 +66,102 @@ function schedulePersist(key, entry) {
   entry.saveTimer.unref?.();
 }
 
+function sendInitialState(ws, entry, catchUp = false) {
+  if (catchUp) {
+    // Son SyncStep1 initial a été ignoré pendant l'attente : lui envoyer
+    // d'abord l'état complet pour qu'il puisse confirmer `synced`, puis
+    // ouvrir la synchronisation bidirectionnelle habituelle.
+    const catchUpEncoder = encoding.createEncoder();
+    encoding.writeVarUint(catchUpEncoder, messageSync);
+    syncProtocol.writeSyncStep2(catchUpEncoder, entry.doc);
+    send(ws, encoding.toUint8Array(catchUpEncoder));
+  }
+  // Sync step 1 : le client répondra en step 2 avec ce qui lui manque.
+  const encoder = encoding.createEncoder();
+  encoding.writeVarUint(encoder, messageSync);
+  syncProtocol.writeSyncStep1(encoder, entry.doc);
+  send(ws, encoding.toUint8Array(encoder));
+  // États de présence (curseurs distants) déjà connus.
+  const states = entry.awareness.getStates();
+  if (states.size > 0) {
+    const awarenessEncoder = encoding.createEncoder();
+    encoding.writeVarUint(awarenessEncoder, messageAwareness);
+    encoding.writeVarUint8Array(awarenessEncoder, awarenessProtocol.encodeAwarenessUpdate(entry.awareness, [...states.keys()]));
+    send(ws, encoding.toUint8Array(awarenessEncoder));
+  }
+}
+
+function clearInitializationLease(entry) {
+  if (entry.initializationTimer) clearTimeout(entry.initializationTimer);
+  entry.initializationTimer = null;
+}
+
+/** Évite qu'un initialisateur connecté mais inactif bloque tous les autres. */
+function armInitializationLease(key, entry) {
+  clearInitializationLease(entry);
+  entry.initializationTimer = setTimeout(() => {
+    entry.initializationTimer = null;
+    if (entry.destroyed || entry.initialized || !entry.initializer) return;
+    const stale = entry.initializer;
+    entry.initializer = null;
+    stale.yjsRevoked = true;
+    stale.yjsWaiting = true;
+    entry.waiting.delete(stale);
+    // 4409 est un code applicatif permanent : l'ancien provider ne reconstruit
+    // pas une boucle de connexion qui reprendrait le verrou.
+    try { stale.close(4409, 'Initialisation du journal expirée'); } catch { /* déjà fermée */ }
+    promoteNext(key, entry);
+  }, INITIALIZATION_LEASE_MS);
+  entry.initializationTimer.unref?.();
+}
+
+/** Gèle les anciens clients pendant le commit d'un client hugginnInit. */
+function fenceLegacyClients(entry) {
+  for (const client of entry.clients.keys()) {
+    if (client.yjsTemplateAware || client.yjsWaiting || client.yjsRevoked) continue;
+    client.yjsWaiting = true;
+    entry.waiting.add(client);
+  }
+}
+
+/** Libère les clients qui attendaient le premier commit d'initialisation. */
+function releaseWaiting(key, entry) {
+  if (entry.destroyed) return;
+  clearInitializationLease(entry);
+  entry.initialized = true;
+  entry.initializer = null;
+  for (const client of [...entry.waiting]) {
+    entry.waiting.delete(client);
+    if (client.yjsRevoked) continue;
+    client.yjsWaiting = false;
+    sendInitialState(client, entry, true);
+  }
+}
+
+/** Promeut le client hugginnInit suivant si l'initialisateur part avant son commit. */
+function promoteNext(key, entry) {
+  if (entry.destroyed || entry.initialized || entry.initializer) return;
+  for (const client of [...entry.waiting]) {
+    if (!client.yjsTemplateAware || client.yjsRevoked) continue;
+    entry.waiting.delete(client);
+    client.yjsWaiting = false;
+    entry.initializer = client;
+    armInitializationLease(key, entry);
+    sendInitialState(client, entry, true);
+    return;
+  }
+  // Sans successeur `hugginnInit`, les anciens clients reprennent leur mode historique.
+  // Ils restent néanmoins incapables de libérer de futurs clients `hugginnInit` sans
+  // marqueur : une nouvelle initialisation les figera à nouveau.
+  for (const client of [...entry.waiting]) {
+    if (client.yjsTemplateAware) continue;
+    entry.waiting.delete(client);
+    if (client.yjsRevoked) continue;
+    client.yjsWaiting = false;
+    sendInitialState(client, entry, true);
+  }
+}
+
 function getEntry(roomId, noteId) {
   const key = `${roomId}/${noteId}`;
   const existing = docs.get(key);
@@ -67,7 +178,21 @@ function getEntry(roomId, noteId) {
     }
   }
   const awareness = new awarenessProtocol.Awareness(doc);
-  const entry = { roomId, noteId, doc, awareness, clients: new Map(), saveTimer: null };
+  const entry = {
+    roomId,
+    noteId,
+    doc,
+    awareness,
+    clients: new Map(),
+    saveTimer: null,
+    initializationTimer: null,
+    // Seul le marqueur prouve une initialisation terminée : un fragment peut
+    // contenir un paragraphe vide tout en ayant length > 0.
+    initialized: doc.getMap(TEMPLATE_MAP).get(TEMPLATE_KEY) === true,
+    initializer: null,
+    waiting: new Set(),
+    destroyed: false,
+  };
 
   doc.on('update', (update, origin) => {
     const encoder = encoding.createEncoder();
@@ -75,9 +200,25 @@ function getEntry(roomId, noteId) {
     syncProtocol.writeUpdate(encoder, update);
     const message = encoding.toUint8Array(encoder);
     for (const client of entry.clients.keys()) {
-      if (client !== origin) send(client, message);
+      // Un client en attente ne reçoit ni update ni sync avant sa libération.
+      if (client !== origin && !client.yjsWaiting) send(client, message);
     }
-    schedulePersist(key, entry);
+    // Seul le marqueur prouve la fin de l'initialisation. Un fragment historique,
+    // même non vide ou réduit à un paragraphe vide, ne libère jamais les
+    // clients `hugginnInit` et ne peut pas concurrencer leur application du template.
+    const initializedNow = !entry.initialized
+      && entry.doc.getMap(TEMPLATE_MAP).get(TEMPLATE_KEY) === true;
+    if (initializedNow) {
+      // Le marqueur et le contenu sont déjà dans le même update Yjs. On
+      // persiste ce commit avant de laisser les clients en attente le lire.
+      entry.initialized = true;
+      clearInitializationLease(entry);
+      entry.initializer = null;
+      persistEntry(key, entry);
+      releaseWaiting(key, entry);
+    } else {
+      schedulePersist(key, entry);
+    }
   });
 
   awareness.on('update', ({ added, updated, removed }, origin) => {
@@ -94,7 +235,7 @@ function getEntry(roomId, noteId) {
     encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(awareness, changed));
     const message = encoding.toUint8Array(encoder);
     for (const client of entry.clients.keys()) {
-      if (client !== origin) send(client, message);
+      if (client !== origin && !client.yjsWaiting) send(client, message);
     }
   });
 
@@ -103,11 +244,14 @@ function getEntry(roomId, noteId) {
 }
 
 yjsWss.on('connection', (ws, request) => {
-  const { roomId, noteId, access } = request.yjsContext || {};
+  const { roomId, noteId, access, templateAware = false } = request.yjsContext || {};
   const key = `${roomId}/${noteId}`;
   // Identité de la connexion, pour pouvoir révoquer l'accès si la visibilité
   // du journal change pendant l'édition (voir revokeUnauthorizedJournalClients).
   ws.yjsAccess = access || {};
+  ws.yjsTemplateAware = templateAware === true;
+  ws.yjsWaiting = false;
+  ws.yjsRevoked = false;
   let entry;
   try {
     entry = getEntry(roomId, noteId);
@@ -117,20 +261,25 @@ yjsWss.on('connection', (ws, request) => {
   }
   entry.clients.set(ws, new Set());
 
-  // Sync step 1 : le client répondra en step 2 avec ce qui lui manque.
-  {
-    const encoder = encoding.createEncoder();
-    encoding.writeVarUint(encoder, messageSync);
-    syncProtocol.writeSyncStep1(encoder, entry.doc);
-    send(ws, encoding.toUint8Array(encoder));
-  }
-  // États de présence (curseurs distants) déjà connus.
-  const states = entry.awareness.getStates();
-  if (states.size > 0) {
-    const encoder = encoding.createEncoder();
-    encoding.writeVarUint(encoder, messageAwareness);
-    encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(entry.awareness, [...states.keys()]));
-    send(ws, encoding.toUint8Array(encoder));
+  if (!entry.initialized && !entry.initializer) promoteNext(key, entry);
+  if (!entry.initialized && entry.initializer) {
+    // Ni un second client `hugginnInit` ni un client historique ne recoit de
+    // sync step 1 pendant le commit : son éditeur n'appliquera donc pas le template.
+    ws.yjsWaiting = true;
+    entry.waiting.add(ws);
+  } else if (!entry.initialized && ws.yjsTemplateAware) {
+    entry.initializer = ws;
+    armInitializationLease(key, entry);
+    // Un client historique déjà connecté a pu recevoir l'état initial. On fige
+    // ses prochaines sync jusqu'au marqueur pour éviter toute écriture concurrente.
+    fenceLegacyClients(entry);
+    sendInitialState(ws, entry);
+  } else if (!entry.initialized && entry.waiting.size > 0) {
+    ws.yjsWaiting = true;
+    entry.waiting.add(ws);
+  } else {
+    // Mode historique uniquement : aucun client `hugginnInit` n'est en cours.
+    sendInitialState(ws, entry);
   }
 
   ws.on('message', (raw) => {
@@ -142,6 +291,9 @@ yjsWss.on('connection', (ws, request) => {
     } catch {
       return;
     }
+    // Les messages de synchronisation d'un client en attente sont ignorés
+    // jusqu'à sa promotion/libération ; sa présence peut rester active.
+    if (entry.destroyed || ws.yjsRevoked || (ws.yjsWaiting && messageType === messageSync)) return;
     try {
       switch (messageType) {
         case messageSync: {
@@ -163,10 +315,19 @@ yjsWss.on('connection', (ws, request) => {
   });
 
   ws.on('close', () => {
+    if (entry.destroyed) return;
     const controlled = entry.clients.get(ws) || new Set();
+    const wasInitializer = entry.initializer === ws;
+    entry.waiting.delete(ws);
     entry.clients.delete(ws);
     awarenessProtocol.removeAwarenessStates(entry.awareness, [...controlled], null);
+    if (wasInitializer && !entry.initialized) {
+      clearInitializationLease(entry);
+      entry.initializer = null;
+      promoteNext(key, entry);
+    }
     if (entry.clients.size === 0) {
+      clearInitializationLease(entry);
       // Plus personne n'édite : on persiste tout de suite et on libère le
       // document ; la prochaine connexion le recharge depuis la note.
       persistEntry(key, entry);
@@ -178,8 +339,8 @@ yjsWss.on('connection', (ws, request) => {
 });
 
 /** Point d'entrée appelé par le serveur HTTP après authentification. */
-export function handleJournalYjsUpgrade(request, socket, head, { roomId, noteId, access }) {
-  request.yjsContext = { roomId, noteId, access };
+export function handleJournalYjsUpgrade(request, socket, head, { roomId, noteId, access, templateAware = false }) {
+  request.yjsContext = { roomId, noteId, access, templateAware };
   yjsWss.handleUpgrade(request, socket, head, (ws) => {
     yjsWss.emit('connection', ws, request);
   });
@@ -197,6 +358,7 @@ export function revokeUnauthorizedJournalClients(roomId, noteId, canAccess) {
   if (!entry) return;
   for (const client of entry.clients.keys()) {
     if (canAccess(client.yjsAccess || {})) continue;
+    client.yjsRevoked = true;
     try { client.close(4403, 'Accès refusé'); } catch { /* déjà fermée */ }
   }
 }
@@ -206,6 +368,11 @@ export function destroyJournalDoc(roomId, noteId) {
   const key = `${roomId}/${noteId}`;
   const entry = docs.get(key);
   if (!entry) return;
+  entry.destroyed = true;
+  entry.initialized = true;
+  clearInitializationLease(entry);
+  entry.initializer = null;
+  entry.waiting.clear();
   if (entry.saveTimer) clearTimeout(entry.saveTimer);
   for (const client of entry.clients.keys()) {
     // 4404 : code applicatif permanent — les providers y-websocket ne

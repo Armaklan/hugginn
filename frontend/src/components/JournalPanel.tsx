@@ -1,7 +1,7 @@
-import { Suspense, lazy, useEffect, useState, type DragEvent } from 'react';
-import { Check, ChevronRight, FolderPlus, Globe, LoaderCircle, Lock, Plus, X } from 'lucide-react';
+import { Suspense, lazy, useEffect, useRef, useState, type DragEvent } from 'react';
+import { Check, ChevronRight, FolderPlus, Globe, LoaderCircle, Lock, Plus, Upload, X } from 'lucide-react';
 import type { Folder, JournalNote, User } from '../types';
-import type { NotePayload } from '../api';
+import type { JournalImportResult, NotePayload } from '../api';
 import { notePreview } from '../journalPreview';
 import { dragMimeForKind, folderIdByItemId, groupByFolders, unfiledFolder, UNFILED_FOLDER_ID, type FolderActions } from '../folders';
 import { useCollapsedFolders } from '../useCollapsedFolders';
@@ -19,6 +19,8 @@ interface JournalPanelProps {
   userName: string;
   userColor: string;
   onCreateNote: () => Promise<JournalNote>;
+  /** Importe un Markdown ou une archive ZIP (cette dernière réservée au MJ). */
+  onImportJournal?: (file: File) => Promise<JournalImportResult>;
   selectedNoteId?: string | null;
   onSelectNote?: (id: string | null) => void;
   onSave: (note: NotePayload) => void;
@@ -41,7 +43,7 @@ interface JournalPanelProps {
 const dateLabel = (value: string) => new Date(value).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
 const byUpdatedDesc = (a: JournalNote, b: JournalNote) => b.updatedAt.localeCompare(a.updatedAt);
 
-export default function JournalPanel({ roomId, notes, userName, userColor, onCreateNote, selectedNoteId, onSelectNote, onSave, onDelete, onNotify, isGm = false, members = [], currentUserId, onSaveVisibility, folders = [], folderActions }: JournalPanelProps) {
+export default function JournalPanel({ roomId, notes, userName, userColor, onCreateNote, onImportJournal, selectedNoteId, onSelectNote, onSave, onDelete, onNotify, isGm = false, members = [], currentUserId, onSaveVisibility, folders = [], folderActions }: JournalPanelProps) {
   const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null);
   const selectedId = selectedNoteId === undefined ? internalSelectedId : selectedNoteId;
   const selectNote = (id: string | null) => {
@@ -50,6 +52,8 @@ export default function JournalPanel({ roomId, notes, userName, userColor, onCre
   };
   const [createdNote, setCreatedNote] = useState<JournalNote | null>(null);
   const [creating, setCreating] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
   const [visibilityNoteId, setVisibilityNoteId] = useState<string | null>(null);
   const canManageVisibility = isGm && Boolean(onSaveVisibility);
   const canManageFolders = isGm && Boolean(folderActions);
@@ -87,6 +91,33 @@ export default function JournalPanel({ roomId, notes, userName, userColor, onCre
       onNotify?.(error instanceof Error ? error.message : 'Création impossible');
     } finally {
       setCreating(false);
+    }
+  };
+
+  const importFile = async (file: File | undefined) => {
+    if (!file || importing || !onImportJournal) return;
+    const isZip = /\.zip$/i.test(file.name);
+    if (!isZip && !/\.(md|markdown)$/i.test(file.name)) {
+      onNotify?.('Format invalide : choisissez un fichier .md, .markdown ou .zip.');
+      return;
+    }
+    if (isZip && !isGm) {
+      onNotify?.('L’import ZIP est réservé au MJ, car il crée un dossier de journals.');
+      return;
+    }
+    setImporting(true);
+    try {
+      const result = await onImportJournal(file);
+      // Un Markdown s'ouvre directement ; un ZIP laisse visible son nouveau
+      // dossier et la liste de tous les journals importés.
+      if (!result.folder && result.notes[0]) {
+        setCreatedNote(result.notes[0]);
+        selectNote(result.notes[0].id);
+      }
+    } catch (error) {
+      onNotify?.(error instanceof Error ? error.message : 'Import du journal impossible');
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -201,9 +232,21 @@ export default function JournalPanel({ roomId, notes, userName, userColor, onCre
         <button className="primary-button compact journal-new" onClick={createNote} disabled={creating}>
           {creating ? <LoaderCircle size={14} className="spin" /> : <Plus size={14} />}Nouvelle note
         </button>
+        {onImportJournal && <button type="button" className="secondary-button compact journal-import-button" onClick={() => importInputRef.current?.click()} disabled={importing}
+          title={isGm ? 'Importer un Markdown ou une archive ZIP' : 'Importer un journal Markdown'}>
+          {importing ? <LoaderCircle size={14} className="spin" /> : <Upload size={14} />}Importer
+        </button>}
         {canManageFolders && <button type="button" className="icon-button tiny" title="Nouveau dossier" aria-label="Nouveau dossier de journal"
           onClick={() => { setFolderName(''); setCreatingFolder((value) => !value); }}><FolderPlus size={14} /></button>}
       </div>
+      {onImportJournal && <>
+        <input ref={importInputRef} type="file" hidden aria-label="Importer un journal Markdown ou ZIP"
+          accept={isGm ? '.md,.markdown,.zip,text/markdown,application/zip' : '.md,.markdown,text/markdown'}
+          onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; void importFile(file); }} />
+        <p className="journal-import-hint">{isGm
+          ? 'Markdown : un journal. ZIP : un dossier, un journal par Markdown et les images incluses.'
+          : 'Importez un fichier .md ou .markdown pour créer un journal.'}</p>
+      </>}
       {creatingFolder && <div className="folder-create-form">
         <input value={folderName} autoFocus maxLength={60} placeholder="Nom du dossier…" aria-label="Nom du nouveau dossier de journal"
           onChange={(event) => setFolderName(event.target.value)}

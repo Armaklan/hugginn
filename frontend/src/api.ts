@@ -73,6 +73,16 @@ export interface RoomUpload {
 export const uploadImageRequest = (roomId: string, payload: { name: string; dataUrl: string }) =>
   apiRequest<RoomUpload>(`/api/rooms/${encodeURIComponent(roomId)}/uploads`, { method: 'POST', body: JSON.stringify(payload) });
 
+/** Lit un fichier local pour les routes JSON qui attendent une data URL. */
+export function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Impossible de lire ce fichier'));
+    reader.readAsDataURL(file);
+  });
+}
+
 /**
  * URL affichable d'un fichier protégé de l'API (image uploadée) : préfixe API
  * puis jeton de session en query, car une balise <img> ne peut pas poser
@@ -206,6 +216,17 @@ export const saveNoteRequest = (roomId: string, note: NotePayload, author: strin
   ? apiRequest<JournalNote>(`/api/rooms/${roomId}/notes/${encodeURIComponent(note.id)}`, { method: 'PATCH', body: noteBody(note, author) })
   : apiRequest<JournalNote>(`/api/rooms/${roomId}/notes`, { method: 'POST', body: noteBody(note, author) });
 export const deleteNoteRequest = (roomId: string, id: string) => apiRequest<{ id: string }>(`/api/rooms/${roomId}/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+export interface JournalImportResult {
+  notes: JournalNote[];
+  folder: Folder | null;
+  imageCount: number;
+  ignoredCount: number;
+}
+
+/** Importe un Markdown (content) ou un ZIP (dataUrl) via la route atomique. */
+export const importJournalRequest = (roomId: string, payload: { name: string; content?: string; dataUrl?: string }) =>
+  apiRequest<JournalImportResult>(`/api/rooms/${encodeURIComponent(roomId)}/notes/import`, { method: 'POST', body: JSON.stringify(payload) });
 
 /** MJ : change la visibilité d'un journal (public, ou privé + joueurs autorisés). */
 export const updateNoteVisibilityRequest = (roomId: string, id: string, patch: { visibility: 'public' | 'private'; allowedUserIds: string[] }) =>
